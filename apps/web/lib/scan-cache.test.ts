@@ -7,7 +7,7 @@ const env = (n: number): Envelope => ({
   generatedAt: String(n),
   notes: [],
   ideas: [],
-  coverage: { series: [], ok: [], failed: [] },
+  coverage: { series: [], ok: [], failed: [], skippedMarkets: 0 },
   errors: [],
 });
 
