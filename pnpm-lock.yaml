@@ -75,6 +75,16 @@ importers:
       '@edge-desk/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@edge-desk/venue-phoenix':
+        specifier: workspace:*
+        version: link:../../packages/venue-phoenix
+      '@ellipsis-labs/rise':
+        specifier: 0.11.1
+        version: 0.11.1(typescript@5.9.3)
+    devDependencies:
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
 
   services/recorder:
     dependencies:
