@@ -78,10 +78,25 @@ export function createWorldClient(options: WorldClientOptions = {}): WorldClient
       res = await attempt(url, apiKey);
     }
     if (!res.ok) throw new WorldError("http", `GET ${path} -> HTTP ${res.status}`, res.status);
+    // The fetch signal may not cover the body (custom fetchImpl), so the body read gets its own hard deadline.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const bodyTimeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new WorldError("timeout", `GET ${path}: body not read within ${TIMEOUT_MS} ms`)),
+        TIMEOUT_MS,
+      );
+    });
     try {
-      return (await res.json()) as T;
-    } catch {
+      return (await Promise.race([res.json(), bodyTimeout])) as T;
+    } catch (err) {
+      if (err instanceof WorldError) throw err;
+      const name = err instanceof Error ? err.name : "";
+      if (name === "TimeoutError" || name === "AbortError") {
+        throw new WorldError("timeout", `GET ${path}: body timed out after ${TIMEOUT_MS} ms`);
+      }
       throw new WorldError("parse", `GET ${path}: response is not JSON`);
+    } finally {
+      clearTimeout(timer);
     }
   }
 

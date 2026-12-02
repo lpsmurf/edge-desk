@@ -1,5 +1,30 @@
-import { describe, expect, it } from "vitest";
-import { normaliseCandle, normaliseMarketStats, normaliseTrade, toNumber } from "./client.js";
+import { describe, expect, it, vi } from "vitest";
+import {
+  normaliseCandle,
+  normaliseMarketStats,
+  normaliseTrade,
+  PhoenixTimeoutError,
+  toNumber,
+  withDeadline,
+} from "./client.js";
+
+describe("withDeadline", () => {
+  it("rejects a never-resolving promise with PhoenixTimeoutError", async () => {
+    vi.useFakeTimers();
+    try {
+      const p = withDeadline(new Promise<never>(() => undefined), 5000, "stalled body");
+      const check = expect(p).rejects.toBeInstanceOf(PhoenixTimeoutError);
+      await vi.advanceTimersByTimeAsync(5000);
+      await check;
+      await expect(p).rejects.toThrow("phoenix: stalled body timed out after 5000 ms");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("passes through a value that arrives in time", async () => {
+    await expect(withDeadline(Promise.resolve(7), 50, "x")).resolves.toBe(7);
+  });
+});
 
 describe("toNumber", () => {
   it("accepts number, string and bigint", () => {

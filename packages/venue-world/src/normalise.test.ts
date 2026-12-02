@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createWorldClient, WorldError } from "./client.js";
 import {
   CASH_MINT,
@@ -216,5 +216,21 @@ describe("createWorldClient (fake fetch)", () => {
     const q = await c.getQuote(ob.noMint);
     expect(url).toContain(`/api/v1/market/by-mint/${ob.noMint}/orderbook`);
     expect(q).toMatchObject({ bid: 0.47, fetchedAt: "2026-12-02T19:15:00.000Z" });
+  });
+
+  it("times out a body that never arrives after the headers", async () => {
+    vi.useFakeTimers();
+    try {
+      const stalled = new Response(new ReadableStream({ start() {} }), { status: 200 });
+      const c = createWorldClient({
+        apiKey: "k",
+        fetchImpl: (async () => stalled) as unknown as typeof fetch,
+      });
+      const p = c.getOrderbook("T").catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await p).toMatchObject({ kind: "timeout" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

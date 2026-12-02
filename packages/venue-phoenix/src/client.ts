@@ -131,33 +131,74 @@ export function normaliseTrade(raw: {
   };
 }
 
+export const DEFAULT_TIMEOUT_MS = 5_000;
+
+/** A Phoenix read did not finish (headers and body) within its deadline. */
+export class PhoenixTimeoutError extends Error {
+  constructor(
+    readonly label: string,
+    readonly timeoutMs: number,
+  ) {
+    super(`phoenix: ${label} timed out after ${timeoutMs} ms`);
+    this.name = "PhoenixTimeoutError";
+  }
+}
+
+/**
+ * Rejects with PhoenixTimeoutError if `promise` has not settled after `ms`. The SDK clears its own
+ * timeout once headers arrive, so a stalled body would otherwise hang forever.
+ */
+export function withDeadline<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new PhoenixTimeoutError(label, ms)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 export interface PhoenixReaderOptions {
   apiUrl?: string;
+  /** Hard deadline per reader call, including body parsing. Default 5000 ms. */
+  timeoutMs?: number;
 }
 
 /** REST-only reader: no WebSocket, so nothing keeps the process alive. */
 export function createPhoenixReader(options: PhoenixReaderOptions = {}): PhoenixReader {
   const api = new PhoenixHttpClient({ apiUrl: options.apiUrl ?? "https://perp-api.phoenix.trade" });
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
   return {
-    async getMarketSnapshot(symbol) {
-      const stats = await api.markets().getLatestMarketStats(symbol);
-      return normaliseMarketStats(stats, symbol);
+    getMarketSnapshot(symbol) {
+      return withDeadline(
+        (async () => normaliseMarketStats(await api.markets().getLatestMarketStats(symbol), symbol))(),
+        timeoutMs,
+        `market stats ${symbol}`,
+      );
     },
-    async getRecentCandles(symbol, interval, limit) {
+    getRecentCandles(symbol, interval, limit) {
       const step = INTERVAL_MS[interval];
       const to = Date.now() + step;
-      const res = await api.candles().getCandlesV2(symbol, {
-        timeframe: interval,
-        from: to - step * (limit + 1),
-        to,
-        limit: limit + 1,
-      });
-      return res.bars.slice(-limit).map(normaliseCandle);
+      return withDeadline(
+        (async () => {
+          const res = await api.candles().getCandlesV2(symbol, {
+            timeframe: interval,
+            from: to - step * (limit + 1),
+            to,
+            limit: limit + 1,
+          });
+          return res.bars.slice(-limit).map(normaliseCandle);
+        })(),
+        timeoutMs,
+        `candles ${symbol} ${interval}`,
+      );
     },
-    async getTraderTradeHistory(authority, limit = 50) {
-      const res = await api.trades().getTraderTradesHistory(authority, { limit });
-      return res.data.map(normaliseTrade);
+    getTraderTradeHistory(authority, limit = 50) {
+      return withDeadline(
+        (async () =>
+          (await api.trades().getTraderTradesHistory(authority, { limit })).data.map(normaliseTrade))(),
+        timeoutMs,
+        "trader trade history",
+      );
     },
   };
 }
