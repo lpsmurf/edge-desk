@@ -23,6 +23,17 @@ export interface Fill {
 
 export type Direction = "long" | "short";
 
+/**
+ * One FIFO-matched lot piece of a round trip: opened at `openOffsetMs` and closed at
+ * `closeOffsetMs` (both relative to the trip's openTs), with entry notional `notionalUsd`.
+ * Lets the skill control replay scale-ins and partial closes with their real timing and size.
+ */
+export interface Segment {
+  openOffsetMs: number;
+  closeOffsetMs: number;
+  notionalUsd: number;
+}
+
 export interface RoundTrip {
   symbol: string;
   direction: Direction;
@@ -40,6 +51,8 @@ export interface RoundTrip {
   netPnlUsd: number;
   /** true when any closing fill was a liquidation */
   liquidated: boolean;
+  /** FIFO-matched lot pieces; their notionals sum to notionalUsd */
+  segments: Segment[];
 }
 
 /** A position still open after the last fill. */
@@ -69,6 +82,7 @@ export interface RoundTripResult {
 interface Lot {
   qty: number;
   price: number;
+  ts: number;
 }
 
 interface TripState {
@@ -82,6 +96,7 @@ interface TripState {
   pnl: number;
   fees: number;
   liquidated: boolean;
+  segments: Segment[];
 }
 
 /** Quantities within this relative tolerance of zero count as a flat position (float noise). */
@@ -106,7 +121,7 @@ function openTrip(f: Fill, qty: number, fee: number): TripState {
   return {
     direction: f.side === "buy" ? "long" : "short",
     openTs: f.ts,
-    lots: [{ qty, price: f.priceUsd }],
+    lots: [{ qty, price: f.priceUsd, ts: f.ts }],
     entryQty: qty,
     entryNotional: qty * f.priceUsd,
     exitQty: 0,
@@ -114,6 +129,7 @@ function openTrip(f: Fill, qty: number, fee: number): TripState {
     pnl: 0,
     fees: fee,
     liquidated: false,
+    segments: [],
   };
 }
 
@@ -131,6 +147,7 @@ function finish(symbol: string, s: TripState, closeTs: number): RoundTrip {
     feesUsd: s.fees,
     netPnlUsd: s.pnl - s.fees,
     liquidated: s.liquidated,
+    segments: s.segments,
   };
 }
 
@@ -153,7 +170,7 @@ export function buildRoundTrips(fills: readonly Fill[]): RoundTripResult {
     }
     const adds = (s.direction === "long") === (f.side === "buy");
     if (adds) {
-      s.lots.push({ qty: f.baseQty, price: f.priceUsd });
+      s.lots.push({ qty: f.baseQty, price: f.priceUsd, ts: f.ts });
       s.entryQty += f.baseQty;
       s.entryNotional += f.baseQty * f.priceUsd;
       s.fees += f.feeUsd;
@@ -170,6 +187,11 @@ export function buildRoundTrips(fills: readonly Fill[]): RoundTripResult {
       const lot = s.lots[0] as Lot;
       const take = Math.min(lot.qty, toClose);
       s.pnl += sign * take * (f.priceUsd - lot.price);
+      s.segments.push({
+        openOffsetMs: lot.ts - s.openTs,
+        closeOffsetMs: f.ts - s.openTs,
+        notionalUsd: take * lot.price,
+      });
       lot.qty -= take;
       toClose -= take;
       if (lot.qty <= tol) s.lots.shift();

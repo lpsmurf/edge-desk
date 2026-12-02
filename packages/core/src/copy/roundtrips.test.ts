@@ -41,6 +41,7 @@ describe("buildRoundTrips", () => {
         feesUsd: 0,
         netPnlUsd: 20,
         liquidated: false,
+        segments: [{ openOffsetMs: 0, closeOffsetMs: 4000, notionalUsd: 200 }],
       },
     ]);
   });
@@ -76,6 +77,12 @@ describe("buildRoundTrips", () => {
     expect(t?.entryVwap).toBeCloseTo(110, 12);
     expect(t?.exitVwap).toBeCloseTo((1.5 * 130 + 0.5 * 100) / 2, 12);
     expect(t?.holdMs).toBe(3);
+    // FIFO pieces: lot@100 opened at 0 closed at 2; lot@120 split, half closed at 2, half at 3.
+    expect(t?.segments).toEqual([
+      { openOffsetMs: 0, closeOffsetMs: 2, notionalUsd: 100 },
+      { openOffsetMs: 1, closeOffsetMs: 2, notionalUsd: 60 },
+      { openOffsetMs: 1, closeOffsetMs: 3, notionalUsd: 60 },
+    ]);
   });
 
   it("flip splits the fill into close + new open, fee pro rata", () => {
@@ -97,6 +104,8 @@ describe("buildRoundTrips", () => {
     expect(short?.pnlUsd).toBeCloseTo(20, 12);
     expect(short?.feesUsd).toBeCloseTo(4, 12);
     expect(short?.netPnlUsd).toBeCloseTo(16, 12);
+    expect(long?.segments).toEqual([{ openOffsetMs: 0, closeOffsetMs: 10, notionalUsd: 100 }]);
+    expect(short?.segments).toEqual([{ openOffsetMs: 0, closeOffsetMs: 10, notionalUsd: 220 }]);
   });
 
   it("fees from opening, scale-in and closing fills are all charged", () => {
