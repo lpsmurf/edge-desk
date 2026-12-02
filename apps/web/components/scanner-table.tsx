@@ -1,6 +1,6 @@
 "use client";
 import { FRESHNESS_LIMITS_MS, type Idea } from "@edge-desk/core";
-import { ageOf, edgeClass, fmt, fmtAge, fmtCash, fmtSigned, REASON_LABEL } from "@/lib/format";
+import { ageOf, edgeClass, fmt, fmtAge, fmtCash, fmtSigned, marketLabel, REASON_LABEL } from "@/lib/format";
 
 interface Props {
   ideas: Idea[];
@@ -83,7 +83,7 @@ export function ScannerTable({ ideas, now, selected, onSelect }: Props) {
         <table className="w-full table-fixed border-collapse">
           <caption className="sr-only">Ideas, highest net edge first</caption>
           <colgroup>
-            <col className="w-[15%]" />
+            <col className="w-[16%]" />
             <col className="w-[6%]" />
             <col className="w-[6%]" />
             <col className="w-[6%]" />
@@ -122,9 +122,10 @@ export function ScannerTable({ ideas, now, selected, onSelect }: Props) {
                   <button
                     type="button"
                     onClick={() => onSelect(i.id)}
+                    title={i.marketTicker}
                     className="text-left underline decoration-line underline-offset-2 hover:decoration-accent"
                   >
-                    {i.marketTicker}
+                    {marketLabel(i.marketTicker)}
                   </button>
                 </td>
                 <td className="px-2 py-1.5">{i.outcome}</td>
@@ -169,7 +170,7 @@ export function ScannerTable({ ideas, now, selected, onSelect }: Props) {
                 onClick={() => onSelect(i.id)}
                 className="truncate text-left font-medium underline decoration-line underline-offset-2"
               >
-                {i.marketTicker} · {i.outcome}
+                <span title={i.marketTicker}>{marketLabel(i.marketTicker)}</span> · {i.outcome}
               </button>
               <span className={`num text-lg font-semibold ${edgeClass(i.netEdge)}`}>
                 {fmtSigned(i.netEdge)}

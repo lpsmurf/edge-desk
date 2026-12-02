@@ -1,20 +1,44 @@
 import { type Envelope, runScan } from "@edge-desk/recorder";
 
 const TTL_MS = 5_000;
+const ERROR_TTL_MS = 2_000;
 
-let cached: { at: number; fixtures: boolean; value: Promise<Envelope> } | null = null;
+type Entry = { settledAt: number; ok: boolean; value: Envelope | null; error: unknown };
 
-/** Fixture World data unless WORLD_API_KEY is set. One scan per 5 s, shared by all callers. */
-export function getScan(): Promise<Envelope> {
-  const fixtures = !process.env.WORLD_API_KEY;
-  const now = Date.now();
-  if (cached && cached.fixtures === fixtures && now - cached.at < TTL_MS) return cached.value;
-  const value = runScan({ fixtures });
-  const entry = { at: now, fixtures, value };
-  cached = entry;
-  // Never keep a failed scan around.
-  value.catch(() => {
-    if (cached === entry) cached = null;
-  });
-  return value;
+/**
+ * One scan at a time: callers share the in-flight promise until it settles, then a result is
+ * reused for 5 s (counted from completion). A failure is remembered for at most 2 s.
+ */
+export function createScanCache(
+  run: () => Promise<Envelope>,
+  now: () => number = Date.now,
+): () => Promise<Envelope> {
+  let inFlight: Promise<Envelope> | null = null;
+  let last: Entry | null = null;
+
+  return () => {
+    if (inFlight) return inFlight;
+    if (last) {
+      const age = now() - last.settledAt;
+      if (last.ok && age < TTL_MS) return Promise.resolve(last.value as Envelope);
+      if (!last.ok && age < ERROR_TTL_MS) return Promise.reject(last.error);
+    }
+    const p = run().then(
+      (value) => {
+        last = { settledAt: now(), ok: true, value, error: null };
+        inFlight = null;
+        return value;
+      },
+      (error: unknown) => {
+        last = { settledAt: now(), ok: false, value: null, error };
+        inFlight = null;
+        throw error;
+      },
+    );
+    inFlight = p;
+    return p;
+  };
 }
+
+/** Fixture World data unless WORLD_API_KEY is set. */
+export const getScan = createScanCache(() => runScan({ fixtures: !process.env.WORLD_API_KEY }));

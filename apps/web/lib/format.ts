@@ -47,3 +47,9 @@ export const SOURCE_NAME: Record<Input["source"], string> = {
   bookmaker: "Bookmaker",
   model: "Model",
 };
+
+/** "WXBTC60M-26DEC021900-60" -> "BTC 60m · 19:00 UTC"; unknown shapes fall back to the ticker. */
+export function marketLabel(ticker: string): string {
+  const m = /^WX([A-Z]+?)(\d+)M-\d{2}[A-Z]{3}\d{2}(\d{2})(\d{2})/.exec(ticker);
+  return m ? `${m[1]} ${m[2]}m · ${m[3]}:${m[4]} UTC` : ticker;
+}
