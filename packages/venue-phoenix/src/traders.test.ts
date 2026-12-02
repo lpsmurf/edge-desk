@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  authorityFromTx,
+  candidatesFromTx,
   discoverActiveTraders,
   getOpenPositions,
   getTraderFills,
   normaliseFill,
+  parseRetryAfter,
+  verifyCandidate,
   withRetry,
 } from "./traders.js";
 
@@ -74,24 +76,57 @@ describe("getTraderFills", () => {
         return pages[calls.length - 1] as (typeof pages)[number];
       },
     };
-    const fills = await getTraderFills("auth", 300, { api });
+    const { fills, complete } = await getTraderFills("auth", 300, { api });
+    expect(complete).toBe(true);
     expect(fills.map((f) => f.tradeId)).toEqual(["a", "b", "c"]);
     expect(calls).toEqual([undefined, "c1"]);
   });
-  it("returns [] for a non-trader (404)", async () => {
-    const api = {
+  const notFound = () =>
+    Object.assign(new Error("HTTP 404"), { status: 404, body: { error: "User not found" } });
+  it("treats a first-page user-not-found 404 as empty and complete", async () => {
+    const api = { getTraderTradesHistory: async () => Promise.reject(notFound()) };
+    expect(await getTraderFills("a", 0, { api })).toMatchObject({ fills: [], complete: true });
+  });
+  it("throws on any other 404 and on a later-page 404", async () => {
+    const other = {
+      getTraderTradesHistory: async () => Promise.reject(Object.assign(new Error("route"), { status: 404 })),
+    };
+    await expect(getTraderFills("a", 0, { api: other })).rejects.toThrow("route");
+    let n = 0;
+    const later = {
       getTraderTradesHistory: async () => {
-        throw Object.assign(new Error("not found"), { status: 404 });
+        if (n++ === 0) return { data: [raw()], nextCursor: "c", hasMore: true };
+        throw notFound();
       },
     };
-    expect(await getTraderFills("a", 0, { api })).toEqual([]);
+    await expect(getTraderFills("a", 0, { api: later })).rejects.toThrow();
   });
   it("stops when hasMore is false", async () => {
     const api = {
       getTraderTradesHistory: vi.fn(async () => ({ data: [raw()], nextCursor: "x", hasMore: false })),
     };
-    expect(await getTraderFills("a", 0, { api })).toHaveLength(1);
+    expect((await getTraderFills("a", 0, { api })).fills).toHaveLength(1);
     expect(api.getTraderTradesHistory).toHaveBeenCalledTimes(1);
+  });
+  it("reports incomplete when the page cap is hit, and dedupes by tradeId", async () => {
+    let n = 0;
+    const api = {
+      getTraderTradesHistory: async () => ({
+        data: [raw({ fillId: "dup", timestamp: 9000 }), raw({ fillId: `u${n}`, timestamp: 9000 - n })],
+        nextCursor: `c${n++}`,
+        hasMore: true,
+      }),
+    };
+    const res = await getTraderFills("a", 0, { api, maxPages: 3 });
+    expect(res.complete).toBe(false);
+    expect(res.pages).toBe(3);
+    expect(res.fills.map((f) => f.tradeId)).toEqual(["dup", "u0", "u1", "u2"]);
+  });
+  it("errors on a cursor cycle", async () => {
+    const api = {
+      getTraderTradesHistory: async () => ({ data: [raw()], nextCursor: "same", hasMore: true }),
+    };
+    await expect(getTraderFills("a", 0, { api })).rejects.toThrow(/cursor cycle/);
   });
 });
 
@@ -154,12 +189,59 @@ const tx = (signer: string, program = PROGRAM, err: unknown = null) => ({
   },
 });
 
-describe("authorityFromTx", () => {
-  it("returns the first signer for program txs only", () => {
-    expect(authorityFromTx(tx("A"), PROGRAM)).toBe("A");
-    expect(authorityFromTx(tx("A", "other"), PROGRAM)).toBeNull();
-    expect(authorityFromTx(tx("A", PROGRAM, { x: 1 }), PROGRAM)).toBeNull();
-    expect(authorityFromTx(null, PROGRAM)).toBeNull();
+const sponsored = {
+  blockTime: 2000,
+  meta: { err: null, innerInstructions: [{ instructions: [{ programId: PROGRAM }] }] },
+  transaction: {
+    message: {
+      accountKeys: [
+        { pubkey: "RELAYER", signer: true },
+        { pubkey: "TRADER", signer: true },
+      ],
+      instructions: [{ programId: "wrapper" }],
+    },
+  },
+};
+
+describe("candidatesFromTx", () => {
+  it("lists signers for program txs only", () => {
+    expect(candidatesFromTx(tx("A"), PROGRAM)).toEqual(["A"]);
+    expect(candidatesFromTx(tx("A", "other"), PROGRAM)).toEqual([]);
+    expect(candidatesFromTx(tx("A", PROGRAM, { x: 1 }), PROGRAM)).toEqual([]);
+    expect(candidatesFromTx(null, PROGRAM)).toEqual([]);
+  });
+  it("puts the fee payer last when a sponsored tx has another signer, and sees inner instructions", () => {
+    expect(candidatesFromTx(sponsored, PROGRAM)).toEqual(["TRADER", "RELAYER"]);
+  });
+});
+
+describe("verifyCandidate", () => {
+  const api = (bySigner: Record<string, ReturnType<typeof raw>[]>) => ({
+    getTraderTradesHistory: async (a: string) => ({
+      data: bySigner[a] ?? [],
+      nextCursor: null,
+      hasMore: false,
+    }),
+  });
+  it("accepts only the account whose history contains the signature", async () => {
+    const a = api({ TRADER: [raw({ signature: "S1" })], RELAYER: [raw({ signature: "other" })] });
+    expect(await verifyCandidate("TRADER", "S1", 0, a)).toBe(true);
+    expect(await verifyCandidate("RELAYER", "S1", 0, a)).toBe(false);
+    expect(await verifyCandidate("NOBODY", "S1", 0, a)).toBe(false);
+  });
+  it("rejects a maker counterparty who is not in the tx history", async () => {
+    const a = api({ TAKER: [raw({ signature: "S1" })], MAKER: [raw({ signature: "S0" })] });
+    expect(await verifyCandidate("MAKER", "S1", 0, a)).toBe(false);
+  });
+});
+
+describe("parseRetryAfter", () => {
+  it("handles seconds, dates, caps at 10 s and ignores junk", () => {
+    expect(parseRetryAfter("2")).toBe(2000);
+    expect(parseRetryAfter("120")).toBe(10_000);
+    expect(parseRetryAfter(new Date(1_005_000).toUTCString(), 1_000_000)).toBe(5000);
+    expect(parseRetryAfter("nonsense")).toBeNull();
+    expect(parseRetryAfter(null)).toBeNull();
   });
 });
 
@@ -200,6 +282,13 @@ describe("discoverActiveTraders", () => {
       concurrency: 10,
       fetchFn,
       marketApi,
+      tradesApi: {
+        getTraderTradesHistory: async (a: string) => ({
+          data: ["s1", "s2", "SOL-3"].map((signature) => raw({ signature, timestamp: 5000 })),
+          nextCursor: null,
+          hasMore: false,
+        }),
+      },
       sleep: async () => {},
     });
     expect(res.authorities.sort()).toEqual(["A", "B"]);
@@ -207,5 +296,54 @@ describe("discoverActiveTraders", () => {
     expect(res.rateLimitHits).toBe(1);
     expect(peak).toBeLessThanOrEqual(4);
     expect(res.fromMs).toBe(2_000_000);
+  });
+});
+
+describe("discoverActiveTraders attribution", () => {
+  it("returns the trader, not the fee payer, for a sponsored tx", async () => {
+    const res = await discoverActiveTraders({
+      rpcUrl: "http://x",
+      sinceMs: 1000,
+      symbols: ["SOL"],
+      fetchFn: (async () => ({
+        status: 200,
+        ok: true,
+        json: async () => ({ result: sponsored }),
+      })) as unknown as typeof fetch,
+      marketApi: {
+        getMarketFills: async () => ({
+          data: [{ transactionSignature: "S1", timestamp: 5000 }],
+          nextCursor: null,
+          hasMore: false,
+        }),
+      },
+      tradesApi: {
+        getTraderTradesHistory: async (a: string) => ({
+          data: a === "TRADER" ? [raw({ signature: "S1", timestamp: 5000 })] : [],
+          nextCursor: null,
+          hasMore: false,
+        }),
+      },
+      sleep: async () => {},
+    });
+    expect(res.authorities).toEqual(["TRADER"]);
+    expect(res.unverifiedCandidates).toBe(1);
+  });
+});
+
+describe("getCandlesRange", () => {
+  it("pages forward until a short page", async () => {
+    const bar = (t: number) => ({ time: t, open: "1", high: "1", low: "1", close: "1" });
+    const calls: number[] = [];
+    const api = {
+      getCandlesV2: async (_s: string, p: { from: number }) => {
+        calls.push(p.from);
+        return { bars: p.from === 0 ? [bar(0), bar(60_000)] : [bar(120_000)] };
+      },
+    };
+    const { getCandlesRange } = await import("./traders.js");
+    const out = await getCandlesRange("SOL", 0, 1e9, { api, pageSize: 2 });
+    expect(out.map((c) => c.t)).toEqual([0, 60_000, 120_000]);
+    expect(calls).toEqual([0, 120_000]);
   });
 });
