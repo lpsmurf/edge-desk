@@ -1,0 +1,46 @@
+@import "tailwindcss";
+
+/* One accent (teal). Edge sign uses the accent for positive and a muted rose for negative. */
+@theme {
+  --color-bg: oklch(0.17 0.01 250);
+  --color-panel: oklch(0.21 0.012 250);
+  --color-line: oklch(0.3 0.012 250);
+  --color-ink: oklch(0.93 0.005 250);
+  --color-dim: oklch(0.72 0.012 250);
+  --color-accent: oklch(0.78 0.12 185);
+  --color-loss: oklch(0.7 0.11 15);
+  --color-warn: oklch(0.82 0.12 80);
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+}
+
+html {
+  color-scheme: dark;
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+}
+
+@layer components {
+  .num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
