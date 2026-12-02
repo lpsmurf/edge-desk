@@ -3,7 +3,7 @@
   "$id": "https://github.com/lpsmurf/edge-desk/specs/001-world-fair-value/contracts/idea.schema.json",
   "title": "Idea",
   "type": "object",
-  "required": ["id", "marketTicker", "outcome", "side", "price", "fairProbability", "grossEdge", "fees", "netEdge", "suggestedStakeCash", "kellyFraction", "actionable", "reason", "inputs", "createdAt"],
+  "required": ["id", "marketTicker", "outcome", "side", "price", "fairProbability", "grossEdge", "fees", "netEdge", "suggestedStakeCash", "kellyFraction", "dataMode", "actionable", "reason", "inputs", "createdAt"],
   "additionalProperties": false,
   "properties": {
     "id": { "type": "string" },
@@ -28,8 +28,9 @@
     "netEdge": { "type": ["number", "null"] },
     "suggestedStakeCash": { "type": "number", "minimum": 0 },
     "kellyFraction": { "type": "number", "minimum": 0, "maximum": 1 },
+    "dataMode": { "enum": ["live", "fixture"] },
     "actionable": { "type": "boolean" },
-    "reason": { "enum": ["ok", "market-closed", "stale-input", "no-open-price", "too-close-to-expiry", "no-ask", "below-threshold", "no-reference"] },
+    "reason": { "enum": ["ok", "market-closed", "fixture-data", "stale-input", "no-open-price", "too-close-to-expiry", "no-ask", "no-reference", "unverified-fees", "below-threshold"] },
     "inputs": {
       "type": "array",
       "items": {

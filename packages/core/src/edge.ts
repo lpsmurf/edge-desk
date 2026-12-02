@@ -1,7 +1,7 @@
 import { feeBreakdown } from "./fees.js";
 import { anyStale, FRESHNESS_LIMITS_MS } from "./freshness.js";
 import { sizePosition } from "./kelly.js";
-import type { FairValue, Idea, IdeaReason, Input, Market, Quote, Source } from "./types.js";
+import type { DataMode, FairValue, Idea, IdeaReason, Input, Market, Quote, Source } from "./types.js";
 import { fairYes } from "./updown.js";
 import { realizedVolAnnualized } from "./volatility.js";
 
@@ -25,6 +25,8 @@ export interface EdgeParams {
   maxBankrollShare: number;
   /** Per-source freshness limits; defaults to FRESHNESS_LIMITS_MS. */
   freshnessLimitsMs?: Record<Source, number>;
+  /** "fixture" ideas are never actionable. Default "live". */
+  dataMode?: DataMode;
 }
 
 export interface BuildIdeasInput {
@@ -38,8 +40,8 @@ export interface BuildIdeasInput {
 
 /**
  * One buy idea per outcome of `market`. Reason precedence (first match wins):
- * market-closed > no-open-price > too-close-to-expiry > no-ask > stale-input > no-reference >
- * below-threshold > ok.
+ * market-closed > fixture-data > no-open-price > too-close-to-expiry > no-ask > stale-input >
+ * no-reference > unverified-fees > below-threshold > ok.
  * Numbers are filled in wherever they can be computed, even when the idea is not actionable.
  * No ask → price, grossEdge, netEdge null; no fair value → fairProbability, grossEdge, netEdge null.
  * Fees are always present (at price 0 when there is no ask). netEdge = grossEdge − fees.total.
@@ -50,6 +52,7 @@ export function buildIdeas({ market, quotes, fairValue, params, nowMs }: BuildId
   const minSecondsToExpiry = params.minSecondsToExpiry ?? 180;
   const twapSec = params.twapSec ?? 60;
   const limits = params.freshnessLimitsMs ?? FRESHNESS_LIMITS_MS;
+  const dataMode = params.dataMode ?? "live";
   const createdAt = new Date(nowMs).toISOString();
   const secondsLeft = (Date.parse(market.closeTime) - nowMs) / 1000;
   // An unparseable close time counts as too close (never actionable).
@@ -82,11 +85,13 @@ export function buildIdeas({ market, quotes, fairValue, params, nowMs }: BuildId
 
     let reason: IdeaReason;
     if (market.status !== "active") reason = "market-closed";
+    else if (dataMode === "fixture") reason = "fixture-data";
     else if (market.variant === "updown" && market.openPriceUsd === null) reason = "no-open-price";
     else if (tooClose) reason = "too-close-to-expiry";
     else if (ask === null) reason = "no-ask";
     else if (anyStale(inputs, nowMs, limits)) reason = "stale-input";
     else if (fair === null || netEdge === null) reason = "no-reference";
+    else if (fees.unverified.length > 0) reason = "unverified-fees";
     else if (netEdge < minNetEdge) reason = "below-threshold";
     else reason = "ok";
 
@@ -116,6 +121,7 @@ export function buildIdeas({ market, quotes, fairValue, params, nowMs }: BuildId
       netEdge,
       suggestedStakeCash: sizing?.stake ?? 0,
       kellyFraction: sizing?.kellyUsed ?? 0,
+      dataMode,
       actionable,
       reason,
       inputs,
@@ -131,8 +137,14 @@ export interface ReferenceSnapshot {
   fetchedAt: string;
 }
 
+const CANDLE_MS = 60_000;
+/** The newest closed candle must have ended at most this long ago. */
+const MAX_CANDLE_AGE_MS = 120_000;
+
 /** Minimal structural view of a 1-minute candle. */
 export interface CloseCandle {
+  /** candle start, ms since epoch */
+  t: number;
   c: number;
   /** false for the still-forming bar, which is dropped */
   isFinal: boolean;
@@ -146,6 +158,8 @@ export interface FairValueUpDownInput {
   nowMs: number;
   /** Default 60. */
   twapSec?: number;
+  /** Number of closed candles used for volatility. Default 120. */
+  volLookback?: number;
   /** Additive USD basis Phoenix mark → Chainlink. Default 0. */
   basis?: number;
   /** When the market (and its open price) was read from World; default nowMs. */
@@ -155,7 +169,7 @@ export interface FairValueUpDownInput {
 /**
  * Up/Down fair value from the Phoenix mark, World open price, realized vol of final 1-minute
  * candles and seconds left (see updown.ts). Returns null when it cannot be priced: no open
- * price, not an Up/Down market, or fewer than 3 final candles.
+ * price, not an Up/Down market, fewer than 3 final candles, stale candles (newest ended >120 s ago) or a gap in the 1-minute series.
  */
 export function fairValueUpDown({
   market,
@@ -163,12 +177,21 @@ export function fairValueUpDown({
   candles1m,
   nowMs,
   twapSec = 60,
+  volLookback = 120,
   basis = 0,
   marketFetchedAt,
 }: FairValueUpDownInput): FairValue | null {
   if (market.variant !== "updown" || market.openPriceUsd === null) return null;
-  const closes = candles1m.filter((c) => c.isFinal).map((c) => c.c);
-  if (closes.length < 3) return null;
+  const used = candles1m.filter((c) => c.isFinal).slice(-volLookback);
+  const newest = used[used.length - 1];
+  if (used.length < 3 || !newest) return null;
+  // Stale or gappy history would pass off old/partial data as current volatility.
+  const lastEndMs = newest.t + CANDLE_MS;
+  if (!Number.isFinite(lastEndMs) || nowMs - lastEndMs > MAX_CANDLE_AGE_MS) return null;
+  for (let i = 1; i < used.length; i++) {
+    if ((used[i]?.t ?? Number.NaN) - (used[i - 1]?.t ?? Number.NaN) !== CANDLE_MS) return null;
+  }
+  const closes = used.map((c) => c.c);
   const sigma = realizedVolAnnualized(closes, 1);
   const tauSec = (Date.parse(market.closeTime) - nowMs) / 1000;
   if (!Number.isFinite(tauSec)) return null;
@@ -200,7 +223,12 @@ export function fairValueUpDown({
         label: "World open price (USD)",
         static: true, // immutable once published; never stale
       },
-      { value: sigma, source: "model", fetchedAt: now, label: "Realized vol, 1m closes, annualized" },
+      {
+        value: sigma,
+        source: "model",
+        fetchedAt: new Date(lastEndMs).toISOString(),
+        label: `Realized vol, last ${closes.length} closed 1m candles, annualized`,
+      },
       { value: tauSec, source: "model", fetchedAt: now, label: "Seconds to close" },
     ],
   };

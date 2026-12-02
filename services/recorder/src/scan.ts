@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import {
   buildIdeas,
+  type DataMode,
   type EdgeParams,
   fairValueUpDown,
   type Idea,
@@ -19,7 +20,7 @@ import {
   type WorldEventsResponse,
   type WorldOrderbookResponse,
 } from "@edge-desk/venue-world";
-import { ideaSchemaErrors } from "./schema.js";
+import { envelopeErrors } from "./schema.js";
 
 const ASSETS = ["BTC", "ETH", "SOL", "HYPE", "XRP"];
 const WINDOWS = [15, 60];
@@ -228,6 +229,7 @@ async function main(): Promise<number> {
   const refs = await loadReferences(assets);
   if (values.fixtures) rescaleFixtureOpens(world, refs);
 
+  const dataMode: DataMode = values.fixtures ? "fixture" : "live";
   const nowMs = Date.now();
   const ideas = world.markets
     .flatMap((market) => {
@@ -242,23 +244,25 @@ async function main(): Promise<number> {
             marketFetchedAt: world.marketsFetchedAt,
           })
         : null;
-      return buildIdeas({ market, quotes: world.quotes, fairValue, params: PARAMS, nowMs });
+      return buildIdeas({
+        market,
+        quotes: world.quotes,
+        fairValue,
+        params: { ...PARAMS, dataMode },
+        nowMs,
+      });
     })
     // Highest net edge first; ideas without a net edge (no ask / no reference) last.
     .sort((a, b) => (b.netEdge ?? Number.NEGATIVE_INFINITY) - (a.netEdge ?? Number.NEGATIVE_INFINITY));
 
   if (values.json) {
-    let invalid = 0;
-    for (const idea of ideas) {
-      const errors = ideaSchemaErrors(idea);
-      if (errors.length > 0) {
-        invalid++;
-        process.stderr.write(`schema: ${idea.id}: ${errors.join("; ")}\n`);
-      }
+    const envelope = { dataMode, generatedAt: new Date(nowMs).toISOString(), notes: world.notes, ideas };
+    const errors = envelopeErrors(JSON.parse(JSON.stringify(envelope)));
+    if (errors.length > 0) {
+      process.stderr.write(`schema: ${errors.join("; ")}\n`);
+      return 1;
     }
-    if (invalid > 0) return 1;
-    for (const n of world.notes) process.stderr.write(`# ${n}\n`);
-    console.log(JSON.stringify(ideas, null, 2));
+    console.log(JSON.stringify(envelope, null, 2));
   } else {
     printTable(ideas, nowMs, world.notes);
   }

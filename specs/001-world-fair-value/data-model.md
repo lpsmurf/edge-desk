@@ -35,10 +35,20 @@ bookmaker odds) can make an idea stale.
   protocol fee and slippage)
 - `suggestedStakeCash`; `kellyFraction` = share of bankroll actually staked (`suggestedStakeCash / bankroll`,
   after the Kelly multiplier and caps), not the Kelly multiplier itself; both 0 unless actionable
-- `actionable: boolean`, `reason`: `"ok" | "market-closed" | "stale-input" | "no-open-price" | "too-close-to-expiry" | "no-ask" | "below-threshold" | "no-reference"`
-- Reason precedence (first match wins): market-closed (status closed/resolved) > no-open-price >
-  too-close-to-expiry > no-ask > stale-input > no-reference > below-threshold > ok
+- `dataMode`: `"live" | "fixture"` (required) — `fixture` ideas use hand-built World data, are never actionable, but still carry computed numbers
+- `actionable: boolean`, `reason`: `"ok" | "market-closed" | "fixture-data" | "stale-input" | "no-open-price" | "too-close-to-expiry" | "no-ask" | "no-reference" | "unverified-fees" | "below-threshold"`
+- Reason precedence (first match wins): market-closed (status closed/resolved) > fixture-data >
+  no-open-price > too-close-to-expiry > no-ask > stale-input > no-reference > unverified-fees >
+  below-threshold > ok
+- `unverified-fees`: if `fees.unverified` is non-empty the idea is not actionable (grossEdge/netEdge still shown).
+  Until the World protocol fee is confirmed from a live `/order` quote, nothing is actionable unless the operator
+  passes an explicit `protocolFeePerContract` (0 is allowed, as an explicit choice).
 - `inputs: Input[]`, `createdAt`
 
 Validation: `0 ≤ price, fairProbability ≤ 1` when not null; `netEdge = grossEdge − fees.total` when not null; `actionable ⇒ reason = "ok"`.
+Up/Down σ input: only closed (final) 1-minute candles with start time `t`; the last `volLookback` (default 120) are
+used. No fair value (→ `no-reference`) if the newest closed candle ended more than 120 s before now, the series has any
+gap ≠ 60 s, or fewer than 3 closes. The σ Input's `fetchedAt` is the end time of the newest closed candle.
+
+Scan `--json` output is an envelope `{ dataMode, generatedAt, notes: string[], ideas: Idea[] }`.
 JSON Schema: [contracts/idea.schema.json](contracts/idea.schema.json).

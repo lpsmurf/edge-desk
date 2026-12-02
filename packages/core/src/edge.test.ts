@@ -98,6 +98,36 @@ describe("buildIdeas", () => {
     expect(yes.fees.unverified).toEqual(["worldProtocol"]);
   });
 
+  it("fixture data is never actionable but keeps numbers; default is live", () => {
+    const yes = byOutcome(run({ params: { ...params, dataMode: "fixture" } }), "YES");
+    expect(yes.dataMode).toBe("fixture");
+    expect(yes.reason).toBe("fixture-data");
+    expect(yes.actionable).toBe(false);
+    expect(yes.suggestedStakeCash).toBe(0);
+    expect(yes.netEdge).toBeCloseTo(0.050036, 12);
+    expect(byOutcome(run(), "YES").dataMode).toBe("live");
+    // market-closed outranks fixture-data
+    const closed = run({
+      market: { ...market, status: "closed" },
+      params: { ...params, dataMode: "fixture" },
+    });
+    expect(byOutcome(closed, "YES").reason).toBe("market-closed");
+  });
+
+  it("unverified fees block actionability; explicit protocol fee 0 can be ok", () => {
+    const { protocolFeePerContract: _omit, ...rest } = params;
+    const yes = byOutcome(run({ params: rest }), "YES");
+    expect(yes.reason).toBe("unverified-fees");
+    expect(yes.actionable).toBe(false);
+    expect(yes.grossEdge).toBeCloseTo(0.07, 12);
+    expect(yes.netEdge).not.toBeNull();
+    expect(yes.suggestedStakeCash).toBe(0);
+    const explicit = byOutcome(run({ params: { ...params, protocolFeePerContract: 0 } }), "YES");
+    expect(explicit.fees.unverified).toEqual([]);
+    expect(explicit.reason).toBe("ok");
+    expect(explicit.actionable).toBe(true);
+  });
+
   it("no-open-price wins over everything", () => {
     const ideas = run({
       market: { ...market, openPriceUsd: null, closeTime: iso(NOW + 10_000) },
@@ -201,11 +231,14 @@ describe("buildIdeas", () => {
       run({ quotes: quotes.map((q) => ({ ...q, fetchedAt: iso(NOW - 60_000) })) }),
       run({ fairValue: null }),
       run({ market: { ...market, status: "resolved" } }),
+      run({ params: { ...params, dataMode: "fixture" } }),
+      run({ params: { ...params, protocolFeePerContract: undefined } }),
     ].flat();
     const reasons = new Set(cases.map((i) => i.reason));
     expect([...reasons].sort()).toEqual(
       [
         "below-threshold",
+        "fixture-data",
         "market-closed",
         "no-ask",
         "no-open-price",
@@ -213,6 +246,7 @@ describe("buildIdeas", () => {
         "ok",
         "stale-input",
         "too-close-to-expiry",
+        "unverified-fees",
       ].sort(),
     );
     for (const idea of cases) {
@@ -226,7 +260,9 @@ describe("buildIdeas", () => {
 
 describe("fairValueUpDown", () => {
   // Alternating ±0.1% 1-minute moves; the last bar is still forming and must be ignored.
+  const lastStart = NOW - 90_000; // newest closed candle ended 30 s ago
   const candles = Array.from({ length: 120 }, (_, i) => ({
+    t: lastStart - (119 - i) * 60_000,
     c: 67_700 * (i % 2 === 0 ? 1 : 1.001),
     isFinal: true,
   }));
@@ -271,7 +307,7 @@ describe("fairValueUpDown", () => {
     const withForming = fairValueUpDown({
       market,
       phoenixSnapshot: snap,
-      candles1m: [...candles, { c: 90_000, isFinal: false }],
+      candles1m: [...candles, { t: lastStart + 60_000, c: 90_000, isFinal: false }],
       nowMs: NOW,
     });
     expect(withForming?.probabilities.YES).toBe(base?.probabilities.YES);
@@ -289,6 +325,37 @@ describe("fairValueUpDown", () => {
     expect(
       fairValueUpDown({ market, phoenixSnapshot: snap, candles1m: candles.slice(0, 2), nowMs: NOW }),
     ).toBeNull();
+  });
+
+  it("stale candle history gives no fair value (no-reference)", () => {
+    const old = candles.map((c) => ({ ...c, t: c.t - 120_001 + 30_000 }));
+    // newest ends 30 s ago + shifted back: 120.001 s old -> stale
+    const fv = fairValueUpDown({ market, phoenixSnapshot: snap, candles1m: old, nowMs: NOW });
+    expect(fv).toBeNull();
+    expect(byOutcome(run({ fairValue: fv }), "YES").reason).toBe("no-reference");
+    const edge = candles.map((c) => ({ ...c, t: c.t - 90_000 })); // ended exactly 120 s ago: still ok
+    expect(fairValueUpDown({ market, phoenixSnapshot: snap, candles1m: edge, nowMs: NOW })).not.toBeNull();
+  });
+
+  it("a gap in the 1-minute series gives no fair value", () => {
+    const gappy = candles.map((c, i) => (i < 60 ? { ...c, t: c.t - 60_000 } : c));
+    const fv = fairValueUpDown({ market, phoenixSnapshot: snap, candles1m: gappy, nowMs: NOW });
+    expect(fv).toBeNull();
+    expect(byOutcome(run({ fairValue: fv }), "YES").reason).toBe("no-reference");
+  });
+
+  it("uses only the last volLookback closed candles; sigma input is dated at the newest candle end", () => {
+    const fv = fairValueUpDown({
+      market,
+      phoenixSnapshot: snap,
+      candles1m: candles,
+      nowMs: NOW,
+      volLookback: 30,
+    });
+    const sigma = fv?.inputs[2];
+    expect(sigma?.fetchedAt).toBe(iso(NOW - 30_000));
+    expect(sigma?.label).toContain("30");
+    expect(sigma?.source).toBe("model");
   });
 
   it("feeds buildIdeas end to end and validates", () => {

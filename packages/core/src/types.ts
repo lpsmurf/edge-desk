@@ -70,12 +70,16 @@ export interface FeeBreakdown {
 export type IdeaReason =
   | "ok"
   | "market-closed"
+  | "fixture-data"
   | "stale-input"
   | "no-open-price"
   | "too-close-to-expiry"
   | "no-ask"
-  | "below-threshold"
-  | "no-reference";
+  | "no-reference"
+  | "unverified-fees"
+  | "below-threshold";
+
+export type DataMode = "live" | "fixture";
 
 export interface Idea {
   id: string;
@@ -94,6 +98,8 @@ export interface Idea {
   suggestedStakeCash: number;
   /** share of bankroll actually staked (suggestedStakeCash / bankroll), not the Kelly multiplier */
   kellyFraction: number;
+  /** "fixture" ideas use hand-built World data and are never actionable */
+  dataMode: DataMode;
   actionable: boolean;
   reason: IdeaReason;
   inputs: Input[];
