@@ -37,7 +37,7 @@
 
 ## Phase 6: Polish
 
-- [x] T015 Codex review of fees.ts, edge.ts, updown.ts (task board, `codex-review`) — *Codex*
+- [ ] T015 Codex review of fees.ts, edge.ts, updown.ts (task board, `codex-review`) — *Codex* — fees/updown/kelly done (AX 20261202-d12cc6, fixed in f76541a); edge.ts + scan queued (AX 20261202-24a360)
 - [ ] T016 `qa-test` run against `main`; fix new failures — *agent qa-test*
 - [ ] T017 Update README and docs/PLAN.md "verified" section with findings (protocol fee, 1m candles, depth shape) — *agent*
 
