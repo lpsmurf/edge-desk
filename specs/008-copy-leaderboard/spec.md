@@ -34,7 +34,7 @@ From a trader's row, the user sees that trader's current open positions and can 
 - **FR-001**: Fills MUST come from Phoenix public endpoints (`getTraderTradesHistory`, `getTraderPnl`, `getTraderStateSnapshot`) and Solana RPC for discovery; no auth.
 - **FR-002**: Round trips MUST be reconstructed from fills (FIFO per market, partial closes supported), net of fees.
 - **FR-003**: The random control MUST draw, for each real round trip, a random entry time in the scoring period with the same market, side distribution, holding time and notional, priced from Phoenix 1-minute candles, with fees; skill percentile = share of simulated total PnL below the real total PnL.
-- **FR-004**: Verdict thresholds: ≥ 95th percentile "likely skill", ≤ 50th "likely luck" … documented and tested; minimum 15 round trips.
+- **FR-004**: Verdict thresholds: ≥ 0.95 "likely-skill", ≥ 0.75 "maybe-skill", > 0.25 "cant-tell", otherwise "likely-luck"; fewer than 15 round trips → "not-enough-trades". Tested, including a ≤ 10% false-positive check on random traders (measured 6%).
 - **FR-005**: Scoring is pure in `packages/core` (seeded RNG), data access in `venue-phoenix`, the runner in `services/`.
 - **FR-006**: Every number shows its data range and fetch time (constitution II).
 
