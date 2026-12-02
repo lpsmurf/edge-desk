@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/lpsmurf/edge-desk/specs/001-world-fair-value/contracts/idea.schema.json",
+  "title": "Idea",
+  "type": "object",
+  "required": ["id", "marketTicker", "outcome", "side", "price", "fairProbability", "grossEdge", "fees", "netEdge", "suggestedStakeCash", "kellyFraction", "actionable", "reason", "inputs", "createdAt"],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string" },
+    "marketTicker": { "type": "string" },
+    "outcome": { "type": "string" },
+    "side": { "const": "buy" },
+    "price": { "type": "number", "minimum": 0, "maximum": 1 },
+    "fairProbability": { "type": "number", "minimum": 0, "maximum": 1 },
+    "grossEdge": { "type": "number" },
+    "fees": {
+      "type": "object",
+      "required": ["worldProtocol", "worldPlatform", "slippage", "total", "unverified"],
+      "additionalProperties": false,
+      "properties": {
+        "worldProtocol": { "type": "number", "minimum": 0 },
+        "worldPlatform": { "type": "number", "minimum": 0 },
+        "slippage": { "type": "number", "minimum": 0 },
+        "total": { "type": "number", "minimum": 0 },
+        "unverified": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "netEdge": { "type": "number" },
+    "suggestedStakeCash": { "type": "number", "minimum": 0 },
+    "kellyFraction": { "type": "number", "minimum": 0, "maximum": 1 },
+    "actionable": { "type": "boolean" },
+    "reason": { "enum": ["ok", "stale-input", "no-open-price", "too-close-to-expiry", "no-ask", "below-threshold", "no-reference"] },
+    "inputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["value", "source", "fetchedAt", "label"],
+        "additionalProperties": false,
+        "properties": {
+          "value": { "type": "number" },
+          "source": { "enum": ["world", "phoenix", "bookmaker", "model"] },
+          "fetchedAt": { "type": "string", "format": "date-time" },
+          "label": { "type": "string" }
+        }
+      }
+    },
+    "createdAt": { "type": "string", "format": "date-time" }
+  }
+}
