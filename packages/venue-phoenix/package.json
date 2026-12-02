@@ -16,11 +16,13 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "spike": "tsx scripts/spike.ts",
+    "spike:order": "tsx scripts/order-spike.ts",
     "test": "vitest run"
   },
   "dependencies": {
     "@edge-desk/core": "workspace:*",
-    "@ellipsis-labs/rise": "0.11.1"
+    "@ellipsis-labs/rise": "0.11.1",
+    "@solana/kit": "8.6.0"
   },
   "devDependencies": {
     "tsx": "^4.23.15"
