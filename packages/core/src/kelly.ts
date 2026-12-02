@@ -33,7 +33,21 @@ export interface SizingResult {
 
 const ZERO: SizingResult = { kellyFull: 0, kellyUsed: 0, stake: 0, contracts: 0 };
 
+function check(name: string, v: number, min: number, max: number): void {
+  if (!Number.isFinite(v) || v < min || v > max) {
+    throw new RangeError(`sizePosition: ${name} must be finite and in [${min}, ${max}], got ${v}`);
+  }
+}
+
+/** Throws RangeError on malformed inputs rather than returning a nonsense size (Codex review, 2 Dec). */
 export function sizePosition(p: SizingParams): SizingResult {
+  check("pFair", p.pFair, 0, 1);
+  check("price", p.price, 0, 1);
+  check("feePerContract", p.feePerContract, 0, 1);
+  check("bankroll", p.bankroll, 0, Number.MAX_VALUE);
+  check("fraction", p.fraction, 0, 1);
+  check("maxStake", p.maxStake, 0, Number.MAX_VALUE);
+  check("maxBankrollShare", p.maxBankrollShare, 0, 1);
   const effective = p.price + p.feePerContract;
   if (!(p.price > 0) || effective >= 1 || p.bankroll <= 0) return ZERO;
   const kellyFull = (p.pFair - effective) / (1 - effective);

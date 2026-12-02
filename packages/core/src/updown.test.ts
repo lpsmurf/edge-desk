@@ -119,3 +119,19 @@ describe("fairYes vs Monte Carlo (TWAP settlement)", () => {
     expect(point).toBeLessThan(model);
   });
 });
+
+describe("fairYes numerical robustness (Codex review)", () => {
+  it("does not turn tiny positive volatility into certainty", () => {
+    // before the fix sigma^2 underflowed to 0 and returned pYes = 1 (a fake +0.4 edge at ask 0.6)
+    const r = fairYes({ S: 100, K: 100, tauSec: 300, sigmaAnnual: 1e-160 });
+    expect(r.pYes).toBeCloseTo(0.5, 6);
+  });
+  it("prices extreme but finite prices without overflow to certainty", () => {
+    expect(() => fairYes({ S: 1e308, K: 1e308, tauSec: 31_536_040, sigmaAnnual: 1, basis: 1e308 })).toThrow(
+      RangeError,
+    );
+    const r = fairYes({ S: 1e300, K: 5e299, tauSec: 31_536_060, sigmaAnnual: 1 });
+    expect(r.pYes).toBeGreaterThan(0.5);
+    expect(r.pYes).toBeLessThan(0.8);
+  });
+});

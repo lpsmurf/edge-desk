@@ -55,3 +55,25 @@ describe("sizePosition", () => {
     expect(sizePosition({ ...base, bankroll: 0 }).stake).toBe(0);
   });
 });
+
+describe("sizePosition input validation (Codex review)", () => {
+  const base = {
+    pFair: 0.7,
+    price: 0.5,
+    feePerContract: 0.01,
+    bankroll: 1000,
+    fraction: 0.25,
+    maxStake: 100,
+    maxBankrollShare: 0.1,
+  };
+  it.each([
+    ["negative fee", { feePerContract: -0.5 }],
+    ["NaN fraction", { fraction: Number.NaN }],
+    ["pFair above 1", { pFair: 1.2 }],
+    ["price above 1", { price: 1.5 }],
+    ["negative bankroll", { bankroll: -1 }],
+    ["share above 1", { maxBankrollShare: 2 }],
+  ])("rejects %s", (_name, override) => {
+    expect(() => sizePosition({ ...base, ...override })).toThrow(RangeError);
+  });
+});
