@@ -1,0 +1,90 @@
+{
+  "events": [
+    {
+      "ticker": "WXBTC60M-26DEC022000",
+      "seriesTicker": "WXBTC60M",
+      "title": "Bitcoin Up or Down - 60 minutes",
+      "subtitle": "",
+      "imageUrl": null,
+      "strikeDate": 1796245200,
+      "strikePeriod": null,
+      "competition": null,
+      "competitionScope": null,
+      "openInterest": 0,
+      "volume": 0,
+      "volume24h": 0,
+      "liquidity": null,
+      "settlementSources": [
+        {
+          "name": "Chainlink Data Streams",
+          "url": "https://data.chain.link/streams"
+        }
+      ],
+      "markets": [
+        {
+          "ticker": "WXBTC60M-26DEC022000-60",
+          "eventTicker": "WXBTC60M-26DEC022000",
+          "marketType": "binary",
+          "title": "",
+          "subtitle": "",
+          "yesSubTitle": "Up",
+          "noSubTitle": "Down",
+          "imageUrl": null,
+          "openTime": 1796241600,
+          "closeTime": 1796245200,
+          "expirationTime": 1796245200,
+          "status": "active",
+          "result": "",
+          "disputeWindowSeconds": 0,
+          "closedAt": null,
+          "volume": 0,
+          "openInterest": 0,
+          "yesBid": null,
+          "yesAsk": null,
+          "noBid": null,
+          "noAsk": null,
+          "canCloseEarly": false,
+          "earlyCloseCondition": null,
+          "fractionalTradingEnabled": true,
+          "marketKind": null,
+          "line": null,
+          "side": null,
+          "subject": null,
+          "rulesPrimary": {
+            "template": "Resolves YES if the close price is at or above the open price.",
+            "tokens": {}
+          },
+          "rulesSecondary": {
+            "template": "",
+            "tokens": {}
+          },
+          "accounts": {
+            "CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH": {
+              "marketLedger": "LedgYesMintB",
+              "yesMint": "YesMintBTC60BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+              "noMint": "NoMintBTC60BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+              "isInitialized": true,
+              "redemptionStatus": "open",
+              "scalarOutcomePct": null
+            }
+          },
+          "metadata": {
+            "feed_id_hex": "0x00039d9e45394f473ab1f050a1b963e6b05351e52d71e507509ada0c95ed75b8",
+            "open_price": null,
+            "close_price": null
+          }
+        }
+      ],
+      "gameEventTicker": null,
+      "marketKind": null,
+      "mutuallyExclusive": false,
+      "category": "crypto",
+      "tags": ["bitcoin", "up-or-down", "1h"],
+      "metadata": {
+        "feed_id_hex": "0x00039d9e45394f473ab1f050a1b963e6b05351e52d71e507509ada0c95ed75b8",
+        "strike_period": "60 minutes"
+      }
+    }
+  ],
+  "cursor": null
+}

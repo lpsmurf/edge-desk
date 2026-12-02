@@ -1,0 +1,220 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { createWorldClient, WorldError } from "./client.js";
+import {
+  CASH_MINT,
+  mapStatus,
+  normaliseEvent,
+  normaliseQuote,
+  parseSeriesTicker,
+  priceToUsd,
+} from "./normalise.js";
+import type { WorldEvent, WorldEventsResponse, WorldOrderbookResponse } from "./types.js";
+
+const fx = <T>(name: string): T =>
+  JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), "utf8")) as T;
+
+const firstEvent = (name: string): WorldEvent => {
+  const ev = fx<WorldEventsResponse>(name).events[0];
+  if (!ev) throw new Error(`fixture ${name} has no events`);
+  return ev;
+};
+
+describe("parseSeriesTicker", () => {
+  it("parses Up/Down series with variable symbol length", () => {
+    expect(parseSeriesTicker("WXBTC60M")).toEqual({ variant: "updown", asset: "BTC", windowMinutes: 60 });
+    expect(parseSeriesTicker("WXHYPE15M")).toEqual({ variant: "updown", asset: "HYPE", windowMinutes: 15 });
+  });
+  it("treats other series as match", () => {
+    expect(parseSeriesTicker("WXFIFAWCM26")).toEqual({ variant: "match" });
+  });
+});
+
+describe("priceToUsd", () => {
+  it("divides by 1e11", () => {
+    expect(priceToUsd(6_762_362_460_458_000)).toBeCloseTo(67623.62460458, 6);
+    expect(priceToUsd("6762362460458000")).toBeCloseTo(67623.62460458, 6);
+  });
+  it("maps null/undefined to null and rejects junk", () => {
+    expect(priceToUsd(null)).toBeNull();
+    expect(priceToUsd(undefined)).toBeNull();
+    expect(() => priceToUsd("abc")).toThrow(/numeric/);
+  });
+});
+
+describe("mapStatus", () => {
+  it("maps World lifecycle to core status", () => {
+    expect(mapStatus("active")).toBe("active");
+    expect(mapStatus("inactive")).toBe("active");
+    expect(mapStatus("determined")).toBe("closed");
+    expect(mapStatus("finalized")).toBe("resolved");
+  });
+});
+
+describe("normaliseEvent", () => {
+  it("maps an Up/Down event with an open price", () => {
+    const [m, ...rest] = normaliseEvent(firstEvent("events-updown-open-price"));
+    expect(rest).toHaveLength(0);
+    expect(m).toMatchObject({
+      ticker: "WXBTC60M-26DEC021900-60",
+      seriesTicker: "WXBTC60M",
+      variant: "updown",
+      asset: "BTC",
+      windowMinutes: 60,
+      status: "active",
+      openTime: "2026-12-02T19:00:00.000Z",
+      closeTime: "2026-12-02T20:00:00.000Z",
+    });
+    expect(m?.openPriceUsd).toBeCloseTo(67623.62460458, 6);
+    expect(m?.outcomes.map((o) => o.name)).toEqual(["YES", "NO"]);
+    expect(m?.outcomes[0]?.mint).toMatch(/^YesMint/);
+    expect(m?.outcomes[1]?.mint).toMatch(/^NoMint/);
+  });
+
+  it("gives null openPriceUsd when not yet published", () => {
+    const [m] = normaliseEvent(firstEvent("events-updown-no-open-price"));
+    expect(m?.openPriceUsd).toBeNull();
+  });
+
+  it("maps a Match Result event to one market per outcome", () => {
+    const ms = normaliseEvent(firstEvent("events-match-result"));
+    expect(ms.map((m) => m.ticker)).toEqual([
+      "WXFIFAWCM26-26JUL12ARGSUI-ARG",
+      "WXFIFAWCM26-26JUL12ARGSUI-SUI",
+      "WXFIFAWCM26-26JUL12ARGSUI-DRAW",
+    ]);
+    for (const m of ms) {
+      expect(m.variant).toBe("match");
+      expect(m.openPriceUsd).toBeNull();
+      expect(m.asset).toBeUndefined();
+      expect(m.windowMinutes).toBeUndefined();
+    }
+  });
+
+  it("throws when the CASH account is missing", () => {
+    const ev = structuredClone(firstEvent("events-updown-open-price"));
+    delete ev.markets?.[0]?.accounts?.[CASH_MINT];
+    expect(() => normaliseEvent(ev)).toThrow(/CASH/);
+  });
+
+  it("returns [] without nested markets", () => {
+    const ev = structuredClone(firstEvent("events-updown-open-price"));
+    ev.markets = null;
+    expect(normaliseEvent(ev)).toEqual([]);
+  });
+});
+
+describe("normaliseQuote", () => {
+  const ob = fx<WorldOrderbookResponse>("orderbook-both-sides");
+  const at = "2026-12-02T19:15:00.000Z";
+
+  it("reads the YES and NO sides by mint", () => {
+    expect(normaliseQuote(ob, ob.yesMint, at)).toEqual({
+      mint: ob.yesMint,
+      bid: 0.51,
+      ask: 0.53,
+      bidSize: 120.5,
+      askSize: 80,
+      source: "world",
+      fetchedAt: at,
+    });
+    expect(normaliseQuote(ob, ob.noMint, at)).toMatchObject({ bid: 0.47, ask: 0.49 });
+  });
+
+  it("returns null (not 0) for a missing side", () => {
+    const nb = fx<WorldOrderbookResponse>("orderbook-no-bids");
+    expect(normaliseQuote(nb, nb.yesMint, at)).toMatchObject({
+      bid: null,
+      bidSize: null,
+      ask: 0.62,
+      askSize: 40,
+    });
+    expect(normaliseQuote(nb, nb.noMint, at)).toMatchObject({ ask: null, askSize: null, bid: 0.38 });
+  });
+
+  it("returns an empty quote when the side is null", () => {
+    const empty = { ...ob, yes: null };
+    expect(normaliseQuote(empty, ob.yesMint, at)).toMatchObject({ bid: null, ask: null });
+  });
+
+  it("rejects unknown mints and out-of-range prices", () => {
+    expect(() => normaliseQuote(ob, "other", at)).toThrow(/neither/);
+    const bad = { ...ob, yes: { ts: 1, slotId: 1, bid: 51, ask: 0.5 } };
+    expect(() => normaliseQuote(bad, ob.yesMint, at)).toThrow(/outside/);
+  });
+});
+
+describe("createWorldClient (fake fetch)", () => {
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+  it("throws a config error on a live call without a key", async () => {
+    const prev = process.env.WORLD_API_KEY;
+    delete process.env.WORLD_API_KEY;
+    try {
+      await expect(
+        createWorldClient({ fetchImpl: async () => json({}) }).getOrderbook("X"),
+      ).rejects.toMatchObject({
+        kind: "config",
+      });
+    } finally {
+      if (prev !== undefined) process.env.WORLD_API_KEY = prev;
+    }
+  });
+
+  it("sends the key, query and retries once on 503", async () => {
+    const urls: string[] = [];
+    const keys: (string | null)[] = [];
+    let n = 0;
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
+      urls.push(url);
+      keys.push(new Headers(init?.headers).get("x-api-key"));
+      return n++ === 0 ? json({}, 503) : json(fx("events-updown-open-price"));
+    }) as unknown as typeof fetch;
+    const c = createWorldClient({ apiKey: "test-key", fetchImpl, sleep: async () => {} });
+    const events = await c.listActiveEvents("WXBTC60M");
+    expect(events).toHaveLength(1);
+    expect(urls).toHaveLength(2);
+    expect(urls[0]).toContain("/api/v1/events?seriesTicker=WXBTC60M&status=active&withNestedMarkets=true");
+    expect(keys).toEqual(["test-key", "test-key"]);
+  });
+
+  it("gives up after one retry with a typed http error", async () => {
+    const c = createWorldClient({
+      apiKey: "k",
+      fetchImpl: (async () => json({}, 429)) as unknown as typeof fetch,
+      sleep: async () => {},
+    });
+    const err = await c.getOrderbook("T").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(WorldError);
+    expect(err).toMatchObject({ kind: "http", status: 429 });
+  });
+
+  it("does not retry a 404", async () => {
+    let n = 0;
+    const c = createWorldClient({
+      apiKey: "k",
+      fetchImpl: (async () => {
+        n++;
+        return json({ code: "x", msg: "nf" }, 404);
+      }) as unknown as typeof fetch,
+    });
+    await expect(c.getOrderbook("T")).rejects.toMatchObject({ status: 404 });
+    expect(n).toBe(1);
+  });
+
+  it("getQuote hits the by-mint endpoint and normalises", async () => {
+    const ob = fx<WorldOrderbookResponse>("orderbook-both-sides");
+    let url = "";
+    const c = createWorldClient({
+      apiKey: "k",
+      fetchImpl: (async (u: string) => {
+        url = u;
+        return json(ob);
+      }) as unknown as typeof fetch,
+      now: () => new Date("2026-12-02T19:15:00Z"),
+    });
+    const q = await c.getQuote(ob.noMint);
+    expect(url).toContain(`/api/v1/market/by-mint/${ob.noMint}/orderbook`);
+    expect(q).toMatchObject({ bid: 0.47, fetchedAt: "2026-12-02T19:15:00.000Z" });
+  });
+});

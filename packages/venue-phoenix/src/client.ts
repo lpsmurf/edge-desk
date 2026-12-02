@@ -33,6 +33,8 @@ export interface Candle {
   h: number;
   l: number;
   c: number;
+  /** True once the candle bucket is closed; false for the still-forming bar */
+  isFinal: boolean;
 }
 
 export interface TraderTrade {
@@ -92,6 +94,7 @@ export function normaliseCandle(raw: {
   high: unknown;
   low: unknown;
   close: unknown;
+  isFinal?: unknown;
 }): Candle {
   return {
     t: toNumber(raw.time, "candle.time"),
@@ -99,6 +102,8 @@ export function normaliseCandle(raw: {
     h: toNumber(raw.high, "candle.high"),
     l: toNumber(raw.low, "candle.low"),
     c: toNumber(raw.close, "candle.close"),
+    // Missing flag is treated as not final so a forming bar is never trusted as closed.
+    isFinal: raw.isFinal === true,
   };
 }
 

@@ -34,13 +34,17 @@ describe("normaliseMarketStats", () => {
 
 describe("normaliseCandle", () => {
   it("maps fields", () => {
-    expect(normaliseCandle({ time: 1, open: "2", high: 3, low: 1n, close: 2.5 })).toEqual({
+    expect(normaliseCandle({ time: 1, open: "2", high: 3, low: 1n, close: 2.5, isFinal: true })).toEqual({
       t: 1,
       o: 2,
       h: 3,
       l: 1,
       c: 2.5,
+      isFinal: true,
     });
+  });
+  it("treats a missing isFinal flag as not final", () => {
+    expect(normaliseCandle({ time: 1, open: 1, high: 1, low: 1, close: 1 }).isFinal).toBe(false);
   });
 });
 
