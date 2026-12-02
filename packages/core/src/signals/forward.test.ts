@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { forwardReturn, mulberry32, type SignalEvent, scoreSignalType } from "./forward.js";
+import {
+  bhQValues,
+  declusterEvents,
+  forwardReturn,
+  mulberry32,
+  type SignalEvent,
+  scoreSignalType,
+} from "./forward.js";
 
 const H = 3_600_000;
 const flat = (p: number) => () => p;
@@ -145,13 +152,18 @@ describe("scoreSignalType", () => {
   });
   it("insufficient-data when most control draws hit gaps", () => {
     const sparse = (_s: string, t: number) => (t >= 0 && t <= 20 * H ? 100 : null);
-    const ev = Array.from({ length: 40 }, () => ({ symbol: "SOL", tsMs: H, direction: "BULLISH" as const }));
+    const ev = Array.from({ length: 10 }, (_, i) => ({
+      symbol: "SOL",
+      tsMs: (i + 1) * H,
+      direction: "BULLISH" as const,
+    }));
     const [r] = scoreSignalType({
       events: ev,
       priceAt: sparse,
       horizonsMs: [H],
       seed: 1,
       sims: 50,
+      minSignals: 5,
       periodStartMs: 0,
       periodEndMs: 1000 * H,
     });
@@ -162,5 +174,27 @@ describe("scoreSignalType", () => {
     expect(() => scoreSignalType({ ...base, periodStartMs: 5, periodEndMs: 5 })).toThrow();
     expect(() => scoreSignalType({ ...base, ...period, sims: 0 })).toThrow();
     expect(() => scoreSignalType({ ...base, ...period, seed: Number.NaN })).toThrow();
+  });
+});
+
+describe("declusterEvents", () => {
+  it("drops events starting before the previous kept event's horizon ends, per asset", () => {
+    const mk = (symbol: string, h: number): SignalEvent => ({ symbol, tsMs: h * H, direction: "BULLISH" });
+    const kept = declusterEvents(
+      [mk("A", 0), mk("A", 3), mk("B", 1), mk("A", 4), mk("A", 5), mk("A", 8)],
+      4 * H,
+    );
+    expect(kept.map((e) => `${e.symbol}${e.tsMs / H}`)).toEqual(["A0", "B1", "A4", "A8"]);
+  });
+});
+
+describe("bhQValues", () => {
+  it("matches a hand calculation and keeps input order", () => {
+    // sorted p: .01 .02 .03 .5 -> raw .04 .04 .04 .5 -> monotone .04 .04 .04 .5
+    const q = bhQValues([0.5, 0.01, 0.03, 0.02]);
+    expect(q[0]).toBeCloseTo(0.5, 12);
+    expect(q[1]).toBeCloseTo(0.04, 12);
+    expect(q[2]).toBeCloseTo(0.04, 12);
+    expect(q[3]).toBeCloseTo(0.04, 12);
   });
 });

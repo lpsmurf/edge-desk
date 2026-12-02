@@ -69,9 +69,11 @@ export function forwardReturn(
 
 export interface HorizonScore {
   horizonMs: number;
-  /** Signals with a usable forward return. */
+  /** Signals before de-clustering. */
+  nRaw: number;
+  /** Signals kept after de-clustering AND with a usable forward return; minSignals applies to this. */
   n: number;
-  /** Signals dropped for missing prices. */
+  /** Signals dropped for missing prices (after de-clustering). */
   skipped: number;
   meanNet: number | null;
   /** Share of signals with net return > 0. */
@@ -79,6 +81,13 @@ export interface HorizonScore {
   controlMean: number | null;
   controlP5: number | null;
   controlP95: number | null;
+  /** One-sided p that random entry does at least this well: (#controls >= real + 1) / (valid + 1). */
+  pBeat: number | null;
+  /** One-sided p that random entry does at most this well: (#controls <= real + 1) / (valid + 1). */
+  pWorse: number | null;
+  /** Benjamini-Hochberg q-values, filled in by the caller across all cards of a horizon. */
+  qBeat: number | null;
+  qWorse: number | null;
   /** Share of control means below the real mean (ties count half); 0..1. */
   percentile: number | null;
   validSims: number;
@@ -107,10 +116,42 @@ function quantile(sorted: number[], q: number): number {
 }
 
 /**
+ * Greedy de-clustering per asset: walk events in time order and drop one that starts before
+ * the previous kept event's horizon has ended, so kept trades do not overlap.
+ */
+export function declusterEvents(events: SignalEvent[], horizonMs: number): SignalEvent[] {
+  const sorted = [...events].sort((a, b) => a.tsMs - b.tsMs);
+  const lastKept = new Map<string, number>();
+  const kept: SignalEvent[] = [];
+  for (const e of sorted) {
+    const prev = lastKept.get(e.symbol);
+    if (prev !== undefined && e.tsMs < prev + horizonMs) continue;
+    lastKept.set(e.symbol, e.tsMs);
+    kept.push(e);
+  }
+  return kept;
+}
+
+/** Benjamini-Hochberg adjusted p-values (q-values), same order as the input. */
+export function bhQValues(ps: number[]): number[] {
+  const m = ps.length;
+  const order = ps.map((p, i) => ({ p, i })).sort((a, b) => a.p - b.p);
+  const q = new Array<number>(m);
+  let running = 1;
+  for (let k = m; k >= 1; k--) {
+    const item = order[k - 1] as { p: number; i: number };
+    running = Math.min(running, (item.p * m) / k);
+    q[item.i] = running;
+  }
+  return q;
+}
+
+/**
  * Compare the mean net forward return of `events` with entering at random times.
  * Each control simulation redraws every event's entry time uniformly in the period
  * (same asset, direction and horizon); a draw with missing prices is redrawn up to 20 times,
- * and a simulation that still has a gap is dropped. Under 80% valid simulations the
+ * and a simulation that still has a gap is dropped. Events are de-clustered first (see
+ * declusterEvents), so n counts non-overlapping trades. Under 80% valid simulations the
  * verdict is "insufficient-data".
  */
 export function scoreSignalType(input: ScoreSignalTypeInput): HorizonScore[] {
@@ -132,19 +173,25 @@ export function scoreSignalType(input: ScoreSignalTypeInput): HorizonScore[] {
   return horizonsMs.map((horizonMs) => {
     requireFinite(horizonMs, "horizonMs");
     const real: number[] = [];
-    for (const e of events) {
+    const kept = declusterEvents(events, horizonMs);
+    for (const e of kept) {
       const r = forwardReturn((t) => priceAt(e.symbol, t), e.tsMs, horizonMs, e.direction, takerFee);
       if (r !== null) real.push(r);
     }
     const base: HorizonScore = {
       horizonMs,
+      nRaw: events.length,
       n: real.length,
-      skipped: events.length - real.length,
+      skipped: kept.length - real.length,
       meanNet: null,
       hitRate: null,
       controlMean: null,
       controlP5: null,
       controlP95: null,
+      pBeat: null,
+      pWorse: null,
+      qBeat: null,
+      qWorse: null,
       percentile: null,
       validSims: 0,
       verdict: "not-enough-signals",
@@ -156,7 +203,7 @@ export function scoreSignalType(input: ScoreSignalTypeInput): HorizonScore[] {
     if (real.length < minSignals) return base;
 
     // Controls mirror the usable real events, so n matches.
-    const usable = events.filter(
+    const usable = kept.filter(
       (e) => forwardReturn((t) => priceAt(e.symbol, t), e.tsMs, horizonMs, e.direction, takerFee) !== null,
     );
     const means: number[] = [];
@@ -185,10 +232,16 @@ export function scoreSignalType(input: ScoreSignalTypeInput): HorizonScore[] {
     means.sort((a, b) => a - b);
     let below = 0;
     let ties = 0;
+    let atLeast = 0;
+    let atMost = 0;
     for (const m of means) {
       if (m < meanNet) below++;
       else if (m === meanNet) ties++;
+      if (m >= meanNet) atLeast++;
+      if (m <= meanNet) atMost++;
     }
+    base.pBeat = (atLeast + 1) / (means.length + 1);
+    base.pWorse = (atMost + 1) / (means.length + 1);
     const percentile = (below + ties / 2) / means.length;
     base.controlMean = means.reduce((a, b) => a + b, 0) / means.length;
     base.controlP5 = quantile(means, 0.05);

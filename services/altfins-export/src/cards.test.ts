@@ -30,19 +30,20 @@ describe("parseSignals", () => {
 });
 
 describe("makePriceAt", () => {
-  it("uses the close of the candle containing t and ignores non-final candles", () => {
+  it("uses the open of the first candle starting at or after t", () => {
     const p = makePriceAt(
       new Map([
         [
           "SOL",
           [
-            { t: 0, o: 1, h: 1, l: 1, c: 10, isFinal: true },
-            { t: H, o: 1, h: 1, l: 1, c: 20, isFinal: false },
+            { t: 0, o: 5, h: 1, l: 1, c: 10, isFinal: true },
+            { t: H, o: 7, h: 1, l: 1, c: 20, isFinal: false },
           ],
         ],
       ]),
     );
-    expect(p("SOL", 30 * 60_000)).toBe(10);
+    expect(p("SOL", 30 * 60_000)).toBe(7);
+    expect(p("SOL", 0)).toBe(5);
     expect(p("SOL", H + 5)).toBeNull();
     expect(p("ETH", 0)).toBeNull();
   });
@@ -52,10 +53,10 @@ describe("buildCards", () => {
   it("counts excluded signals and is deterministic", () => {
     const candles = Array.from({ length: 200 }, (_, i) => ({
       t: i * H,
-      o: 1,
+      o: 100 + i,
       h: 1,
       l: 1,
-      c: 100 + i,
+      c: 1,
       isFinal: true,
     }));
     const signals = [

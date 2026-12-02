@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import {
+  bhQValues,
   type HorizonScore,
   type PriceAt,
   type SignalDirection,
@@ -20,6 +21,8 @@ const HORIZONS: { label: string; ms: number }[] = [
 ];
 export const DEFAULT_SIGNALS_PATH = `${homedir()}/dev/projects/altfins-bots/user_data/data/altfins_signals/signals.jsonl`;
 const SEED = 20260902;
+const SIMS = 2000;
+export const BH_Q = 0.1;
 const SOURCE = "altFINS signals (local snapshot) + Phoenix 1h candles";
 
 export interface CardHorizon extends HorizonScore {
@@ -40,6 +43,17 @@ export interface CardsOutput {
   generatedAt: string;
   period: { from: string; to: string };
   source: string;
+  method: {
+    entry: string;
+    declustered: string;
+    sims: number;
+    bhQ: number;
+    cardsTested: Record<string, number>;
+    cardsSurviving: Record<string, number>;
+    pooledTested: Record<string, number>;
+    pooledSurviving: Record<string, number>;
+    caveat: string;
+  };
   excluded: {
     badLines: number;
     unmatchedSymbols: string[];
@@ -53,18 +67,19 @@ export interface CardsOutput {
 }
 
 /**
- * Price of an asset at time t = close of the 1h candle CONTAINING t, i.e. the price at the
- * first hour boundary at or after t. Entry is therefore never before the signal (no lookahead),
- * at the cost of up to one hour of lag; exits use the same rule. Only final candles count.
+ * Price of an asset at time t = OPEN of the first 1h candle that starts at or after t. Entry is
+ * therefore never before the signal (no lookahead), at most 1h after it. The exit at t + horizon
+ * uses the same rule; horizons are whole hours, so the exit is the open of the candle starting
+ * at entry + horizon.
  */
 export function makePriceAt(candlesBySymbol: Map<string, Candle[]>): PriceAt {
   const index = new Map<string, Map<number, number>>();
   for (const [sym, candles] of candlesBySymbol) {
     const m = new Map<number, number>();
-    for (const c of candles) if (c.isFinal && c.c > 0) m.set(c.t, c.c);
+    for (const c of candles) if (c.o > 0) m.set(c.t, c.o);
     index.set(sym, m);
   }
-  return (symbol, tMs) => index.get(symbol)?.get(Math.floor(tMs / HOUR_MS) * HOUR_MS) ?? null;
+  return (symbol, tMs) => index.get(symbol)?.get(Math.ceil(tMs / HOUR_MS) * HOUR_MS) ?? null;
 }
 
 function directionOf(events: SignalEvent[]): Card["direction"] {
@@ -88,6 +103,7 @@ function buildCard(
     periodStartMs,
     periodEndMs,
     seed: SEED,
+    sims: SIMS,
   });
   return {
     asset,
@@ -130,9 +146,10 @@ export function buildCards(input: BuildInput): CardsOutput {
   const byKey = new Map<string, SignalEvent[]>();
   for (const s of usable) {
     names.set(s.signalKey, s.signalName);
-    const g = `${s.symbol}\u0000${s.signalKey}`;
+    const g = `${s.symbol}\u0000${s.signalKey}\u0000${s.direction}`;
     byGroup.set(g, [...(byGroup.get(g) ?? []), toEvent(s)]);
-    byKey.set(s.signalKey, [...(byKey.get(s.signalKey) ?? []), toEvent(s)]);
+    const kd = `${s.signalKey}\u0000${s.direction}`;
+    byKey.set(kd, [...(byKey.get(kd) ?? []), toEvent(s)]);
   }
 
   const cards: Card[] = [];
@@ -141,10 +158,20 @@ export function buildCards(input: BuildInput): CardsOutput {
     cards.push(buildCard(asset, key, names.get(key) ?? key, events, priceAt, periodStartMs, periodEndMs));
   }
   const pooled: Card[] = [];
-  for (const [key, events] of byKey) {
+  for (const [kd, events] of byKey) {
+    const key = kd.split("\u0000")[0] ?? "";
     pooled.push(buildCard("ALL", key, names.get(key) ?? key, events, priceAt, periodStartMs, periodEndMs));
   }
-  const by4h = (a: Card, b: Card) => (pct4h(b) ?? -1) - (pct4h(a) ?? -1) || b.count - a.count;
+  const tested: Record<string, number> = {};
+  const surviving: Record<string, number> = {};
+  const survivingPooled: Record<string, number> = {};
+  const testedPooled: Record<string, number> = {};
+  for (const h of HORIZONS) {
+    [tested[h.label], surviving[h.label]] = applyBh(cards, h.label);
+    [testedPooled[h.label], survivingPooled[h.label]] = applyBh(pooled, h.label);
+  }
+  const by4h = (a: Card, b: Card) =>
+    surv4h(b) - surv4h(a) || (minP4h(a) ?? 2) - (minP4h(b) ?? 2) || b.count - a.count;
   cards.sort(by4h);
   pooled.sort(by4h);
 
@@ -157,6 +184,19 @@ export function buildCards(input: BuildInput): CardsOutput {
     generatedAt: input.generatedAt,
     period: { from: new Date(periodStartMs).toISOString(), to: new Date(periodEndMs).toISOString() },
     source: SOURCE,
+    method: {
+      entry:
+        "open of the first 1h candle starting at or after the signal; exit at the open one horizon later",
+      declustered:
+        "per asset x signalKey x direction x horizon, events starting before the previous kept event's horizon ended are dropped",
+      sims: SIMS,
+      bhQ: BH_Q,
+      cardsTested: tested,
+      cardsSurviving: surviving,
+      pooledTested: testedPooled,
+      pooledSurviving: survivingPooled,
+      caveat: "In-sample: one ~5-week period. Surviving Benjamini-Hochberg is not a forecast.",
+    },
     excluded: {
       badLines: input.badLines,
       unmatchedSymbols: [...new Set(unmatched.map((s) => s.symbol))].sort(),
@@ -169,27 +209,63 @@ export function buildCards(input: BuildInput): CardsOutput {
   };
 }
 
-function pct4h(c: Card): number | null {
-  return c.horizons.find((h) => h.horizon === "4h")?.percentile ?? null;
+function minP4h(c: Card): number | null {
+  const h = c.horizons.find((x) => x.horizon === "4h");
+  return h?.pBeat == null || h.pWorse == null ? null : Math.min(h.pBeat, h.pWorse);
+}
+
+/** 1 if the 4h verdict survived BH (either tail), else 0. */
+function surv4h(c: Card): number {
+  const v = c.horizons.find((x) => x.horizon === "4h")?.verdict;
+  return v === "beat-random" || v === "worse-than-random" ? 1 : 0;
+}
+
+/**
+ * Benjamini-Hochberg across all cards that have p-values at this horizon, separately for each
+ * tail (beat / worse), and sets the final verdicts. Returns [cards tested, cards surviving].
+ */
+function applyBh(cards: Card[], label: string): [number, number] {
+  const hs = cards
+    .map((c) => c.horizons.find((h) => h.horizon === label))
+    .filter((h): h is CardHorizon => h !== undefined && h.pBeat !== null && h.pWorse !== null);
+  const qb = bhQValues(hs.map((h) => h.pBeat as number));
+  const qw = bhQValues(hs.map((h) => h.pWorse as number));
+  let surviving = 0;
+  hs.forEach((h, i) => {
+    h.qBeat = qb[i] ?? null;
+    h.qWorse = qw[i] ?? null;
+    if ((qb[i] ?? 1) <= BH_Q) {
+      h.verdict = "beat-random";
+      surviving++;
+    } else if ((qw[i] ?? 1) <= BH_Q) {
+      h.verdict = "worse-than-random";
+      surviving++;
+    } else h.verdict = "no-better-than-random";
+  });
+  return [hs.length, surviving];
 }
 
 const pr = (x: number | null) => (x === null ? "-" : `${(x * 100).toFixed(2)}%`);
 
-/** Compact table, one row per card, sorted as given (by 4h percentile). */
+const num = (x: number | null, d = 4) => (x === null ? "-" : x.toFixed(d));
+
+/** Compact table, one row per card, sorted as given (by 4h p). n = kept/raw after de-clustering. */
 export function formatTable(cards: Card[], top: number): string {
   const head =
-    "asset    signal                                        dir        n   1h net   4h net  4h pct  24h net  verdict(4h)";
+    "asset    signal                                        dir      n(4h)  1h net   4h net  4h p     4h q     24h net  verdict(4h)";
   const rows = cards.slice(0, top).map((c) => {
     const h = (l: string) => c.horizons.find((x) => x.horizon === l);
     const h4 = h("4h");
+    const worse = h4?.verdict === "worse-than-random";
     return [
       c.asset.padEnd(8),
       c.signalName.slice(0, 44).padEnd(44),
-      c.direction.padEnd(7),
-      String(c.count).padStart(5),
-      pr(h("1h")?.meanNet ?? null).padStart(8),
+      c.direction.slice(0, 5).padEnd(5),
+      `${h4?.n ?? 0}/${h4?.nRaw ?? 0}`.padStart(8),
+      pr(h("1h")?.meanNet ?? null).padStart(7),
       pr(h4?.meanNet ?? null).padStart(8),
-      `${h4?.percentile == null ? "-" : (h4.percentile * 100).toFixed(1)}`.padStart(7),
+      num((worse ? h4?.pWorse : h4?.pBeat) ?? null).padStart(7),
+      num((worse ? h4?.qWorse : h4?.qBeat) ?? null).padStart(7),
       pr(h("24h")?.meanNet ?? null).padStart(8),
       h4?.verdict ?? "-",
     ].join(" ");
@@ -258,10 +334,16 @@ async function main(): Promise<void> {
   const failed: string[] = [];
   const queue = [...assets];
   await Promise.all(
-    Array.from({ length: 4 }, async () => {
+    Array.from({ length: 2 }, async () => {
       for (let a = queue.shift(); a !== undefined; a = queue.shift()) {
         try {
-          candlesBySymbol.set(a, await fetchCandles(api, a, fromMs, toMs));
+          try {
+            candlesBySymbol.set(a, await fetchCandles(api, a, fromMs, toMs));
+          } catch {
+            // one retry after a pause (rate limits)
+            await new Promise((r) => setTimeout(r, 3000));
+            candlesBySymbol.set(a, await fetchCandles(api, a, fromMs, toMs));
+          }
         } catch (err) {
           console.error(`candle fetch failed for ${a}: ${(err as Error).message}`);
           failed.push(a);
@@ -286,8 +368,16 @@ async function main(): Promise<void> {
   console.log(
     `excluded: ${out.excluded.badLines} bad lines; ${out.excluded.unmatchedSignals} signals on ${out.excluded.unmatchedSymbols.length} symbols not on Phoenix (${out.excluded.unmatchedSymbols.join(",")}); fetch failed: ${out.excluded.candleFetchFailed.join(",") || "none"}; missing price (1h/4h/24h): ${HORIZONS.map((h) => out.excluded.missingPrice[h.label]).join("/")}`,
   );
+  const m = out.method;
+  const per = (r: Record<string, number>) => HORIZONS.map((h) => `${h.label}=${r[h.label]}`).join(" ");
+  console.log(`entry: ${m.entry}\nde-clustered: ${m.declustered}`);
   console.log(
-    `\nPer asset x signal (top ${top} of ${out.cards.length} by 4h percentile; net of 2x0.035% taker fee; pct = rank vs random entry)`,
+    `cards tested per horizon (n>=30 after de-clustering): ${per(m.cardsTested)}; BH q=${m.bhQ}; surviving: ${per(m.cardsSurviving)}; sims ${m.sims}`,
+  );
+  console.log(`pooled views tested: ${per(m.pooledTested)}; surviving: ${per(m.pooledSurviving)}`);
+  console.log(`CAVEAT: ${m.caveat}`);
+  console.log(
+    `\nPer asset x signal x direction (top ${top} of ${out.cards.length} survivors first, then by 4h p; net of 2x0.035% taker fee; p/q one-sided for the tail named by the verdict (worse rows show the worse tail))`,
   );
   console.log(formatTable(out.cards, top));
   console.log(`\nPooled across assets, by signal (top ${top} of ${out.pooled.length})`);
