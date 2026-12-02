@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  collectCandlePages,
   createPhoenixReader,
   normaliseCandle,
   normaliseMarketStats,
@@ -132,5 +133,54 @@ describe("createPhoenixReader deadline", () => {
     ctrl.abort(new Error("stop"));
     await expect(p).rejects.toThrow("stop");
     expect(aborted).toBe(1);
+  });
+});
+
+describe("collectCandlePages", () => {
+  const bar = (time: number, close: number, isFinal = true) => ({
+    time,
+    open: 1,
+    high: 2,
+    low: 0.5,
+    close,
+    isFinal,
+  });
+
+  it("follows cursors, sorts ascending and de-duplicates", async () => {
+    const cursors: (string | undefined)[] = [];
+    const pages: Record<
+      string,
+      { bars: ReturnType<typeof bar>[]; page: { hasMore: boolean; nextCursor?: string } }
+    > = {
+      first: { bars: [bar(3, 3), bar(2, 2)], page: { hasMore: true, nextCursor: "c1" } },
+      c1: { bars: [bar(2, 2), bar(1, 1)], page: { hasMore: true, nextCursor: "c2" } },
+      c2: { bars: [bar(4, 4, false)], page: { hasMore: false } },
+    };
+    const out = await collectCandlePages(async (cursor) => {
+      cursors.push(cursor);
+      return pages[cursor ?? "first"];
+    });
+    expect(cursors).toEqual([undefined, "c1", "c2"]);
+    expect(out.map((c) => c.t)).toEqual([1, 2, 3, 4]);
+    expect(out[3].isFinal).toBe(false);
+  });
+
+  it("prefers the final copy of a duplicated candle", async () => {
+    const out = await collectCandlePages(async (cursor) =>
+      cursor
+        ? { bars: [bar(1, 9, true)], page: { hasMore: false } }
+        : { bars: [bar(1, 5, false)], page: { hasMore: true, nextCursor: "n" } },
+    );
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ c: 9, isFinal: true });
+  });
+
+  it("stops on a repeated cursor", async () => {
+    let calls = 0;
+    await collectCandlePages(async () => {
+      calls++;
+      return { bars: [], page: { hasMore: true, nextCursor: "same" } };
+    });
+    expect(calls).toBe(2);
   });
 });
