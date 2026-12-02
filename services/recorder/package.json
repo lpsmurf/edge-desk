@@ -17,7 +17,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "scan": "tsx src/scan.ts",
     "calibrate": "tsx src/calibrate.ts",
-    "record": "tsx src/record.ts"
+    "record": "tsx src/record.ts",
+    "report": "tsx src/report.ts"
   },
   "dependencies": {
     "@edge-desk/core": "workspace:*",
