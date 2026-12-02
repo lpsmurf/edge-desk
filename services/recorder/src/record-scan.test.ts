@@ -43,7 +43,12 @@ describe("record runScan (canonical scan + captured reads)", () => {
       { series: ["A"] },
       {
         world: {
-          listActiveMarkets: async () => [market, { ...market, ticker: "CLOSED", status: "closed" }],
+          listActiveMarkets: async () => ({
+            markets: [market, { ...market, ticker: "CLOSED", status: "closed" }],
+            issues: [],
+            skipped: 0,
+            skipReason: null,
+          }),
           getOrderbook: async () => fx<WorldOrderbookResponse>("orderbook-both-sides"),
         },
         phoenix: {

@@ -38,26 +38,27 @@ export async function runScan(
   let marketsFetchedAt: string | undefined;
   const deps: Required<ScanDeps> = {
     world: {
-      async listActiveMarkets(series) {
-        const list = await base.world.listActiveMarkets(series);
+      async listActiveMarkets(series, ro) {
+        const list = await base.world.listActiveMarkets(series, ro);
         marketsFetchedAt = new Date().toISOString();
-        markets.push(...list.filter((m) => m.status === "active"));
+        markets.push(...list.markets.filter((m) => m.status === "active"));
         return list;
       },
-      async getOrderbook(ticker) {
-        const ob = await base.world.getOrderbook(ticker);
+      async getOrderbook(ticker, ro) {
+        const ob = await base.world.getOrderbook(ticker, ro);
         const at = new Date().toISOString();
         quotes.push(...[ob.yesMint, ob.noMint].map((mint) => normaliseQuote(ob, mint, at)));
         return ob;
       },
     },
     phoenix: {
-      async getMarketSnapshot(asset) {
-        const snapshot = await base.phoenix.getMarketSnapshot(asset);
+      async getMarketSnapshot(asset, ro) {
+        const snapshot = await base.phoenix.getMarketSnapshot(asset, ro);
         refs.set(asset, { snapshot });
         return snapshot;
       },
-      getRecentCandles: (asset, interval, limit) => base.phoenix.getRecentCandles(asset, interval, limit),
+      getRecentCandles: (asset, interval, limit, ro) =>
+        base.phoenix.getRecentCandles(asset, interval, limit, ro),
     },
   };
   const envelope = await runCanonicalScan(opts, deps);

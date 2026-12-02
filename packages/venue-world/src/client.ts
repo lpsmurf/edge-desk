@@ -41,7 +41,10 @@ export interface WorldClient {
   /** Active events of one series, markets inlined, all pages. */
   listActiveEvents(seriesTicker: string, opts?: ReadOptions): Promise<WorldEvent[]>;
   /** Finalized markets of one series with who won (unverified against a live key). */
-  listResolutions(seriesTicker: string, opts?: ReadOptions): Promise<{ ticker: string; yesWon: boolean | "scalar" }[]>;
+  listResolutions(
+    seriesTicker: string,
+    opts?: ReadOptions,
+  ): Promise<{ ticker: string; yesWon: boolean | "scalar" }[]>;
   /** Same, normalised to core markets; unparseable markets are dropped but counted and reported. */
   listActiveMarkets(seriesTicker: string, opts?: ReadOptions): Promise<MarketList>;
   getOrderbook(marketTicker: string, opts?: ReadOptions): Promise<WorldOrderbookResponse>;
