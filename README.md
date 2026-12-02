@@ -22,7 +22,7 @@ Day 1 of the build. See [docs/PLAN.md](docs/PLAN.md) for scope, schedule and arc
 Everything in this repository was written during the hackathon (2–8 Dec 2026), except code ported from
 the author's earlier projects, which is marked in the commit that ports it and listed here:
 
-- _(none yet)_
+- `packages/core/src/devig.ts` and `kelly.ts`: ported from the author's private `polysharp` repo (Oct–Nov 2026). De-vig is unchanged plus a new `clvPoints`; Kelly was rewritten to be fee-aware with injected parameters.
 
 ## License
 
