@@ -8,7 +8,7 @@
 - [ ] T003 [US1] core `ledger/windows.ts`: window enumeration, evaluation points, no-lookahead slicing of candles, TWAP-proxy settlement; tests — *agent*
 - [ ] T004 [US1] core `ledger/calibration.ts`: Brier, log-loss, buckets; tests with hand values — *agent*
 - [ ] T005 [US1] venue-phoenix: `getCandlesRange(symbol, "1m", fromMs, toMs)` paging through history; report how far back 1m goes — *agent*
-- [ ] T006 [US1] recorder `calibrate.ts` + script: `--assets BTC,ETH,SOL --days 7 --windows 15,60`; writes calibration-point events and prints the table — *agent*
+- [x] T006 [US1] recorder `calibrate.ts` + script: `--assets BTC,ETH,SOL --days 7 --windows 15,60`; writes calibration-point events and prints the table — *agent*
 
 ## Phase 3: US2 live paper ledger (P2) — blocked on WORLD_API_KEY
 - [ ] T007 [US2] core `ledger/paper.ts`: open/close/void, PnL, CLV; tests — *agent*

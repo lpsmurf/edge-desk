@@ -78,7 +78,7 @@ describe("evaluateWindow", () => {
       1,
     );
     const S = at(candles, E - MIN).c;
-    const K = avg(at(candles, START));
+    const K = avg(at(candles, START - MIN));
     expect(r.S).toBe(S);
     expect(r.K).toBe(K);
     expect(r.sigma).toBe(sigma);
@@ -141,7 +141,7 @@ describe("evaluateWindow", () => {
 
   it("a gap anywhere in the required candles skips the window", () => {
     const E = START + 15 * MIN;
-    for (const missing of [E - 120 * MIN, E - 30 * MIN, E - MIN, START, START + 59 * MIN]) {
+    for (const missing of [E - 120 * MIN, E - 30 * MIN, E - MIN, START - MIN, START + 59 * MIN]) {
       const gappy = candles.filter((c) => c.t !== missing);
       expect(
         evaluateWindow({ candles: gappy, windowStartMs: START, lengthMin: 60, minutesBeforeClose: 45 }),
@@ -178,8 +178,34 @@ describe("evaluateWindow", () => {
     });
   });
 
-  it("evaluation before the open candle is complete skips", () => {
-    expect(evaluateWindow({ candles, windowStartMs: START, lengthMin: 15, minutesBeforeClose: 15 })).toEqual({
+  it("K is the OHLC average of the pre-open candle, not the candle starting at the open", () => {
+    const r = evaluateWindow({ candles, windowStartMs: START, lengthMin: 60, minutesBeforeClose: 45 });
+    if ("skipped" in r) throw new Error(r.skipped);
+    expect(r.K).toBe(avg(at(candles, START - MIN)));
+    expect(r.K).not.toBe(avg(at(candles, START)));
+    // Changing the candle that starts at the open leaves K unchanged; changing the pre-open one moves it.
+    const openChanged = candles.map((c) => (c.t === START ? { ...c, o: c.o * 1.01, h: c.h * 1.01 } : c));
+    const r2 = evaluateWindow({
+      candles: openChanged,
+      windowStartMs: START,
+      lengthMin: 60,
+      minutesBeforeClose: 45,
+    });
+    if ("skipped" in r2) throw new Error(r2.skipped);
+    expect(r2.K).toBe(r.K);
+    const preChanged = candles.map((c) => (c.t === START - MIN ? { ...c, c: c.c * 1.01 } : c));
+    const r3 = evaluateWindow({
+      candles: preChanged,
+      windowStartMs: START,
+      lengthMin: 60,
+      minutesBeforeClose: 45,
+    });
+    if ("skipped" in r3) throw new Error(r3.skipped);
+    expect(r3.K).not.toBe(r.K);
+  });
+
+  it("evaluation before the window opens skips", () => {
+    expect(evaluateWindow({ candles, windowStartMs: START, lengthMin: 15, minutesBeforeClose: 16 })).toEqual({
       skipped: "open-not-known",
     });
     expect(evaluateWindow({ candles, windowStartMs: START, lengthMin: 15, minutesBeforeClose: 0 })).toEqual({
@@ -188,7 +214,7 @@ describe("evaluateWindow", () => {
   });
 
   it("settlement tie goes up; a hair below goes down", () => {
-    const open = at(candles, START);
+    const open = at(candles, START - MIN); // K comes from the pre-open candle
     const settleT = START + 59 * MIN;
     const tie = candles.map((c) => (c.t === settleT ? { ...open, t: settleT } : c));
     const r = evaluateWindow({ candles: tie, windowStartMs: START, lengthMin: 60, minutesBeforeClose: 5 });

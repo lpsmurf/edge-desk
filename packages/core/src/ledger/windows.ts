@@ -94,9 +94,13 @@ const priceOk = (c: Candle1m): boolean => [c.o, c.h, c.l, c.c].every((x) => Numb
  * Let E = close − minutesBeforeClose. The prediction only reads candles that ended at or before E:
  * - σ: realized vol of the closes of the `volLookback` candles covering [E − volLookback min, E).
  * - S: close of the candle covering [E − 1 min, E).
- * - K: OHLC average of the candle starting at window open (TWAP proxy, FR-004). It must end by E.
- * The outcome reads the candle covering [close − 1 min, close): up iff its OHLC average ≥ K
- * (ties go up, matching "close ≥ open").
+ * - K: OHLC average of the candle covering [windowStart − 1 min, windowStart), the pre-open minute.
+ *   World resolves Up/Down from Chainlink 60 s TWAP values at the open and close timestamps
+ *   (docs.world.xyz market-resolution, up-down). ASSUMPTION: both are TRAILING averages, i.e. the
+ *   TWAP at time t covers [t − 60 s, t]. The 1-minute OHLC average is our proxy for that (FR-004).
+ *   This candle ends at the window start, so it is always known by E.
+ * The outcome reads the candle covering [close − 1 min, close), the trailing minute at close:
+ * up iff its OHLC average ≥ K (ties go up, matching "close ≥ open").
  * Any required candle missing or not final → skipped, never guessed.
  */
 export function evaluateWindow({
@@ -112,9 +116,8 @@ export function evaluateWindow({
   }
   const closeMs = windowStartMs + lengthMin * MINUTE_MS;
   const evalMs = closeMs - minutesBeforeClose * MINUTE_MS;
-  // The open candle [start, start + 1 min) must be complete at E.
-  if (!(evalMs >= windowStartMs + MINUTE_MS) || !(minutesBeforeClose > 0))
-    return { skipped: "open-not-known" };
+  // The pre-open candle ends at the window start, so only E after the open matters.
+  if (!(evalMs >= windowStartMs) || !(minutesBeforeClose > 0)) return { skipped: "open-not-known" };
 
   const pick = (t: number): Candle1m | WindowSkipReason => {
     const c = candleAt(candles, t);
@@ -130,7 +133,7 @@ export function evaluateWindow({
     if (typeof c === "string") return { skipped: c };
     closes.push(c.c);
   }
-  const openCandle = pick(windowStartMs);
+  const openCandle = pick(windowStartMs - MINUTE_MS);
   if (typeof openCandle === "string") return { skipped: openCandle };
   const settleCandle = pick(closeMs - MINUTE_MS);
   if (typeof settleCandle === "string") return { skipped: settleCandle };
