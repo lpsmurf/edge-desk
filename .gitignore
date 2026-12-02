@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.next/
+.turbo/
+coverage/
+*.log
+.DS_Store
+
+# secrets: only .env.example is committed
+.env
+.env.*
+!.env.example
+
+# local data from the recorder
+data/
+*.sqlite
+*.db

@@ -1,0 +1,29 @@
+# Edge Desk
+
+An edge desk for Solana perps and prediction markets: it shows whether a trade idea is skill or noise
+before you sign it.
+
+- Prices World prediction markets against a fair value built from Phoenix perp prices and sharp
+  bookmaker lines, after all fees.
+- Turns an idea into a ticket — a World order, a Phoenix hedge, or both — that you approve in Solflare.
+- Keeps a public paper ledger of every flagged idea and how it resolved.
+- Exposes the same engine to agents through an MCP server and CLI. Agents prepare tickets; they never sign.
+
+Built for the Solana **Perps and Prediction Markets** hackathon (Dec 2026).
+
+> Research software. Not financial advice. Perpetuals and prediction markets can lose your whole stake.
+
+## Status
+
+Day 1 of the build. See [docs/PLAN.md](docs/PLAN.md) for scope, schedule and architecture.
+
+## Built during the hackathon
+
+Everything in this repository was written during the hackathon (2–8 Dec 2026), except code ported from
+the author's earlier projects, which is marked in the commit that ports it and listed here:
+
+- _(none yet)_
+
+## License
+
+MIT
