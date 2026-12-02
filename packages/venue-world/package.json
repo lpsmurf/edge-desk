@@ -1,0 +1,22 @@
+{
+  "name": "@edge-desk/venue-world",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "World prediction market client: discovery, quotes, unsigned orders.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@edge-desk/core": "workspace:*"
+  }
+}

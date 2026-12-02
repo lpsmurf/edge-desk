@@ -1,0 +1,24 @@
+{
+  "name": "@edge-desk/ticket",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Turns an idea into unsigned transactions with size, slippage and expiry limits.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@edge-desk/core": "workspace:*",
+    "@edge-desk/venue-world": "workspace:*",
+    "@edge-desk/venue-phoenix": "workspace:*"
+  }
+}

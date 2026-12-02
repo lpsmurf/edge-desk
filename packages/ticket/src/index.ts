@@ -1,0 +1,2 @@
+// Turns an idea into unsigned transactions with size, slippage and expiry limits.
+export const PACKAGE = "@edge-desk/ticket";

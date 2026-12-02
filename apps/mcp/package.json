@@ -1,0 +1,23 @@
+{
+  "name": "@edge-desk/mcp",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "MCP server and `edge` CLI over the same engine. Prepares tickets; never signs.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@edge-desk/core": "workspace:*",
+    "@edge-desk/ticket": "workspace:*"
+  }
+}

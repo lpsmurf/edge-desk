@@ -1,0 +1,28 @@
+{
+  "name": "@edge-desk/venue-phoenix",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Phoenix perps client (Rise SDK): prices, hedge orders, Flight routing.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "spike": "tsx scripts/spike.ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@edge-desk/core": "workspace:*",
+    "@ellipsis-labs/rise": "0.11.1"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15"
+  }
+}
