@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { type Candle, createPhoenixReader, type MarketSnapshot } from "@edge-desk/venue-phoenix";
 import {
   createWorldClient,
+  normaliseEventsLenient,
   type WorldEvent,
   type WorldEventsResponse,
   type WorldOrderbookResponse,
@@ -35,9 +36,9 @@ const btcEvent = (openPrice?: string): WorldEvent => {
 };
 
 const worldWith = (event: WorldEvent, fail: string[] = []): NonNullable<ScanDeps["world"]> => ({
-  listActiveEvents: async (s) => {
+  listActiveMarkets: async (s) => {
     if (fail.includes(s)) throw new Error(`no ${s}`);
-    return [event];
+    return normaliseEventsLenient([event]);
   },
   getOrderbook: async () => fx<WorldOrderbookResponse>("orderbook-both-sides"),
 });
@@ -99,7 +100,12 @@ function stalledTransport() {
 describe("scanCoverage", () => {
   it("reports partial failure without throwing", () => {
     const c = scanCoverage(["A", "B"], [{ series: "B", error: "boom" }]);
-    expect(c).toEqual({ series: ["A", "B"], ok: ["A"], failed: [{ series: "B", error: "boom" }] });
+    expect(c).toEqual({
+      series: ["A", "B"],
+      ok: ["A"],
+      failed: [{ series: "B", error: "boom" }],
+      skippedMarkets: 0,
+    });
   });
 });
 
@@ -117,6 +123,7 @@ describe("runScan (fake clients)", () => {
         { series: "A", error: "no A" },
         { series: "B", error: "no B" },
       ],
+      skippedMarkets: 0,
     });
   });
 
@@ -130,6 +137,7 @@ describe("runScan (fake clients)", () => {
       series: ["GOOD", "BAD"],
       ok: ["GOOD"],
       failed: [{ series: "BAD", error: "no BAD" }],
+      skippedMarkets: 0,
     });
     expect(env.errors).toEqual([{ source: "phoenix", asset: "BTC", error: "phoenix down" }]);
     expect(env.ideas.length).toBeGreaterThan(0);
@@ -155,6 +163,31 @@ describe("runScan (fake clients)", () => {
     );
     expect(env.errors).toEqual([]);
     expect(env.ideas.some((i) => i.fairProbability !== null)).toBe(true);
+  });
+});
+
+describe("runScan reports skipped World markets", () => {
+  it("counts unparseable markets in coverage and names series and reason in errors", async () => {
+    const good = btcEvent();
+    const m = good.markets?.[0];
+    if (!m) throw new Error("no market");
+    // Two extra markets without a CASH accounts entry: unparseable, so dropped.
+    const broken = [1, 2].map((n) => ({ ...m, ticker: `${m.ticker}-BROKEN${n}`, accounts: {} }));
+    const event: WorldEvent = { ...good, markets: [m, ...broken] };
+    const env = await runScan(
+      { series: ["A"] },
+      { world: worldWith(event), phoenix: phoenixWith(60_000, 60_000) },
+    );
+    expect(env.coverage.skippedMarkets).toBe(2);
+    expect(env.coverage.ok).toEqual(["A"]);
+    expect(env.errors).toEqual([
+      {
+        source: "world",
+        series: "A",
+        error: expect.stringMatching(/^2 market\(s\) skipped as unparseable: .*BROKEN1.*CASH/),
+      },
+    ]);
+    expect(new Set(env.ideas.map((i) => i.marketTicker))).toEqual(new Set([m.ticker]));
   });
 });
 

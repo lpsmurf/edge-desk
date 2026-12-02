@@ -251,8 +251,34 @@ describe("normaliseEventLenient", () => {
     expect(markets).toHaveLength(1);
     expect(markets[0]?.openPriceUsd).toBeNull();
     expect(issues).toEqual([
-      { ticker: markets[0]?.ticker, asset: "BTC", error: expect.stringContaining("open_price") },
+      {
+        ticker: markets[0]?.ticker,
+        asset: "BTC",
+        error: expect.stringContaining("open_price"),
+        skipped: false,
+      },
     ]);
+  });
+});
+
+describe("listActiveMarkets reports what it drops", () => {
+  it("returns skipped count and first reason instead of dropping silently", async () => {
+    const ev = fx<WorldEventsResponse>("events-updown-open-price");
+    const m = ev.events[0]?.markets?.[0];
+    if (!ev.events[0] || !m) throw new Error("no market");
+    const body = {
+      events: [{ ...ev.events[0], markets: [m, { ...m, ticker: "BROKEN", accounts: {} }] }],
+      cursor: null,
+    };
+    const c = createWorldClient({
+      apiKey: "k",
+      fetchImpl: (async () => new Response(JSON.stringify(body), { status: 200 })) as unknown as typeof fetch,
+    });
+    const list = await c.listActiveMarkets("WXBTC60M");
+    expect(list.markets.map((x) => x.ticker)).toEqual([m.ticker]);
+    expect(list.skipped).toBe(1);
+    expect(list.skipReason).toContain("BROKEN");
+    expect(list.issues).toEqual([expect.objectContaining({ ticker: "BROKEN", skipped: true })]);
   });
 });
 

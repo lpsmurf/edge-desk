@@ -21,7 +21,8 @@ import {
 } from "@edge-desk/venue-phoenix";
 import {
   createWorldClient,
-  normaliseEventLenient,
+  type MarketList,
+  normaliseEventsLenient,
   normaliseQuote,
   type WorldClient,
   type WorldEventsResponse,
@@ -66,6 +67,8 @@ export interface Coverage {
   series: string[];
   ok: string[];
   failed: SeriesFailure[];
+  /** World markets dropped as unparseable across all series (each series' reason is in `errors`) */
+  skippedMarkets: number;
 }
 
 /**
@@ -74,6 +77,8 @@ export interface Coverage {
  */
 export interface SourceError {
   source: "world" | "phoenix" | "pricing";
+  /** World series, for skipped-market reports */
+  series?: string;
   asset?: string;
   error: string;
 }
@@ -99,7 +104,7 @@ export interface ScanOptions {
 
 /** Injectable venue clients (tests); defaults are the real read-only clients. They get the scan's AbortSignal. */
 export interface ScanDeps {
-  world?: Pick<WorldClient, "listActiveEvents" | "getOrderbook">;
+  world?: Pick<WorldClient, "listActiveMarkets" | "getOrderbook">;
   phoenix?: Pick<PhoenixReader, "getMarketSnapshot" | "getRecentCandles">;
 }
 
@@ -129,6 +134,7 @@ interface WorldData {
   marketsFetchedAt: string;
   notes: string[];
   failed: SeriesFailure[];
+  skippedMarkets: number;
 }
 
 interface Reference {
@@ -156,20 +162,38 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   return Promise.race([promise, aborted]).finally(() => signal.removeEventListener("abort", onAbort));
 }
 
-const issueErrors = (issues: { ticker: string; asset?: string; error: string }[]): SourceError[] =>
-  issues.map((i) => ({ source: "world", ...(i.asset ? { asset: i.asset } : {}), error: i.error }));
+const MAX_REASON = 160;
+const short = (text: string) => (text.length > MAX_REASON ? `${text.slice(0, MAX_REASON - 1)}…` : text);
+
+/**
+ * Report a series' parse problems (constitution II, no hidden data loss): degraded markets one by one,
+ * dropped markets as one entry with the count and the first reason. Returns the dropped count.
+ */
+function recordList(series: string, list: MarketList, errors: SourceError[]): number {
+  for (const i of list.issues.filter((x) => !x.skipped)) {
+    errors.push({ source: "world", ...(i.asset ? { asset: i.asset } : {}), error: i.error });
+  }
+  if (list.skipped > 0) {
+    errors.push({
+      source: "world",
+      series,
+      error: short(`${list.skipped} market(s) skipped as unparseable: ${list.skipReason ?? "unknown"}`),
+    });
+  }
+  return list.skipped;
+}
 
 function loadFixtureWorld(series: string[], nowMs: number, errors: SourceError[]): WorldData {
   const notes = ["World data: FIXTURES (hand-built, not live); Phoenix data: LIVE"];
   const events = ["events-updown-open-price.json", "events-updown-no-open-price.json"].flatMap(
     (f) => readJson<WorldEventsResponse>(f).events,
   );
-  const markets = events
-    .filter((e) => series.includes(e.seriesTicker))
-    .flatMap((e) => {
-      const { markets: ms, issues } = normaliseEventLenient(e);
-      errors.push(...issueErrors(issues));
-      return ms;
+  let skippedMarkets = 0;
+  const markets = series
+    .flatMap((s) => {
+      const list = normaliseEventsLenient(events.filter((e) => e.seriesTicker === s));
+      skippedMarkets += recordList(s, list, errors);
+      return list.markets;
     })
     .map((m) => {
       // Roll past fixture windows forward by whole windows so the demo has time left.
@@ -190,7 +214,7 @@ function loadFixtureWorld(series: string[], nowMs: number, errors: SourceError[]
   const quotes = books.flatMap((ob) =>
     [ob.yesMint, ob.noMint].map((mint) => normaliseQuote(ob, mint, fetchedAt)),
   );
-  return { markets, quotes, marketsFetchedAt: fetchedAt, notes, failed: [] };
+  return { markets, quotes, marketsFetchedAt: fetchedAt, notes, failed: [], skippedMarkets };
 }
 
 async function loadLiveWorld(
@@ -201,15 +225,13 @@ async function loadLiveWorld(
 ): Promise<WorldData> {
   const notes = ["World data: LIVE; Phoenix data: LIVE"];
   const failed: SeriesFailure[] = [];
+  let skippedMarkets = 0;
   const lists = await Promise.all(
     series.map(async (s) => {
       try {
-        const events = await untilAborted(world.listActiveEvents(s, { signal }), signal);
-        return events.flatMap((e) => {
-          const { markets, issues } = normaliseEventLenient(e);
-          errors.push(...issueErrors(issues));
-          return markets;
-        });
+        const list = await untilAborted(world.listActiveMarkets(s, { signal }), signal);
+        skippedMarkets += recordList(s, list, errors);
+        return list.markets;
       } catch (err) {
         warn(`World ${s}: ${errMsg(err)}`);
         failed.push({ series: s, error: errMsg(err) });
@@ -225,7 +247,7 @@ async function loadLiveWorld(
       source: "world",
       error: `orderbooks skipped for ${markets.length} markets: ${errMsg(signal.reason)}`,
     });
-    return { markets, quotes: [], marketsFetchedAt, notes, failed };
+    return { markets, quotes: [], marketsFetchedAt, notes, failed, skippedMarkets };
   }
   const quotes = (
     await Promise.all(
@@ -246,7 +268,7 @@ async function loadLiveWorld(
       }),
     )
   ).flat();
-  return { markets, quotes, marketsFetchedAt, notes, failed };
+  return { markets, quotes, marketsFetchedAt, notes, failed, skippedMarkets };
 }
 
 async function loadReferences(
@@ -303,11 +325,12 @@ function rescaleFixtureOpens(data: WorldData, refs: Map<string, Reference>): voi
 }
 
 /** Coverage of a scan; throws ScanError when every requested series failed. */
-export function scanCoverage(series: string[], failed: SeriesFailure[]): Coverage {
+export function scanCoverage(series: string[], failed: SeriesFailure[], skippedMarkets = 0): Coverage {
   const coverage: Coverage = {
     series,
     ok: series.filter((s) => !failed.some((f) => f.series === s)),
     failed,
+    skippedMarkets,
   };
   if (series.length > 0 && coverage.ok.length === 0) {
     throw new ScanError(
@@ -341,7 +364,7 @@ export async function runScan(opts: ScanOptions = {}, deps: ScanDeps = {}): Prom
     const world = fixtures
       ? loadFixtureWorld(series, Date.now(), errors)
       : await loadLiveWorld(deps.world ?? createWorldClient(), series, signal, errors);
-    const coverage = scanCoverage(series, world.failed);
+    const coverage = scanCoverage(series, world.failed, world.skippedMarkets);
     const assets = [...new Set(world.markets.flatMap((m) => (m.asset ? [m.asset] : [])))];
     const refs = await loadReferences(deps.phoenix ?? createPhoenixReader(), assets, signal, errors);
     if (fixtures) rescaleFixtureOpens(world, refs);

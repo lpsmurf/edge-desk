@@ -104,6 +104,32 @@ export interface MarketIssue {
   ticker: string;
   asset?: string;
   error: string;
+  /** true: the market was dropped; false: kept without an open price */
+  skipped: boolean;
+}
+
+/** Markets of one series, with every parse problem reported (nothing is dropped silently). */
+export interface MarketList {
+  markets: Market[];
+  /** Kept-but-degraded markets (bad open price) and dropped ones */
+  issues: MarketIssue[];
+  /** Number of markets dropped as unparseable */
+  skipped: number;
+  /** First drop reason, null when nothing was dropped */
+  skipReason: string | null;
+}
+
+/** normaliseEventLenient over a list of events, with skip count and first skip reason. */
+export function normaliseEventsLenient(events: WorldEvent[]): MarketList {
+  const markets: Market[] = [];
+  const issues: MarketIssue[] = [];
+  for (const e of events) {
+    const r = normaliseEventLenient(e);
+    markets.push(...r.markets);
+    issues.push(...r.issues);
+  }
+  const dropped = issues.filter((i) => i.skipped);
+  return { markets, issues, skipped: dropped.length, skipReason: dropped[0]?.error ?? null };
 }
 
 /**
@@ -122,11 +148,13 @@ export function normaliseEventLenient(event: WorldEvent): { markets: Market[]; i
         ticker: m.ticker,
         ...(asset ? { asset } : {}),
         error: err instanceof Error ? err.message : String(err),
+        skipped: true,
       };
       issues.push(issue);
       if (!(err instanceof WorldOpenPriceError)) continue;
       try {
         markets.push(normaliseMarket(event, { ...m, metadata: { ...m.metadata, open_price: null } }));
+        issue.skipped = false;
       } catch (again) {
         issue.error += `; ${again instanceof Error ? again.message : String(again)}`;
       }

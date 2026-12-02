@@ -1,5 +1,5 @@
 import type { Market, Quote } from "@edge-desk/core";
-import { normaliseEventLenient, normaliseQuote } from "./normalise.js";
+import { type MarketList, normaliseEventsLenient, normaliseQuote } from "./normalise.js";
 import type { WorldEvent, WorldEventsResponse, WorldOrderbookResponse } from "./types.js";
 
 const DEFAULT_BASE_URL = "https://api.world.xyz";
@@ -40,8 +40,8 @@ export interface ReadOptions {
 export interface WorldClient {
   /** Active events of one series, markets inlined, all pages. */
   listActiveEvents(seriesTicker: string, opts?: ReadOptions): Promise<WorldEvent[]>;
-  /** Same, normalised to core markets; unparseable markets are skipped (normaliseEventLenient reports them). */
-  listActiveMarkets(seriesTicker: string, opts?: ReadOptions): Promise<Market[]>;
+  /** Same, normalised to core markets; unparseable markets are dropped but counted and reported. */
+  listActiveMarkets(seriesTicker: string, opts?: ReadOptions): Promise<MarketList>;
   getOrderbook(marketTicker: string, opts?: ReadOptions): Promise<WorldOrderbookResponse>;
   /** Accepts a YES or NO outcome mint; the response covers both sides. */
   getOrderbookByMint(mint: string, opts?: ReadOptions): Promise<WorldOrderbookResponse>;
@@ -183,7 +183,7 @@ export function createWorldClient(options: WorldClientOptions = {}): WorldClient
   return {
     listActiveEvents,
     async listActiveMarkets(seriesTicker, opts) {
-      return (await listActiveEvents(seriesTicker, opts)).flatMap((e) => normaliseEventLenient(e).markets);
+      return normaliseEventsLenient(await listActiveEvents(seriesTicker, opts));
     },
     getOrderbook,
     getOrderbookByMint,
