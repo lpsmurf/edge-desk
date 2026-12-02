@@ -2,3 +2,4 @@
 export const PACKAGE = "@edge-desk/ticket";
 export * from "./base58.js";
 export * from "./state.js";
+export * from "./two-leg.js";
