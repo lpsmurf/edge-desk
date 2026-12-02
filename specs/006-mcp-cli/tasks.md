@@ -4,4 +4,4 @@
 - [x] T002 [US1/US2] MCP server (stdio) registering tools with zod schemas and untrusted-data notes; in-process client test — *agent*
 - [x] T003 [US3] `edge` CLI (bin) over the same handlers, `--json` — *agent*
 - [x] T004 [US4] skill/SKILL.md + README section; `agent mcp add` instructions — *agent*
-- [ ] T005 Codex review: no signing path, input validation, injection handling, crash safety — *Codex*
+- [x] T005 Codex review (AX 20261202-b5c0b8, fixed in 174f36c): no signing path, input validation, injection handling, crash safety — *Codex*
