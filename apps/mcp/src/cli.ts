@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 // `edge` CLI over the same handlers as the MCP server. Read-only; never signs.
 import { parseArgs } from "node:util";
+import { ideaRow } from "./format.js";
 import { createHandlers } from "./handlers.js";
 
 const USAGE = `usage: edge <command> [--json]
   ideas [--min-edge 0.02]   ranked ideas
   explain <id>              inputs and fees for one idea
   ticket <id>               prepare a ticket (never signs)
-  calibration               paper-ledger calibration (not available yet)`;
-
-const fmt = (x: number | null) => (x === null ? "-" : x.toFixed(3));
+  calibration               paper-ledger calibration (not available yet)
+exit codes: 0 ok, 1 error or refused, 2 usage, 3 unavailable (feature not built yet)`;
 
 async function main(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
@@ -24,7 +24,7 @@ async function main(argv: string[]): Promise<number> {
   const [cmd, arg] = positionals;
   if (values.help || !cmd) {
     console.log(USAGE);
-    return cmd ? 0 : 2;
+    return values.help ? 0 : 2;
   }
   const h = createHandlers();
   const out = (data: unknown, human: () => void) =>
@@ -39,11 +39,14 @@ async function main(argv: string[]): Promise<number> {
       out(r, () => {
         console.log(`# dataMode=${r.dataMode} generated ${r.generatedAt}`);
         for (const n of r.notes) console.log(`# ${n}`);
-        for (const i of r.ideas) {
+        for (const f of r.coverage.failed)
+          console.log(`# WARNING World series ${f.series} FAILED: ${f.error}`);
+        for (const e of r.errors)
           console.log(
-            `${i.id}  ask ${fmt(i.price)}  fair ${fmt(i.fairProbability)}  net ${fmt(i.netEdge)}  ${i.actionable ? "ACTIONABLE" : i.reason}`,
+            `# WARNING ${e.source === "world" ? "World" : `Phoenix ${e.asset}`} FAILED: ${e.error}`,
           );
-        }
+        const nowMs = Date.now();
+        for (const i of r.ideas) console.log(ideaRow(i, nowMs));
         if (r.ideas.length === 0) console.log("(no ideas)");
       });
       return 0;
@@ -58,12 +61,12 @@ async function main(argv: string[]): Promise<number> {
       if (!arg) throw new Error("usage: edge ticket <id>");
       const r = await h.prepareTicket({ id: arg });
       out(r, () => console.log(`${r.status}: ${r.reason}`));
-      return r.status === "refused" ? 1 : 0;
+      return r.status === "refused" ? 1 : 3;
     }
     case "calibration": {
       const r = await h.ledgerSummary();
       out(r, () => console.log(`not available: ${r.reason}`));
-      return 0;
+      return 3;
     }
     default:
       console.error(`unknown command "${cmd}"\n${USAGE}`);

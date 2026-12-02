@@ -1,6 +1,6 @@
 import type { Idea } from "@edge-desk/core";
 import { describe, expect, it } from "vitest";
-import { createHandlers } from "./handlers.js";
+import { createHandlers, isSolanaAddress } from "./handlers.js";
 
 const idea = (over: Partial<Idea>): Idea =>
   ({
@@ -32,6 +32,8 @@ const env = (dataMode: "live" | "fixture") => async () => ({
   dataMode,
   generatedAt: "2026-12-02T00:00:00.000Z",
   notes: ["n"],
+  coverage: { series: ["S"], ok: ["S"], failed: [] },
+  errors: [],
   ideas: ideas.map((i) => ({ ...i, dataMode })),
 });
 
@@ -74,5 +76,21 @@ describe("handlers", () => {
 
   it("ledgerSummary is a stub", async () => {
     expect((await createHandlers(env("live")).ledgerSummary()).available).toBe(false);
+  });
+});
+
+describe("isSolanaAddress", () => {
+  it("accepts a real address", () => {
+    expect(isSolanaAddress("11111111111111111111111111111111")).toBe(true);
+    expect(isSolanaAddress("So11111111111111111111111111111111111111112")).toBe(true);
+  });
+  it("rejects hex, phrases, secret-key-length base58", () => {
+    expect(isSolanaAddress("a".repeat(64))).toBe(false);
+    expect(
+      isSolanaAddress("abandon ability able about above absent absorb abstract absurd abuse access accident"),
+    ).toBe(false);
+    expect(isSolanaAddress("2".repeat(88))).toBe(false);
+    expect(isSolanaAddress("0OIl".repeat(9))).toBe(false);
+    expect(isSolanaAddress("")).toBe(false);
   });
 });

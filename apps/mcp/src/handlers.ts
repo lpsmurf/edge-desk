@@ -1,6 +1,6 @@
 // Tool handlers shared by the MCP server and the `edge` CLI. Read-only: nothing here signs or submits.
 import type { DataMode, Idea } from "@edge-desk/core";
-import { type Envelope, runScan } from "@edge-desk/recorder";
+import { type Coverage, type Envelope, runScan, type SourceError } from "@edge-desk/recorder";
 
 /** Where ideas come from; injected so tests need no network. */
 export type ScanSource = () => Promise<Envelope>;
@@ -19,9 +19,33 @@ export interface ListIdeasInput {
   limit?: number | undefined;
 }
 
-export type ListIdeasResult = Meta & { notes: string[]; count: number; ideas: Idea[] };
+export type ListIdeasResult = Meta & {
+  notes: string[];
+  /** partial failures: series/assets that could not be read */
+  coverage: Coverage;
+  errors: SourceError[];
+  count: number;
+  ideas: Idea[];
+};
 
 export type ExplainIdeaResult = Meta & { idea: Idea; notes: string[] };
+
+const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+
+/** True for a canonical Solana public key: base58 that decodes to exactly 32 bytes. */
+export function isSolanaAddress(s: string): boolean {
+  if (s.length < 32 || s.length > 44) return false;
+  let n = 0n;
+  for (const ch of s) {
+    const d = B58.indexOf(ch);
+    if (d < 0) return false;
+    n = n * 58n + BigInt(d);
+  }
+  const lead = s.length - s.replace(/^1+/, "").length;
+  const hex = n === 0n ? "" : n.toString(16);
+  const bytes = lead + Math.ceil(hex.length / 2);
+  return bytes === 32;
+}
 
 export interface PhoenixOrderInput {
   symbol: string;
@@ -73,6 +97,8 @@ export function createHandlers(source: ScanSource = defaultSource): Handlers {
         dataMode: env.dataMode,
         generatedAt: env.generatedAt,
         notes: env.notes,
+        coverage: env.coverage,
+        errors: env.errors,
         count: ideas.length,
         ideas,
       };

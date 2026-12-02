@@ -14,7 +14,14 @@ const idea = {
   reason: "ok",
 };
 const source = async () =>
-  ({ dataMode: "live", generatedAt: "2026-12-02T00:00:00.000Z", notes: [], ideas: [idea] }) as never;
+  ({
+    dataMode: "live",
+    generatedAt: "2026-12-02T00:00:00.000Z",
+    notes: [],
+    coverage: { series: [], ok: [], failed: [] },
+    errors: [],
+    ideas: [idea],
+  }) as never;
 
 async function connect(src: typeof source) {
   const [a, b] = InMemoryTransport.createLinkedPair();
@@ -62,5 +69,31 @@ describe("mcp server", () => {
     const bad = await c.callTool({ name: "list_ideas", arguments: { limit: -1 } }).catch((e: unknown) => e);
     expect((bad as { isError?: boolean }).isError ?? true).toBe(true);
     expect((await c.listTools()).tools.length).toBe(4);
+  });
+
+  it("rejects non-address authority without echoing it", async () => {
+    const c = await connect(source);
+    const secrets = [
+      "a".repeat(64),
+      "abandon ability able about above absent absorb abstract absurd abuse access accident",
+      "2".repeat(88),
+    ];
+    for (const authority of secrets) {
+      const r = await c
+        .callTool({
+          name: "prepare_ticket",
+          arguments: { phoenix: { symbol: "SOL", side: "buy", baseUnits: 1, authority } },
+        })
+        .catch((e: unknown) => ({ isError: true, content: [{ text: String(e) }] }));
+      expect(r.isError).toBe(true);
+      expect(JSON.stringify(r)).not.toContain(authority);
+    }
+    const ok = await c.callTool({
+      name: "prepare_ticket",
+      arguments: {
+        phoenix: { symbol: "SOL", side: "buy", baseUnits: 1, authority: "11111111111111111111111111111111" },
+      },
+    });
+    expect(ok.isError).toBeFalsy();
   });
 });
