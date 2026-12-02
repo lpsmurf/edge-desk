@@ -7,6 +7,7 @@ import {
   emptyPaperState,
   openEntries,
   paperStateFromEvents,
+  pruneClosed,
   voidStale,
 } from "./paper.js";
 
@@ -177,5 +178,45 @@ describe("paperStateFromEvents", () => {
     const rebuilt = paperStateFromEvents([...o.events, ...c.events.slice(0, 1)]);
     expect(Object.keys(rebuilt.entries)).toHaveLength(2);
     expect(openEntries(rebuilt)).toHaveLength(1);
+  });
+});
+
+describe("scalar resolution and pruning", () => {
+  it("closes entries as void with zero pnl on a scalar redemption", () => {
+    const s = applyScan(emptyPaperState(), [idea()], NOW).state;
+    const e = applyResolution(s, {
+      marketTicker: "BTC-1H",
+      yesWon: "scalar",
+      resolvedAt: "2026-12-02T13:00:00.000Z",
+      lastMidBeforeClose: { YES: 0.6 },
+    }).events[0] as EntryClosedEvent;
+    expect(e).toMatchObject({ void: true, payout: 0, pnl: 0, clv: null });
+  });
+
+  it("prunes closed entries after the ttl, never open ones", () => {
+    const o = applyScan(emptyPaperState(), [idea(), idea({ outcome: "NO", id: "n" })], NOW).state;
+    const c = applyResolution(o, {
+      marketTicker: "BTC-1H",
+      yesWon: true,
+      resolvedAt: "2026-12-02T13:00:00.000Z",
+      lastMidBeforeClose: {},
+    });
+    const closeMs = Date.parse("2026-12-02T13:00:00.000Z");
+    expect(Object.keys(pruneClosed(c.state, closeMs + 3_599_000).entries)).toHaveLength(2);
+    expect(Object.keys(pruneClosed(c.state, closeMs + 3_600_000).entries)).toHaveLength(0);
+    const open = applyScan(emptyPaperState(), [idea()], NOW).state;
+    expect(Object.keys(pruneClosed(open, NOW + 10 * 3_600_000).entries)).toHaveLength(1);
+    expect(
+      Object.keys(
+        pruneClosed(
+          paperStateFromEvents(
+            c.events.length
+              ? [...applyScan(emptyPaperState(), [idea()], NOW).events, ...c.events.slice(0, 1)]
+              : [],
+          ),
+          closeMs + 3_600_000,
+        ).entries,
+      ),
+    ).toHaveLength(0);
   });
 });

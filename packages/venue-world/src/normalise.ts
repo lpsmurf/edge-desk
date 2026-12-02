@@ -163,13 +163,28 @@ export function normaliseEventLenient(event: WorldEvent): { markets: Market[]; i
   return { markets, issues };
 }
 
+/** YES redemption value in basis points from the market (top-level, camel or snake case, or metadata). */
+function redemptionBps(market: WorldMarket): number | null {
+  const raw =
+    market.yes_redemption_value ?? market.yesRedemptionValue ?? market.metadata?.yes_redemption_value;
+  if (raw === null || raw === undefined) return null;
+  const n = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : raw;
+  if (typeof n !== "number" || !Number.isFinite(n) || n < 0 || n > 10_000) {
+    throw new WorldParseError(`${market.ticker}: yes_redemption_value ${String(raw)} is not in 0..10000`);
+  }
+  return n;
+}
+
 /**
- * Whether YES won a finalized market: from `result` ("yes"/"no") when present, else for Up/Down from
- * close_price >= open_price. null when the market is not finalized or the outcome cannot be read.
- * The `finalized` filter and `result` values are from World docs, not yet seen on a live key.
+ * How a finalized market paid YES: true (10000 bp), false (0 bp), "scalar" (anything between), or null
+ * when not finalized or unreadable. yes_redemption_value is authoritative: prices are never consulted
+ * when it exists. Only without it do we fall back to `result`, then Up/Down close_price >= open_price.
+ * The field names are from World docs, not yet seen on a live key.
  */
-export function yesWon(market: WorldMarket): boolean | null {
+export function yesWon(market: WorldMarket): boolean | "scalar" | null {
   if (mapStatus(market.status) !== "resolved") return null;
+  const bps = redemptionBps(market);
+  if (bps !== null) return bps === 10_000 ? true : bps === 0 ? false : "scalar";
   const result = market.result?.toLowerCase();
   if (result === "yes") return true;
   if (result === "no") return false;

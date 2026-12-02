@@ -7,6 +7,8 @@ export const VOID_AFTER_MS = 24 * 60 * 60 * 1000;
 export interface PaperEntry {
   opened: EntryOpenedEvent;
   closed: boolean;
+  /** Close time (ms); set once closed, used to expire the entry from memory. */
+  closedAtMs?: number;
 }
 
 /** All entries ever opened, keyed `marketTicker:outcome`. Closed entries stay so they are never reopened. */
@@ -26,7 +28,13 @@ export function paperStateFromEvents(events: readonly LedgerEvent[]): PaperState
       entries[entryKey(e.marketTicker, e.outcome)] = { opened: e, closed: false };
     } else if (e.type === "entry-closed") {
       const entry = entries[entryKey(e.marketTicker, e.outcome)];
-      if (entry) entries[entryKey(e.marketTicker, e.outcome)] = { ...entry, closed: true };
+      if (entry) {
+        entries[entryKey(e.marketTicker, e.outcome)] = {
+          ...entry,
+          closed: true,
+          closedAtMs: Date.parse(e.ts),
+        };
+      }
     }
   }
   return { entries };
@@ -36,6 +44,17 @@ export const openEntries = (state: PaperState): EntryOpenedEvent[] =>
   Object.values(state.entries)
     .filter((e) => !e.closed)
     .map((e) => e.opened);
+
+/** How long a closed entry stays in memory (it blocks reopening) before only the ledger remembers it. */
+export const CLOSED_KEEP_MS = 60 * 60 * 1000;
+
+/** Drop entries closed longer than `ttlMs` ago. The ledger stays the source of truth. */
+export function pruneClosed(state: PaperState, nowMs: number, ttlMs: number = CLOSED_KEEP_MS): PaperState {
+  const entries = Object.fromEntries(
+    Object.entries(state.entries).filter(([, e]) => !e.closed || nowMs - (e.closedAtMs ?? 0) < ttlMs),
+  );
+  return { entries };
+}
 
 export interface PaperResult {
   state: PaperState;
@@ -76,8 +95,11 @@ export function applyScan(state: PaperState, ideas: readonly Idea[], nowMs: numb
 
 export interface Resolution {
   marketTicker: string;
-  /** YES outcome won (Up/Down: close ≥ open). NO wins otherwise. */
-  yesWon: boolean;
+  /**
+   * true = YES redeemed at 10000 bp, false = NO won (YES redeemed 0). "scalar" = any value in between:
+   * not modelled, so entries are closed as void (zero PnL, excluded from hit rate).
+   */
+  yesWon: boolean | "scalar";
   /** ISO-8601, becomes the close event's ts */
   resolvedAt: string;
   /** Last World mid per outcome name before close; null or absent when unknown. */
@@ -97,7 +119,8 @@ export function applyResolution(state: PaperState, res: Resolution): PaperResult
   for (const [key, entry] of Object.entries(state.entries)) {
     const o = entry.opened;
     if (entry.closed || o.marketTicker !== res.marketTicker) continue;
-    const payout = (o.outcome === "YES") === res.yesWon ? 1 : 0;
+    const scalar = res.yesWon === "scalar";
+    const payout = !scalar && (o.outcome === "YES") === res.yesWon ? 1 : 0;
     const mid = res.lastMidBeforeClose[o.outcome];
     const closed: EntryClosedEvent = {
       v: 1,
@@ -108,12 +131,12 @@ export function applyResolution(state: PaperState, res: Resolution): PaperResult
       marketTicker: o.marketTicker,
       outcome: o.outcome,
       payout,
-      pnl: entryPnl(payout, o.price, o.feePerContract, o.contracts),
-      clv: mid === null || mid === undefined ? null : mid - o.price,
-      void: false,
+      pnl: scalar ? 0 : entryPnl(payout, o.price, o.feePerContract, o.contracts),
+      clv: scalar || mid === null || mid === undefined ? null : mid - o.price,
+      void: scalar,
       resolvedBy: res.resolvedBy ?? "live",
     };
-    entries[key] = { ...entry, closed: true };
+    entries[key] = { ...entry, closed: true, closedAtMs: Date.parse(res.resolvedAt) };
     events.push(closed);
   }
   return { state: { entries }, events };
@@ -126,7 +149,7 @@ export function voidStale(state: PaperState, nowMs: number, maxAgeMs: number = V
   for (const [key, entry] of Object.entries(state.entries)) {
     const o = entry.opened;
     if (entry.closed || nowMs - Date.parse(o.ts) < maxAgeMs) continue;
-    entries[key] = { ...entry, closed: true };
+    entries[key] = { ...entry, closed: true, closedAtMs: nowMs };
     events.push({
       v: 1,
       type: "entry-closed",

@@ -307,12 +307,40 @@ describe("createWorldClient abort", () => {
 
 describe("yesWon", () => {
   const base = { ticker: "T", eventTicker: "E", openTime: 0, closeTime: 1, status: "finalized" };
-  it("reads result, else close vs open price, else null", () => {
+  const prices = { open_price: 100e11, close_price: 99e11 }; // would say NO
+
+  it("uses yes_redemption_value: 10000 -> YES, 0 -> NO, between -> scalar", () => {
+    expect(yesWon({ ...base, yes_redemption_value: 10_000 })).toBe(true);
+    expect(yesWon({ ...base, yes_redemption_value: 0 })).toBe(false);
+    expect(yesWon({ ...base, yes_redemption_value: 5000 })).toBe("scalar");
+    expect(yesWon({ ...base, yes_redemption_value: "10000" })).toBe(true);
+    expect(yesWon({ ...base, yesRedemptionValue: 0 })).toBe(false);
+  });
+
+  it("never lets prices or result override the redemption value", () => {
+    expect(yesWon({ ...base, yes_redemption_value: 10_000, result: "no", metadata: prices })).toBe(true);
+    expect(yesWon({ ...base, yes_redemption_value: 0, result: "yes" })).toBe(false);
+    expect(
+      yesWon({ ...base, yes_redemption_value: 5000, metadata: { ...prices, close_price: 200e11 } }),
+    ).toBe("scalar");
+  });
+
+  it("reads redemption-only payloads (no result, no prices) and metadata placement", () => {
+    expect(yesWon({ ...base, metadata: { yes_redemption_value: 10_000 } })).toBe(true);
+    expect(yesWon({ ...base, yes_redemption_value: 0, metadata: null })).toBe(false);
+  });
+
+  it("rejects out-of-range redemption values", () => {
+    expect(() => yesWon({ ...base, yes_redemption_value: 10_001 })).toThrow();
+    expect(() => yesWon({ ...base, yes_redemption_value: -1 })).toThrow();
+  });
+
+  it("falls back to result, then close vs open price, only when no redemption value exists", () => {
     expect(yesWon({ ...base, result: "NO" })).toBe(false);
     expect(yesWon({ ...base, result: "yes" })).toBe(true);
-    expect(yesWon({ ...base, metadata: { open_price: 100e11, close_price: 99e11 } })).toBe(false);
+    expect(yesWon({ ...base, metadata: prices })).toBe(false);
     expect(yesWon({ ...base, metadata: { open_price: 100e11, close_price: 100e11 } })).toBe(true);
     expect(yesWon({ ...base })).toBeNull();
-    expect(yesWon({ ...base, status: "active", result: "yes" })).toBeNull();
+    expect(yesWon({ ...base, status: "active", yes_redemption_value: 10_000 })).toBeNull();
   });
 });
