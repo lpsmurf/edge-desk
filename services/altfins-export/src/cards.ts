@@ -52,6 +52,8 @@ export interface CardsOutput {
     cardsSurviving: Record<string, number>;
     pooledTested: Record<string, number>;
     pooledSurviving: Record<string, number>;
+    controls: string;
+    tails: string;
     caveat: string;
   };
   excluded: {
@@ -93,15 +95,11 @@ function buildCard(
   signalName: string,
   events: SignalEvent[],
   priceAt: PriceAt,
-  periodStartMs: number,
-  periodEndMs: number,
 ): Card {
   const scores = scoreSignalType({
     events,
     priceAt,
     horizonsMs: HORIZONS.map((h) => h.ms),
-    periodStartMs,
-    periodEndMs,
     seed: SEED,
     sims: SIMS,
   });
@@ -155,12 +153,12 @@ export function buildCards(input: BuildInput): CardsOutput {
   const cards: Card[] = [];
   for (const [g, events] of byGroup) {
     const [asset = "", key = ""] = g.split("\u0000");
-    cards.push(buildCard(asset, key, names.get(key) ?? key, events, priceAt, periodStartMs, periodEndMs));
+    cards.push(buildCard(asset, key, names.get(key) ?? key, events, priceAt));
   }
   const pooled: Card[] = [];
   for (const [kd, events] of byKey) {
     const key = kd.split("\u0000")[0] ?? "";
-    pooled.push(buildCard("ALL", key, names.get(key) ?? key, events, priceAt, periodStartMs, periodEndMs));
+    pooled.push(buildCard("ALL", key, names.get(key) ?? key, events, priceAt));
   }
   const tested: Record<string, number> = {};
   const surviving: Record<string, number> = {};
@@ -188,13 +186,16 @@ export function buildCards(input: BuildInput): CardsOutput {
       entry:
         "open of the first 1h candle starting at or after the signal; exit at the open one horizon later",
       declustered:
-        "per asset x signalKey x direction x horizon, events starting before the previous kept event's horizon ended are dropped",
+        "per asset x signalKey x direction x horizon, on executable entry times (next 1h open): an event whose entry is before the previous kept entry + horizon is dropped",
       sims: SIMS,
       bhQ: BH_Q,
       cardsTested: tested,
       cardsSurviving: surviving,
       pooledTested: testedPooled,
       pooledSurviving: survivingPooled,
+      controls:
+        "synchronized circular time shift: one random shift per simulation applied to all events of the group together (asset, direction, horizon kept), wrapped within the group's own window [first entry, last entry + horizon], entries snapped to hour opens",
+      tails: "the beat and worse tails are corrected as two separate Benjamini-Hochberg families (each at q)",
       caveat: "In-sample: one ~5-week period. Surviving Benjamini-Hochberg is not a forecast.",
     },
     excluded: {
@@ -375,6 +376,7 @@ async function main(): Promise<void> {
     `cards tested per horizon (n>=30 after de-clustering): ${per(m.cardsTested)}; BH q=${m.bhQ}; surviving: ${per(m.cardsSurviving)}; sims ${m.sims}`,
   );
   console.log(`pooled views tested: ${per(m.pooledTested)}; surviving: ${per(m.pooledSurviving)}`);
+  console.log(`controls: ${m.controls}\n${m.tails}`);
   console.log(`CAVEAT: ${m.caveat}`);
   console.log(
     `\nPer asset x signal x direction (top ${top} of ${out.cards.length} survivors first, then by 4h p; net of 2x0.035% taker fee; p/q one-sided for the tail named by the verdict (worse rows show the worse tail))`,

@@ -98,12 +98,12 @@ export interface ScoreSignalTypeInput {
   events: SignalEvent[];
   priceAt: PriceAt;
   horizonsMs: number[];
-  periodStartMs: number;
-  periodEndMs: number;
   sims?: number;
   seed: number;
   minSignals?: number;
   takerFee?: number;
+  /** Executable entry grid: an entry is the first multiple of this at or after the signal. Default 1h. */
+  entryStepMs?: number;
 }
 
 function quantile(sorted: number[], q: number): number {
@@ -115,18 +115,30 @@ function quantile(sorted: number[], q: number): number {
   return a + (b - a) * (pos - lo);
 }
 
+/** First executable entry time at or after the signal (next grid open; same instant if on the grid). */
+export function entryTime(tsMs: number, entryStepMs: number): number {
+  return Math.ceil(tsMs / entryStepMs) * entryStepMs;
+}
+
 /**
- * Greedy de-clustering per asset: walk events in time order and drop one that starts before
- * the previous kept event's horizon has ended, so kept trades do not overlap.
+ * Greedy de-clustering per asset on EXECUTABLE entry times: walk events in entry order and drop
+ * one whose entry is before the previous kept entry's horizon has ended (so kept trades do not
+ * overlap, and two signals snapping to the same hour count once).
  */
-export function declusterEvents(events: SignalEvent[], horizonMs: number): SignalEvent[] {
-  const sorted = [...events].sort((a, b) => a.tsMs - b.tsMs);
+export function declusterEvents(
+  events: SignalEvent[],
+  horizonMs: number,
+  entryStepMs = 3_600_000,
+): SignalEvent[] {
+  const sorted = events
+    .map((e) => ({ e, entry: entryTime(e.tsMs, entryStepMs) }))
+    .sort((a, b) => a.entry - b.entry || a.e.tsMs - b.e.tsMs);
   const lastKept = new Map<string, number>();
   const kept: SignalEvent[] = [];
-  for (const e of sorted) {
+  for (const { e, entry } of sorted) {
     const prev = lastKept.get(e.symbol);
-    if (prev !== undefined && e.tsMs < prev + horizonMs) continue;
-    lastKept.set(e.symbol, e.tsMs);
+    if (prev !== undefined && entry < prev + horizonMs) continue;
+    lastKept.set(e.symbol, entry);
     kept.push(e);
   }
   return kept;
@@ -147,42 +159,47 @@ export function bhQValues(ps: number[]): number[] {
 }
 
 /**
- * Compare the mean net forward return of `events` with entering at random times.
- * Each control simulation redraws every event's entry time uniformly in the period
- * (same asset, direction and horizon); a draw with missing prices is redrawn up to 20 times,
- * and a simulation that still has a gap is dropped. Events are de-clustered first (see
- * declusterEvents), so n counts non-overlapping trades. Under 80% valid simulations the
- * verdict is "insufficient-data".
+ * Compare the mean net forward return of `events` with a synchronized time-shift control.
+ *
+ * Events are de-clustered on executable entry times (declusterEvents); n counts non-overlapping
+ * trades. The group's active window is [first entry, last entry + horizon]. Each control
+ * simulation draws ONE circular shift k (in whole entry steps) and applies it to ALL events
+ * together: newEntry = firstEntry + ((entry - firstEntry) / step + k) mod nSteps * step, where
+ * nSteps spans first to last entry. Every event keeps its asset, direction and horizon, so
+ * cross-asset and temporal dependence among the events is preserved. A shift with a missing
+ * price is redrawn up to 20 times, then that simulation is dropped; under 80% valid simulations
+ * the verdict is "insufficient-data". A degenerate window (one entry time, or first-to-last
+ * entry shorter than the horizon) gives "not-enough-signals".
  */
 export function scoreSignalType(input: ScoreSignalTypeInput): HorizonScore[] {
-  const { events, priceAt, horizonsMs, periodStartMs, periodEndMs, seed } = input;
+  const { events, priceAt, horizonsMs, seed } = input;
   const sims = input.sims ?? 1000;
   const minSignals = input.minSignals ?? 30;
   const takerFee = input.takerFee ?? DEFAULT_TAKER_FEE;
-  requireFinite(periodStartMs, "periodStartMs");
-  requireFinite(periodEndMs, "periodEndMs");
+  const step = input.entryStepMs ?? 3_600_000;
   requireFinite(seed, "seed");
-  if (periodEndMs <= periodStartMs) throw new Error("periodEndMs must be after periodStartMs");
+  requireFinite(step, "entryStepMs");
+  if (step <= 0) throw new Error(`entryStepMs must be positive, got ${step}`);
   if (!Number.isInteger(sims) || sims < 1) throw new Error(`sims must be a positive integer, got ${sims}`);
   requireFinite(minSignals, "minSignals");
   for (const e of events) requireFinite(e.tsMs, "event.tsMs");
 
   const rng = mulberry32(seed);
-  const span = periodEndMs - periodStartMs;
 
   return horizonsMs.map((horizonMs) => {
     requireFinite(horizonMs, "horizonMs");
-    const real: number[] = [];
-    const kept = declusterEvents(events, horizonMs);
+    const kept = declusterEvents(events, horizonMs, step);
+    const rows: { e: SignalEvent; entry: number; r: number }[] = [];
     for (const e of kept) {
-      const r = forwardReturn((t) => priceAt(e.symbol, t), e.tsMs, horizonMs, e.direction, takerFee);
-      if (r !== null) real.push(r);
+      const entry = entryTime(e.tsMs, step);
+      const r = forwardReturn((t) => priceAt(e.symbol, t), entry, horizonMs, e.direction, takerFee);
+      if (r !== null) rows.push({ e, entry, r });
     }
     const base: HorizonScore = {
       horizonMs,
       nRaw: events.length,
-      n: real.length,
-      skipped: kept.length - real.length,
+      n: rows.length,
+      skipped: kept.length - rows.length,
       meanNet: null,
       hitRate: null,
       controlMean: null,
@@ -196,33 +213,39 @@ export function scoreSignalType(input: ScoreSignalTypeInput): HorizonScore[] {
       validSims: 0,
       verdict: "not-enough-signals",
     };
-    if (real.length === 0) return base;
-    const meanNet = real.reduce((a, b) => a + b, 0) / real.length;
+    if (rows.length === 0) return base;
+    const meanNet = rows.reduce((a, b) => a + b.r, 0) / rows.length;
     base.meanNet = meanNet;
-    base.hitRate = real.filter((r) => r > 0).length / real.length;
-    if (real.length < minSignals) return base;
+    base.hitRate = rows.filter((x) => x.r > 0).length / rows.length;
+    if (rows.length < minSignals) return base;
 
-    // Controls mirror the usable real events, so n matches.
-    const usable = kept.filter(
-      (e) => forwardReturn((t) => priceAt(e.symbol, t), e.tsMs, horizonMs, e.direction, takerFee) !== null,
-    );
+    const first = Math.min(...rows.map((x) => x.entry));
+    const last = Math.max(...rows.map((x) => x.entry));
+    if (last - first < horizonMs) return base; // degenerate window
+    const nSteps = Math.round((last - first) / step) + 1;
+    if (nSteps < 2) return base;
+    const offsets = rows.map((x) => Math.round((x.entry - first) / step));
+
     const means: number[] = [];
     for (let s = 0; s < sims; s++) {
-      let sum = 0;
-      let ok = true;
-      for (const e of usable) {
-        let r: number | null = null;
-        for (let attempt = 0; attempt < MAX_REDRAWS && r === null; attempt++) {
-          const t = periodStartMs + rng() * span;
-          r = forwardReturn((x) => priceAt(e.symbol, x), t, horizonMs, e.direction, takerFee);
+      let mean: number | null = null;
+      for (let attempt = 0; attempt < MAX_REDRAWS && mean === null; attempt++) {
+        const k = Math.floor(rng() * nSteps);
+        let sum = 0;
+        let ok = true;
+        for (let i = 0; i < rows.length; i++) {
+          const row = rows[i] as { e: SignalEvent };
+          const t = first + (((offsets[i] as number) + k) % nSteps) * step;
+          const r = forwardReturn((x) => priceAt(row.e.symbol, x), t, horizonMs, row.e.direction, takerFee);
+          if (r === null) {
+            ok = false;
+            break;
+          }
+          sum += r;
         }
-        if (r === null) {
-          ok = false;
-          break;
-        }
-        sum += r;
+        if (ok) mean = sum / rows.length;
       }
-      if (ok) means.push(sum / usable.length);
+      if (mean !== null) means.push(mean);
     }
     base.validSims = means.length;
     if (means.length < sims * MIN_VALID_SIM_SHARE) {
@@ -247,6 +270,7 @@ export function scoreSignalType(input: ScoreSignalTypeInput): HorizonScore[] {
     base.controlP5 = quantile(means, 0.05);
     base.controlP95 = quantile(means, 0.95);
     base.percentile = percentile;
+    // Provisional: single-test verdict. Callers testing many cards replace it using q-values.
     base.verdict =
       percentile >= 0.95 ? "beat-random" : percentile <= 0.05 ? "worse-than-random" : "no-better-than-random";
     return base;
