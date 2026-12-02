@@ -41,4 +41,9 @@ describe("freshness", () => {
     expect(anyStale([input("world", 1), input("phoenix", 20_000)], NOW)).toBe(true);
     expect(anyStale([], NOW)).toBe(false);
   });
+  it("anyStale skips static inputs (immutable once published)", () => {
+    const openPrice: Input = { ...input("world", 3_600_000), static: true };
+    expect(anyStale([openPrice, input("phoenix", 1)], NOW)).toBe(false);
+    expect(anyStale([openPrice, input("phoenix", 20_000)], NOW)).toBe(true);
+  });
 });

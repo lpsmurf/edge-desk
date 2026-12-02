@@ -9,6 +9,8 @@ export interface Input {
   /** ISO-8601 UTC */
   fetchedAt: string;
   label: string;
+  /** Immutable once published (e.g. World open price): keeps source + time, skipped by staleness checks. */
+  static?: true;
 }
 
 export type MarketVariant = "updown" | "match";
@@ -67,6 +69,7 @@ export interface FeeBreakdown {
 
 export type IdeaReason =
   | "ok"
+  | "market-closed"
   | "stale-input"
   | "no-open-price"
   | "too-close-to-expiry"
@@ -79,12 +82,17 @@ export interface Idea {
   marketTicker: string;
   outcome: string;
   side: "buy";
-  price: number;
-  fairProbability: number;
-  grossEdge: number;
+  /** ask; null when the outcome has no ask */
+  price: number | null;
+  /** null when there is no fair value for the outcome */
+  fairProbability: number | null;
+  /** null when price or fairProbability is null */
+  grossEdge: number | null;
   fees: FeeBreakdown;
-  netEdge: number;
+  /** grossEdge − fees.total; null when grossEdge is null */
+  netEdge: number | null;
   suggestedStakeCash: number;
+  /** share of bankroll actually staked (suggestedStakeCash / bankroll), not the Kelly multiplier */
   kellyFraction: number;
   actionable: boolean;
   reason: IdeaReason;

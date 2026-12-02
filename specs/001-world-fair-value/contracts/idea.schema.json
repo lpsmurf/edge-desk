@@ -10,9 +10,9 @@
     "marketTicker": { "type": "string" },
     "outcome": { "type": "string" },
     "side": { "const": "buy" },
-    "price": { "type": "number", "minimum": 0, "maximum": 1 },
-    "fairProbability": { "type": "number", "minimum": 0, "maximum": 1 },
-    "grossEdge": { "type": "number" },
+    "price": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+    "fairProbability": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+    "grossEdge": { "type": ["number", "null"] },
     "fees": {
       "type": "object",
       "required": ["worldProtocol", "worldPlatform", "slippage", "total", "unverified"],
@@ -25,11 +25,11 @@
         "unverified": { "type": "array", "items": { "type": "string" } }
       }
     },
-    "netEdge": { "type": "number" },
+    "netEdge": { "type": ["number", "null"] },
     "suggestedStakeCash": { "type": "number", "minimum": 0 },
     "kellyFraction": { "type": "number", "minimum": 0, "maximum": 1 },
     "actionable": { "type": "boolean" },
-    "reason": { "enum": ["ok", "stale-input", "no-open-price", "too-close-to-expiry", "no-ask", "below-threshold", "no-reference"] },
+    "reason": { "enum": ["ok", "market-closed", "stale-input", "no-open-price", "too-close-to-expiry", "no-ask", "below-threshold", "no-reference"] },
     "inputs": {
       "type": "array",
       "items": {
@@ -40,7 +40,8 @@
           "value": { "type": "number" },
           "source": { "enum": ["world", "phoenix", "bookmaker", "model"] },
           "fetchedAt": { "type": "string", "format": "date-time" },
-          "label": { "type": "string" }
+          "label": { "type": "string" },
+          "static": { "type": "boolean" }
         }
       }
     },

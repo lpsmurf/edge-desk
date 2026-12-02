@@ -19,10 +19,11 @@ export function isStale(
   return nowMs - fetched > limits[input.source];
 }
 
+/** True if any live input is stale; `static` inputs (immutable once published) are skipped. */
 export function anyStale(
   inputs: Input[],
   nowMs: number,
   limits: Record<Source, number> = FRESHNESS_LIMITS_MS,
 ): boolean {
-  return inputs.some((i) => isStale(i, nowMs, limits));
+  return inputs.some((i) => !i.static && isStale(i, nowMs, limits));
 }

@@ -1,4 +1,5 @@
 export * from "./devig.js";
+export * from "./edge.js";
 export * from "./fees.js";
 export * from "./freshness.js";
 export * from "./kelly.js";
