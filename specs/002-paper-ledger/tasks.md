@@ -11,11 +11,11 @@
 - [x] T006 [US1] recorder `calibrate.ts` + script: `--assets BTC,ETH,SOL --days 7 --windows 15,60`; writes calibration-point events and prints the table — *agent*
 
 ## Phase 3: US2 live paper ledger (P2) — blocked on WORLD_API_KEY
-- [ ] T007 [US2] core `ledger/paper.ts`: open/close/void, PnL, CLV; tests — *agent*
-- [ ] T008 [US2] recorder `record.ts`: scan loop every 5 s, opens/closes entries, basis observations at window open — *agent*
+- [x] T007 [US2] core `ledger/paper.ts`: open/close/void, PnL, CLV; tests — *agent*
+- [x] T008 [US2] recorder `record.ts`: scan loop every 5 s, opens/closes entries, basis observations at window open — *agent*
 
 ## Phase 4: US3 report (P3)
-- [ ] T009 [US3] recorder `report.ts`: summary from events only; fixture-ledger test with hand-computed numbers — *agent*
+- [x] T009 [US3] recorder `report.ts`: summary from events only; fixture-ledger test with hand-computed numbers — *agent*
 
 ## Phase 5: Polish
 - [ ] T010 Codex review of windows.ts (lookahead) and paper.ts (PnL) — *Codex*

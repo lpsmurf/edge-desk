@@ -1,5 +1,5 @@
 import type { Market, Quote } from "@edge-desk/core";
-import { type MarketList, normaliseEventsLenient, normaliseQuote } from "./normalise.js";
+import { type MarketList, normaliseEventsLenient, normaliseQuote, yesWon } from "./normalise.js";
 import type { WorldEvent, WorldEventsResponse, WorldOrderbookResponse } from "./types.js";
 
 const DEFAULT_BASE_URL = "https://api.world.xyz";
@@ -40,6 +40,8 @@ export interface ReadOptions {
 export interface WorldClient {
   /** Active events of one series, markets inlined, all pages. */
   listActiveEvents(seriesTicker: string, opts?: ReadOptions): Promise<WorldEvent[]>;
+  /** Finalized markets of one series with who won (unverified against a live key). */
+  listResolutions(seriesTicker: string, opts?: ReadOptions): Promise<{ ticker: string; yesWon: boolean }[]>;
   /** Same, normalised to core markets; unparseable markets are dropped but counted and reported. */
   listActiveMarkets(seriesTicker: string, opts?: ReadOptions): Promise<MarketList>;
   getOrderbook(marketTicker: string, opts?: ReadOptions): Promise<WorldOrderbookResponse>;
@@ -158,13 +160,13 @@ export function createWorldClient(options: WorldClientOptions = {}): WorldClient
       opts?.signal,
     );
 
-  async function listActiveEvents(seriesTicker: string, opts?: ReadOptions): Promise<WorldEvent[]> {
+  async function listEvents(seriesTicker: string, status: string, opts?: ReadOptions): Promise<WorldEvent[]> {
     const events: WorldEvent[] = [];
     let cursor: number | null = 0;
     for (let page = 0; page < MAX_PAGES && cursor !== null; page++) {
       const qs = new URLSearchParams({
         seriesTicker,
-        status: "active",
+        status,
         withNestedMarkets: "true",
         limit: String(PAGE_LIMIT),
         cursor: String(cursor),
@@ -180,8 +182,19 @@ export function createWorldClient(options: WorldClientOptions = {}): WorldClient
     return events;
   }
 
+  const listActiveEvents = (seriesTicker: string, opts?: ReadOptions) =>
+    listEvents(seriesTicker, "active", opts);
+
   return {
     listActiveEvents,
+    async listResolutions(seriesTicker, opts) {
+      return (await listEvents(seriesTicker, "finalized", opts)).flatMap((e) =>
+        (e.markets ?? []).flatMap((m) => {
+          const won = yesWon(m);
+          return won === null ? [] : [{ ticker: m.ticker, yesWon: won }];
+        }),
+      );
+    },
     async listActiveMarkets(seriesTicker, opts) {
       return normaliseEventsLenient(await listActiveEvents(seriesTicker, opts));
     },

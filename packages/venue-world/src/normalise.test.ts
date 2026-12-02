@@ -10,6 +10,7 @@ import {
   parseSeriesTicker,
   priceToUsd,
   WorldParseError,
+  yesWon,
 } from "./normalise.js";
 import type { WorldEvent, WorldEventsResponse, WorldOrderbookResponse } from "./types.js";
 
@@ -301,5 +302,17 @@ describe("createWorldClient abort", () => {
     expect(aborted).toBe(1);
     await expect(c.getOrderbook("T", { signal: ctrl.signal })).rejects.toMatchObject({ kind: "aborted" });
     expect(calls).toBe(1);
+  });
+});
+
+describe("yesWon", () => {
+  const base = { ticker: "T", eventTicker: "E", openTime: 0, closeTime: 1, status: "finalized" };
+  it("reads result, else close vs open price, else null", () => {
+    expect(yesWon({ ...base, result: "NO" })).toBe(false);
+    expect(yesWon({ ...base, result: "yes" })).toBe(true);
+    expect(yesWon({ ...base, metadata: { open_price: 100e11, close_price: 99e11 } })).toBe(false);
+    expect(yesWon({ ...base, metadata: { open_price: 100e11, close_price: 100e11 } })).toBe(true);
+    expect(yesWon({ ...base })).toBeNull();
+    expect(yesWon({ ...base, status: "active", result: "yes" })).toBeNull();
   });
 });

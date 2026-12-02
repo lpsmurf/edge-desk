@@ -163,6 +163,21 @@ export function normaliseEventLenient(event: WorldEvent): { markets: Market[]; i
   return { markets, issues };
 }
 
+/**
+ * Whether YES won a finalized market: from `result` ("yes"/"no") when present, else for Up/Down from
+ * close_price >= open_price. null when the market is not finalized or the outcome cannot be read.
+ * The `finalized` filter and `result` values are from World docs, not yet seen on a live key.
+ */
+export function yesWon(market: WorldMarket): boolean | null {
+  if (mapStatus(market.status) !== "resolved") return null;
+  const result = market.result?.toLowerCase();
+  if (result === "yes") return true;
+  if (result === "no") return false;
+  const open = priceToUsd(market.metadata?.open_price);
+  const close = priceToUsd(market.metadata?.close_price);
+  return open !== null && close !== null ? close >= open : null;
+}
+
 function side(snap: WorldPriceSnapshot | null | undefined, key: "bid" | "ask"): number | null {
   const v = snap?.[key];
   if (v === null || v === undefined) return null;
