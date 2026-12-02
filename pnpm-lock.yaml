@@ -96,6 +96,9 @@ importers:
       '@ellipsis-labs/rise':
         specifier: 0.11.1
         version: 0.11.1(@types/react@19.3.3)(react@19.3.1)(typescript@5.9.3)(use-sync-external-store@1.7.0(react@19.3.1))
+      '@solana/kit':
+        specifier: 8.6.0
+        version: 8.6.0(typescript@5.9.3)
     devDependencies:
       tsx:
         specifier: ^4.23.15
