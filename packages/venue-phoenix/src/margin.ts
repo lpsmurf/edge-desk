@@ -12,6 +12,7 @@ import {
   spotCollateralParamsFromAssets,
   ticksToUsdWithMarketParams,
 } from "@ellipsis-labs/rise";
+import { DEFAULT_TIMEOUT_MS, withDeadline } from "./client.js";
 import { DEFAULT_PHOENIX_API_URL, type OrderSide, orderFees, worstPriceUsd } from "./orders.js";
 
 /**
@@ -203,17 +204,21 @@ export async function previewMargin(
   symbol: string,
   side: OrderSide,
   baseUnits: number | string,
-  options: { maxSlippageBps: number; builderBps?: number; apiUrl?: string },
+  options: { maxSlippageBps: number; builderBps?: number; apiUrl?: string; timeoutMs?: number },
 ): Promise<MarginPreview> {
   const client = createPhoenixClient({ apiUrl: options.apiUrl ?? DEFAULT_PHOENIX_API_URL, ws: false });
   const api = client.api;
   try {
-    const [exchange, stats, assets, trader] = await Promise.all([
-      client.exchange.ready(),
-      api.markets().getLatestMarketsStats(),
-      api.collateral().getAssets(),
-      api.traders().getTraderStateSnapshot(authority, { traderPdaIndex: 0 }),
-    ]);
+    const [exchange, stats, assets, trader] = await withDeadline(
+      Promise.all([
+        client.exchange.ready(),
+        api.markets().getLatestMarketsStats(),
+        api.collateral().getAssets(),
+        api.traders().getTraderStateSnapshot(authority, { traderPdaIndex: 0 }),
+      ]),
+      options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      "margin preview",
+    );
     if (trader.snapshot.capabilities.state === "uninitialized") {
       return { available: false, reason: "account-not-activated" };
     }

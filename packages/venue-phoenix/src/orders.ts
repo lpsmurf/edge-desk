@@ -26,7 +26,7 @@ import {
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
-import { normaliseMarketStats } from "./client.js";
+import { DEFAULT_TIMEOUT_MS, normaliseMarketStats, withDeadline } from "./client.js";
 
 /**
  * Unsigned Phoenix market orders (spec 003, US2).
@@ -128,6 +128,8 @@ export interface PhoenixOrderOptions {
   rpcUrl?: string;
   /** Compute-unit limit for the transaction; defaults to {@link DEFAULT_COMPUTE_UNIT_LIMIT}. */
   computeUnitLimit?: number;
+  /** Hard deadline per network call (API or RPC); defaults to the reader's 5000 ms. */
+  timeoutMs?: number;
   /** Clock for freshness checks (ms since epoch); defaults to Date.now. */
   now?: () => number;
 }
@@ -342,8 +344,13 @@ export function orderRouting(
   throw new PhoenixOrderError("order-build-failed", { cause: "unknown Flight instruction" });
 }
 
-function wrap<T>(code: "api-error" | "rpc-error", p: Promise<T>): Promise<T> {
-  return p.catch((err: unknown) => {
+function wrap<T>(
+  code: "api-error" | "rpc-error",
+  p: Promise<T>,
+  label: string,
+  timeoutMs: number,
+): Promise<T> {
+  return withDeadline(p, timeoutMs, label).catch((err: unknown) => {
     if (err instanceof PhoenixOrderError) throw err;
     throw new PhoenixOrderError(code, { cause: err });
   });
@@ -373,6 +380,7 @@ export async function buildMarketOrderTx(
     throw invalid("builder.feeBps must be an integer in [0, 10000]");
   }
   const rpcUrl = options.rpcUrl ?? DEFAULT_SOLANA_RPC_URL;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const cuIx = computeUnitLimitIx(options.computeUnitLimit ?? DEFAULT_COMPUTE_UNIT_LIMIT);
 
   const client: PhoenixClient = createPhoenixClient({
@@ -391,7 +399,7 @@ export async function buildMarketOrderTx(
       : {}),
   });
   try {
-    await wrap("api-error", client.exchange.ready());
+    await wrap("api-error", client.exchange.ready(), "exchange metadata", timeoutMs);
     const market = client.exchange.market(input.symbol);
     if (!market) throw new PhoenixOrderError("unknown-symbol");
     if (market.marketStatus !== "active") throw new PhoenixOrderError("market-inactive");
@@ -407,8 +415,18 @@ export async function buildMarketOrderTx(
     const baseUnits = Number(baseLots) / 10 ** market.baseLotsDecimals;
 
     const [trader, stats] = await Promise.all([
-      wrap("api-error", client.api.traders().getTraderStateSnapshot(authority, { traderPdaIndex: 0 })),
-      wrap("api-error", client.api.markets().getLatestMarketStats(input.symbol)),
+      wrap(
+        "api-error",
+        client.api.traders().getTraderStateSnapshot(authority, { traderPdaIndex: 0 }),
+        "trader state",
+        timeoutMs,
+      ),
+      wrap(
+        "api-error",
+        client.api.markets().getLatestMarketStats(input.symbol),
+        `market stats ${input.symbol}`,
+        timeoutMs,
+      ),
     ]);
     if (!canPlaceMarketOrder(trader.snapshot)) {
       throw new PhoenixOrderError("account-not-activated", { onboarding: PHOENIX_ONBOARDING });
@@ -422,16 +440,18 @@ export async function buildMarketOrderTx(
     assertMarkFresh(Date.parse(mark.fetchedAt), now());
 
     if (builderAuthority) {
-      const state = await flight
-        .fetchBuilderState({
+      const state = await withDeadline(
+        flight.fetchBuilderState({
           client: { fetchAccount: (a) => client.rpc.accounts.fetchAccount(a) },
           authority: builderAuthority as Authority,
           phoenixProgramAddress: client.pda.getProgramAddress(),
           skipCache: true,
-        })
-        .catch((err: unknown) => {
-          throw new PhoenixOrderError("builder-unavailable", { cause: err });
-        });
+        }),
+        timeoutMs,
+        "builder state",
+      ).catch((err: unknown) => {
+        throw new PhoenixOrderError("builder-unavailable", { cause: err });
+      });
       if (!state.isActive)
         throw new PhoenixOrderError("builder-unavailable", { cause: "builder not active" });
     }
@@ -474,6 +494,8 @@ export async function buildMarketOrderTx(
     const { value: latest } = await wrap(
       "rpc-error",
       createSolanaRpc(rpcUrl).getLatestBlockhash({ commitment: "confirmed" }).send(),
+      "latest blockhash",
+      timeoutMs,
     );
     let txBase64: string;
     try {
