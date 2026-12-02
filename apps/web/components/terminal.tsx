@@ -6,6 +6,7 @@ import { useNow } from "@/lib/use-now";
 import { IdeaDrawer } from "./idea-drawer";
 import { LedgerTab } from "./ledger-tab";
 import { ScannerTable } from "./scanner-table";
+import { WalletButton } from "./wallet";
 
 const TABS = ["Scanner", "Copy traders", "Ledger"] as const;
 type Tab = (typeof TABS)[number];
@@ -31,9 +32,12 @@ export function Terminal() {
     <main className="mx-auto flex min-h-screen max-w-[1400px] flex-col gap-3 p-3 md:p-5">
       <header className="flex flex-wrap items-baseline justify-between gap-2">
         <h1 className="text-base font-semibold tracking-tight">Edge Desk</h1>
-        <p className="text-xs text-dim">
-          Edge is net of fees, per $1 contract. Every number shows its source and age.
-        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="text-xs text-dim">
+            Edge is net of fees, per $1 contract. Every number shows its source and age.
+          </p>
+          <WalletButton />
+        </div>
       </header>
 
       <div role="tablist" aria-label="Views" className="flex gap-1 border-b border-line">
