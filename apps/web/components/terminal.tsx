@@ -6,6 +6,7 @@ import { useNow } from "@/lib/use-now";
 import { IdeaDrawer } from "./idea-drawer";
 import { LedgerTab } from "./ledger-tab";
 import { ScannerTable } from "./scanner-table";
+import { TicketDrawer, type TicketSource } from "./ticket-drawer";
 import { WalletButton } from "./wallet";
 
 const TABS = ["Scanner", "Copy traders", "Ledger"] as const;
@@ -20,6 +21,7 @@ const fetcher = async (url: string): Promise<IdeasResponse> => {
 export function Terminal() {
   const [tab, setTab] = useState<Tab>("Scanner");
   const [selected, setSelected] = useState<string | null>(null);
+  const [ticket, setTicket] = useState<TicketSource | null>(null);
   const { data, error } = useSWR("/api/ideas", fetcher, {
     refreshInterval: 5000,
     keepPreviousData: true,
@@ -36,6 +38,13 @@ export function Terminal() {
           <p className="text-xs text-dim">
             Edge is net of fees, per $1 contract. Every number shows its source and age.
           </p>
+          <button
+            type="button"
+            onClick={() => setTicket({ kind: "manual" })}
+            className="rounded border border-line px-2.5 py-1 text-xs text-dim hover:text-ink"
+          >
+            New Phoenix order
+          </button>
           <WalletButton />
         </div>
       </header>
@@ -85,16 +94,30 @@ export function Terminal() {
           </>
         )}
         {tab === "Copy traders" && (
-          <p className="rounded border border-line bg-panel p-4 text-dim">
-            Copy-trader leaderboard — coming (spec 008).
-          </p>
+          <div className="space-y-3 rounded border border-line bg-panel p-4 text-dim">
+            <p>Copy-trader leaderboard — coming (spec 008).</p>
+            <button
+              type="button"
+              onClick={() => setTicket({ kind: "copy-trade" })}
+              className="rounded border border-line px-2.5 py-1 text-xs hover:text-ink"
+            >
+              Copy a trade (preview)
+            </button>
+          </div>
         )}
         {tab === "Ledger" && <LedgerTab />}
       </section>
 
       {idea && data && (
-        <IdeaDrawer idea={idea} dataMode={data.dataMode} now={now} onClose={() => setSelected(null)} />
+        <IdeaDrawer
+          idea={idea}
+          dataMode={data.dataMode}
+          now={now}
+          onClose={() => setSelected(null)}
+          onHedge={() => setTicket({ kind: "hedge", idea })}
+        />
       )}
+      {ticket && <TicketDrawer source={ticket} onClose={() => setTicket(null)} />}
     </main>
   );
 }
