@@ -5,9 +5,11 @@ import {
   CASH_MINT,
   mapStatus,
   normaliseEvent,
+  normaliseEventLenient,
   normaliseQuote,
   parseSeriesTicker,
   priceToUsd,
+  WorldParseError,
 } from "./normalise.js";
 import type { WorldEvent, WorldEventsResponse, WorldOrderbookResponse } from "./types.js";
 
@@ -39,6 +41,8 @@ describe("priceToUsd", () => {
     expect(priceToUsd(null)).toBeNull();
     expect(priceToUsd(undefined)).toBeNull();
     expect(() => priceToUsd("abc")).toThrow(/numeric/);
+    expect(() => priceToUsd(0)).toThrow(WorldParseError);
+    expect(() => priceToUsd("-5")).toThrow(/> 0/);
   });
 });
 
@@ -232,5 +236,44 @@ describe("createWorldClient (fake fetch)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("normaliseEventLenient", () => {
+  it("keeps a market with a zero open price as no-open-price and reports it", () => {
+    const ev = firstEvent("events-updown-open-price");
+    const bad = {
+      ...ev,
+      markets: (ev.markets ?? []).map((m) => ({ ...m, metadata: { ...m.metadata, open_price: "0" } })),
+    };
+    expect(() => normaliseEvent(bad)).toThrow(WorldParseError);
+    const { markets, issues } = normaliseEventLenient(bad);
+    expect(markets).toHaveLength(1);
+    expect(markets[0]?.openPriceUsd).toBeNull();
+    expect(issues).toEqual([
+      { ticker: markets[0]?.ticker, asset: "BTC", error: expect.stringContaining("open_price") },
+    ]);
+  });
+});
+
+describe("createWorldClient abort", () => {
+  it("cancels the in-flight request when the caller's signal aborts and stops paging", async () => {
+    let calls = 0;
+    let aborted = 0;
+    const fetchImpl = (async (_u: string, init?: RequestInit) => {
+      calls++;
+      init?.signal?.addEventListener("abort", () => aborted++);
+      return new Response(new ReadableStream({ start() {} }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const c = createWorldClient({ apiKey: "k", fetchImpl });
+    const ctrl = new AbortController();
+    const p = c.listActiveEvents("WXBTC60M", { signal: ctrl.signal }).catch((e: unknown) => e);
+    await new Promise((r) => setTimeout(r, 10));
+    ctrl.abort(new Error("deadline"));
+    expect(await p).toMatchObject({ kind: "aborted" });
+    expect(calls).toBe(1);
+    expect(aborted).toBe(1);
+    await expect(c.getOrderbook("T", { signal: ctrl.signal })).rejects.toMatchObject({ kind: "aborted" });
+    expect(calls).toBe(1);
   });
 });

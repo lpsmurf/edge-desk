@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  createPhoenixReader,
   normaliseCandle,
   normaliseMarketStats,
   normaliseTrade,
+  PhoenixParseError,
   PhoenixTimeoutError,
   toNumber,
   withDeadline,
@@ -89,5 +91,46 @@ describe("normaliseTrade", () => {
     expect(t.price).toBe(72.1);
     expect(t.baseLotsDelta).toBe(-5);
     expect(t.symbol).toBe("SOL");
+  });
+});
+
+describe("bad prices", () => {
+  const stats = { mark_price: 1, oracle_price: 1, current_funding_rate: 0, timestamp_ms: 1 };
+  it("rejects a zero or negative mark with a typed parse error", () => {
+    expect(() => normaliseMarketStats({ ...stats, mark_price: 0 }, "SOL")).toThrow(PhoenixParseError);
+    expect(() => normaliseMarketStats({ ...stats, mark_price: "-1" }, "SOL")).toThrow(
+      /mark_price must be > 0/,
+    );
+  });
+  it("rejects a zero candle close", () => {
+    expect(() => normaliseCandle({ time: 1, open: 1, high: 1, low: 1, close: 0, isFinal: true })).toThrow(
+      PhoenixParseError,
+    );
+  });
+});
+
+describe("createPhoenixReader deadline", () => {
+  it("aborts the request when the body never arrives", async () => {
+    let aborted = 0;
+    const fetchImpl = (async (_url: string, init?: RequestInit) => {
+      init?.signal?.addEventListener("abort", () => aborted++);
+      return new Response(new ReadableStream({ start() {} }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const reader = createPhoenixReader({ fetchImpl, timeoutMs: 50 });
+    await expect(reader.getMarketSnapshot("SOL")).rejects.toBeInstanceOf(PhoenixTimeoutError);
+    expect(aborted).toBe(1);
+  });
+  it("aborts when the caller's signal aborts", async () => {
+    let aborted = 0;
+    const fetchImpl = (async (_url: string, init?: RequestInit) => {
+      init?.signal?.addEventListener("abort", () => aborted++);
+      return new Response(new ReadableStream({ start() {} }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const reader = createPhoenixReader({ fetchImpl });
+    const ctrl = new AbortController();
+    const p = reader.getRecentCandles("SOL", "1m", 10, { signal: ctrl.signal });
+    ctrl.abort(new Error("stop"));
+    await expect(p).rejects.toThrow("stop");
+    expect(aborted).toBe(1);
   });
 });

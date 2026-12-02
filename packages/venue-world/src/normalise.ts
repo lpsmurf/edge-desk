@@ -27,12 +27,30 @@ export function parseSeriesTicker(seriesTicker: string): {
   return { variant: "match" };
 }
 
-/** Raw u64 (number or numeric string) in 1e-11 USD → USD. null/absent → null. */
+/** A market's Up/Down open price is present but unusable (not numeric or not > 0). */
+export class WorldOpenPriceError extends WorldParseError {
+  constructor(message: string) {
+    super(message);
+    this.name = "WorldOpenPriceError";
+  }
+}
+
+/** Raw u64 (number or numeric string) in 1e-11 USD → USD. null/absent → null. Must be > 0. */
 export function priceToUsd(raw: unknown): number | null {
   if (raw === null || raw === undefined) return null;
   const n = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : raw;
   if (typeof n !== "number" || !Number.isFinite(n)) throw new WorldParseError("price is not numeric");
+  if (n <= 0) throw new WorldParseError(`price must be > 0, got ${n}`);
   return n / UPDOWN_PRICE_SCALE;
+}
+
+function openPriceUsd(market: WorldMarket): number | null {
+  try {
+    return priceToUsd(market.metadata?.open_price);
+  } catch (err) {
+    const why = err instanceof Error ? err.message.replace(/^world: /, "") : String(err);
+    throw new WorldOpenPriceError(`${market.ticker}: open_price ${why}`);
+  }
 }
 
 export function mapStatus(status: string): MarketStatus {
@@ -68,7 +86,7 @@ export function normaliseMarket(event: WorldEvent, market: WorldMarket): Market 
     variant: series.variant,
     openTime: isoFromSeconds(market.openTime, "openTime"),
     closeTime: isoFromSeconds(market.closeTime, "closeTime"),
-    openPriceUsd: series.variant === "updown" ? priceToUsd(market.metadata?.open_price) : null,
+    openPriceUsd: series.variant === "updown" ? openPriceUsd(market) : null,
     outcomes,
     status: mapStatus(market.status),
   };
@@ -80,6 +98,41 @@ export function normaliseMarket(event: WorldEvent, market: WorldMarket): Market 
 /** All markets nested in an event. Empty when `withNestedMarkets` was not set. */
 export function normaliseEvent(event: WorldEvent): Market[] {
   return (event.markets ?? []).map((m) => normaliseMarket(event, m));
+}
+
+export interface MarketIssue {
+  ticker: string;
+  asset?: string;
+  error: string;
+}
+
+/**
+ * Like normaliseEvent, but one bad market never sinks the others: a bad open price keeps the market
+ * with `openPriceUsd: null` (no fair value) and any other parse error drops it. Both are reported.
+ */
+export function normaliseEventLenient(event: WorldEvent): { markets: Market[]; issues: MarketIssue[] } {
+  const markets: Market[] = [];
+  const issues: MarketIssue[] = [];
+  const asset = parseSeriesTicker(event.seriesTicker).asset;
+  for (const m of event.markets ?? []) {
+    try {
+      markets.push(normaliseMarket(event, m));
+    } catch (err) {
+      const issue: MarketIssue = {
+        ticker: m.ticker,
+        ...(asset ? { asset } : {}),
+        error: err instanceof Error ? err.message : String(err),
+      };
+      issues.push(issue);
+      if (!(err instanceof WorldOpenPriceError)) continue;
+      try {
+        markets.push(normaliseMarket(event, { ...m, metadata: { ...m.metadata, open_price: null } }));
+      } catch (again) {
+        issue.error += `; ${again instanceof Error ? again.message : String(again)}`;
+      }
+    }
+  }
+  return { markets, issues };
 }
 
 function side(snap: WorldPriceSnapshot | null | undefined, key: "bid" | "ask"): number | null {

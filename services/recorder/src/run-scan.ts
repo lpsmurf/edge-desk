@@ -21,7 +21,7 @@ import {
 } from "@edge-desk/venue-phoenix";
 import {
   createWorldClient,
-  normaliseEvent,
+  normaliseEventLenient,
   normaliseQuote,
   type WorldClient,
   type WorldEventsResponse,
@@ -68,9 +68,12 @@ export interface Coverage {
   failed: SeriesFailure[];
 }
 
-/** A non-fatal read failure: a World order book or a Phoenix reference for one asset. */
+/**
+ * A non-fatal failure: a World market or order book, a Phoenix reference for one asset, or pricing one
+ * market (fair value unavailable). Never rejects the scan.
+ */
 export interface SourceError {
-  source: "world" | "phoenix";
+  source: "world" | "phoenix" | "pricing";
   asset?: string;
   error: string;
 }
@@ -94,10 +97,18 @@ export interface ScanOptions {
   deadlineMs?: number;
 }
 
-/** Injectable venue clients (tests); defaults are the real read-only clients. */
+/** Injectable venue clients (tests); defaults are the real read-only clients. They get the scan's AbortSignal. */
 export interface ScanDeps {
-  world?: Pick<WorldClient, "listActiveMarkets" | "getOrderbook">;
+  world?: Pick<WorldClient, "listActiveEvents" | "getOrderbook">;
   phoenix?: Pick<PhoenixReader, "getMarketSnapshot" | "getRecentCandles">;
+}
+
+/** Reason the scan's AbortSignal carries once `deadlineMs` has passed. */
+export class ScanDeadlineError extends Error {
+  constructor(readonly deadlineMs: number) {
+    super(`scan deadline exceeded (${deadlineMs} ms)`);
+    this.name = "ScanDeadlineError";
+  }
 }
 
 /** Thrown when a scan produced no usable data (every World series failed). */
@@ -130,26 +141,36 @@ const readJson = <T>(name: string): T =>
   JSON.parse(readFileSync(/* turbopackIgnore: true */ join(FIXTURES_DIR, name), "utf8")) as T;
 const warn = (msg: string) => process.stderr.write(`warn: ${msg}\n`);
 
-/** Rejects once the scan's overall deadline has passed; the timer is cleared when `promise` settles. */
-function beforeDeadline<T>(promise: Promise<T>, deadlineAt: number, label: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new Error(`${label}: scan deadline exceeded`)),
-      Math.max(0, deadlineAt - Date.now()),
-    );
+/**
+ * Rejects with the abort reason as soon as `signal` aborts. The clients cancel their own requests on
+ * the same signal; this only guards against an injected client that ignores it.
+ */
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  const reason = () => (signal.reason instanceof Error ? signal.reason : new Error("scan aborted"));
+  if (signal.aborted) return Promise.reject(reason());
+  let onAbort: () => void = () => {};
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(reason());
+    signal.addEventListener("abort", onAbort, { once: true });
   });
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+  return Promise.race([promise, aborted]).finally(() => signal.removeEventListener("abort", onAbort));
 }
 
-function loadFixtureWorld(series: string[], nowMs: number): WorldData {
+const issueErrors = (issues: { ticker: string; asset?: string; error: string }[]): SourceError[] =>
+  issues.map((i) => ({ source: "world", ...(i.asset ? { asset: i.asset } : {}), error: i.error }));
+
+function loadFixtureWorld(series: string[], nowMs: number, errors: SourceError[]): WorldData {
   const notes = ["World data: FIXTURES (hand-built, not live); Phoenix data: LIVE"];
   const events = ["events-updown-open-price.json", "events-updown-no-open-price.json"].flatMap(
     (f) => readJson<WorldEventsResponse>(f).events,
   );
   const markets = events
-    .flatMap(normaliseEvent)
-    .filter((m) => series.includes(m.seriesTicker))
+    .filter((e) => series.includes(e.seriesTicker))
+    .flatMap((e) => {
+      const { markets: ms, issues } = normaliseEventLenient(e);
+      errors.push(...issueErrors(issues));
+      return ms;
+    })
     .map((m) => {
       // Roll past fixture windows forward by whole windows so the demo has time left.
       const step = (m.windowMinutes ?? 60) * 60_000;
@@ -175,31 +196,42 @@ function loadFixtureWorld(series: string[], nowMs: number): WorldData {
 async function loadLiveWorld(
   world: NonNullable<ScanDeps["world"]>,
   series: string[],
-  deadlineAt: number,
+  signal: AbortSignal,
   errors: SourceError[],
 ): Promise<WorldData> {
   const notes = ["World data: LIVE; Phoenix data: LIVE"];
   const failed: SeriesFailure[] = [];
   const lists = await Promise.all(
-    series.map((s) =>
-      beforeDeadline(world.listActiveMarkets(s), deadlineAt, `World ${s}`).catch((err: unknown) => {
+    series.map(async (s) => {
+      try {
+        const events = await untilAborted(world.listActiveEvents(s, { signal }), signal);
+        return events.flatMap((e) => {
+          const { markets, issues } = normaliseEventLenient(e);
+          errors.push(...issueErrors(issues));
+          return markets;
+        });
+      } catch (err) {
         warn(`World ${s}: ${errMsg(err)}`);
         failed.push({ series: s, error: errMsg(err) });
         return [] as Market[];
-      }),
-    ),
+      }
+    }),
   );
   const marketsFetchedAt = new Date().toISOString();
   const markets = lists.flat().filter((m) => m.status === "active");
+  if (signal.aborted && markets.length > 0) {
+    // No new phase after the deadline: these markets get no quotes.
+    errors.push({
+      source: "world",
+      error: `orderbooks skipped for ${markets.length} markets: ${errMsg(signal.reason)}`,
+    });
+    return { markets, quotes: [], marketsFetchedAt, notes, failed };
+  }
   const quotes = (
     await Promise.all(
       markets.map(async (m) => {
         try {
-          const ob = await beforeDeadline(
-            world.getOrderbook(m.ticker),
-            deadlineAt,
-            `World orderbook ${m.ticker}`,
-          );
+          const ob = await untilAborted(world.getOrderbook(m.ticker, { signal }), signal);
           const at = new Date().toISOString();
           return [ob.yesMint, ob.noMint].map((mint) => normaliseQuote(ob, mint, at));
         } catch (err) {
@@ -220,17 +252,25 @@ async function loadLiveWorld(
 async function loadReferences(
   phoenix: NonNullable<ScanDeps["phoenix"]>,
   assets: string[],
-  deadlineAt: number,
+  signal: AbortSignal,
   errors: SourceError[],
 ): Promise<Map<string, Reference>> {
   const out = new Map<string, Reference>();
+  if (signal.aborted) {
+    // No new phase after the deadline.
+    for (const asset of assets)
+      errors.push({ source: "phoenix", asset, error: `skipped: ${errMsg(signal.reason)}` });
+    return out;
+  }
   await Promise.all(
     assets.map(async (asset) => {
       try {
-        const [snapshot, candles] = await beforeDeadline(
-          Promise.all([phoenix.getMarketSnapshot(asset), phoenix.getRecentCandles(asset, "1m", 120)]),
-          deadlineAt,
-          `Phoenix ${asset}`,
+        const [snapshot, candles] = await untilAborted(
+          Promise.all([
+            phoenix.getMarketSnapshot(asset, { signal }),
+            phoenix.getRecentCandles(asset, "1m", 120, { signal }),
+          ]),
+          signal,
         );
         out.set(asset, { snapshot, candles });
       } catch (err) {
@@ -279,59 +319,83 @@ export function scanCoverage(series: string[], failed: SeriesFailure[]): Coverag
 }
 
 /**
- * One scan → envelope. Throws ScanError if every World series failed; per-asset Phoenix and per-market
- * order book failures (including deadline overruns) land in `errors` instead.
+ * One scan → envelope. Throws ScanError if every World series failed. Per-market World parse and order
+ * book failures, per-asset Phoenix failures and per-market pricing failures land in `errors` instead.
+ * After `deadlineMs` every in-flight request is aborted (cancelled, not abandoned) and no new phase starts.
  */
 export async function runScan(opts: ScanOptions = {}, deps: ScanDeps = {}): Promise<Envelope> {
   const fixtures = opts.fixtures ?? false;
   const series = opts.series && opts.series.length > 0 ? opts.series : SUPPORTED_SERIES;
-  const deadlineAt = Date.now() + (opts.deadlineMs ?? DEFAULT_DEADLINE_MS);
+  const deadlineMs = opts.deadlineMs ?? DEFAULT_DEADLINE_MS;
   const params: EdgeParams =
     opts.protocolFeePerContract === undefined
       ? PARAMS
       : { ...PARAMS, protocolFeePerContract: opts.protocolFeePerContract };
   const errors: SourceError[] = [];
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new ScanDeadlineError(deadlineMs)), deadlineMs);
+  timer.unref?.();
+  const { signal } = controller;
 
-  const world = fixtures
-    ? loadFixtureWorld(series, Date.now())
-    : await loadLiveWorld(deps.world ?? createWorldClient(), series, deadlineAt, errors);
-  const coverage = scanCoverage(series, world.failed);
-  const assets = [...new Set(world.markets.flatMap((m) => (m.asset ? [m.asset] : [])))];
-  const refs = await loadReferences(deps.phoenix ?? createPhoenixReader(), assets, deadlineAt, errors);
-  if (fixtures) rescaleFixtureOpens(world, refs);
+  try {
+    const world = fixtures
+      ? loadFixtureWorld(series, Date.now(), errors)
+      : await loadLiveWorld(deps.world ?? createWorldClient(), series, signal, errors);
+    const coverage = scanCoverage(series, world.failed);
+    const assets = [...new Set(world.markets.flatMap((m) => (m.asset ? [m.asset] : [])))];
+    const refs = await loadReferences(deps.phoenix ?? createPhoenixReader(), assets, signal, errors);
+    if (fixtures) rescaleFixtureOpens(world, refs);
 
-  const dataMode: DataMode = fixtures ? "fixture" : "live";
-  const nowMs = Date.now();
-  const ideas = world.markets
-    .flatMap((market) => {
-      const ref = market.asset ? refs.get(market.asset) : undefined;
-      const fairValue = ref
-        ? fairValueUpDown({
+    const dataMode: DataMode = fixtures ? "fixture" : "live";
+    const nowMs = Date.now();
+    const ideas = world.markets
+      .flatMap((market) => {
+        const ref = market.asset ? refs.get(market.asset) : undefined;
+        // One market's bad numbers never reject the scan: it loses its fair value (or its ideas) instead.
+        let fairValue: ReturnType<typeof fairValueUpDown> = null;
+        if (ref) {
+          try {
+            fairValue = fairValueUpDown({
+              market,
+              phoenixSnapshot: ref.snapshot,
+              candles1m: ref.candles,
+              nowMs,
+              twapSec: params.twapSec ?? 60,
+              marketFetchedAt: world.marketsFetchedAt,
+            });
+          } catch (err) {
+            errors.push(pricingError(market, `fair value ${market.ticker}: ${errMsg(err)}`));
+          }
+        }
+        try {
+          return buildIdeas({
             market,
-            phoenixSnapshot: ref.snapshot,
-            candles1m: ref.candles,
+            quotes: world.quotes,
+            fairValue,
+            params: { ...params, dataMode },
             nowMs,
-            twapSec: params.twapSec ?? 60,
-            marketFetchedAt: world.marketsFetchedAt,
-          })
-        : null;
-      return buildIdeas({
-        market,
-        quotes: world.quotes,
-        fairValue,
-        params: { ...params, dataMode },
-        nowMs,
-      });
-    })
-    // Highest net edge first; ideas without a net edge (no ask / no reference) last.
-    .sort((a, b) => (b.netEdge ?? Number.NEGATIVE_INFINITY) - (a.netEdge ?? Number.NEGATIVE_INFINITY));
+          });
+        } catch (err) {
+          errors.push(pricingError(market, `ideas ${market.ticker}: ${errMsg(err)}`));
+          return [];
+        }
+      })
+      // Highest net edge first; ideas without a net edge (no ask / no reference) last.
+      .sort((a, b) => (b.netEdge ?? Number.NEGATIVE_INFINITY) - (a.netEdge ?? Number.NEGATIVE_INFINITY));
 
-  return {
-    dataMode,
-    generatedAt: new Date(nowMs).toISOString(),
-    notes: world.notes,
-    ideas,
-    coverage,
-    errors,
-  };
+    return {
+      dataMode,
+      generatedAt: new Date(nowMs).toISOString(),
+      notes: world.notes,
+      ideas,
+      coverage,
+      errors,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function pricingError(market: Market, error: string): SourceError {
+  return { source: "pricing", ...(market.asset ? { asset: market.asset } : {}), error };
 }

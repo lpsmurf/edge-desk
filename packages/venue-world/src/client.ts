@@ -1,5 +1,5 @@
 import type { Market, Quote } from "@edge-desk/core";
-import { normaliseEvent, normaliseQuote } from "./normalise.js";
+import { normaliseEventLenient, normaliseQuote } from "./normalise.js";
 import type { WorldEvent, WorldEventsResponse, WorldOrderbookResponse } from "./types.js";
 
 const DEFAULT_BASE_URL = "https://api.world.xyz";
@@ -8,7 +8,7 @@ const RETRY_DELAY_MS = 300;
 const PAGE_LIMIT = 100;
 const MAX_PAGES = 20;
 
-export type WorldErrorKind = "config" | "http" | "network" | "timeout" | "parse";
+export type WorldErrorKind = "config" | "http" | "network" | "timeout" | "aborted" | "parse";
 
 export class WorldError extends Error {
   constructor(
@@ -25,25 +25,42 @@ export interface WorldClientOptions {
   /** Defaults to process.env.WORLD_API_KEY, read here only. Missing key throws on the first live call. */
   apiKey?: string;
   baseUrl?: string;
+  /** Injectable for tests; must honour `init.signal`. */
   fetchImpl?: typeof fetch;
   /** Backoff sleep; injectable for tests. */
   sleep?: (ms: number) => Promise<void>;
   now?: () => Date;
 }
 
+/** Per-call options: aborting `signal` cancels the in-flight request (body read included) and stops retries and paging. */
+export interface ReadOptions {
+  signal?: AbortSignal;
+}
+
 export interface WorldClient {
   /** Active events of one series, markets inlined, all pages. */
-  listActiveEvents(seriesTicker: string): Promise<WorldEvent[]>;
-  /** Same, normalised to core markets. */
-  listActiveMarkets(seriesTicker: string): Promise<Market[]>;
-  getOrderbook(marketTicker: string): Promise<WorldOrderbookResponse>;
+  listActiveEvents(seriesTicker: string, opts?: ReadOptions): Promise<WorldEvent[]>;
+  /** Same, normalised to core markets; unparseable markets are skipped (normaliseEventLenient reports them). */
+  listActiveMarkets(seriesTicker: string, opts?: ReadOptions): Promise<Market[]>;
+  getOrderbook(marketTicker: string, opts?: ReadOptions): Promise<WorldOrderbookResponse>;
   /** Accepts a YES or NO outcome mint; the response covers both sides. */
-  getOrderbookByMint(mint: string): Promise<WorldOrderbookResponse>;
+  getOrderbookByMint(mint: string, opts?: ReadOptions): Promise<WorldOrderbookResponse>;
   /** Top of book for one outcome mint. */
-  getQuote(mint: string): Promise<Quote>;
+  getQuote(mint: string, opts?: ReadOptions): Promise<Quote>;
 }
 
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** Rejects with `toError()` as soon as `signal` aborts; the listener is removed when `p` settles. */
+function untilAborted<T>(p: Promise<T>, signal: AbortSignal, toError: () => Error): Promise<T> {
+  if (signal.aborted) return Promise.reject(toError());
+  let onAbort: () => void = () => {};
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(toError());
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  return Promise.race([p, aborted]).finally(() => signal.removeEventListener("abort", onAbort));
+}
 
 export function createWorldClient(options: WorldClientOptions = {}): WorldClient {
   const apiKey = options.apiKey ?? process.env.WORLD_API_KEY;
@@ -52,60 +69,96 @@ export function createWorldClient(options: WorldClientOptions = {}): WorldClient
   const sleep = options.sleep ?? defaultSleep;
   const now = options.now ?? (() => new Date());
 
-  async function attempt(url: string, key: string): Promise<Response> {
+  const abortedError = (path: string, reason: unknown) =>
+    reason instanceof WorldError
+      ? reason
+      : new WorldError(
+          "aborted",
+          `GET ${path} aborted: ${reason instanceof Error ? reason.message : "cancelled"}`,
+        );
+
+  /**
+   * One attempt: fetch and body read share one AbortController, aborted after TIMEOUT_MS or when the
+   * caller's signal aborts, so a stalled body is cancelled, not abandoned.
+   */
+  async function attempt(
+    path: string,
+    key: string,
+    outer?: AbortSignal,
+  ): Promise<{ status: number; data?: unknown }> {
+    if (outer?.aborted) throw abortedError(path, outer.reason);
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () => controller.abort(new WorldError("timeout", `GET ${path} timed out after ${TIMEOUT_MS} ms`)),
+      TIMEOUT_MS,
+    );
+    timer.unref?.();
+    const onAbort = () => controller.abort(outer?.reason);
+    outer?.addEventListener("abort", onAbort, { once: true });
+    const fail = () => abortedError(path, controller.signal.reason);
     try {
-      return await fetchImpl(url, {
-        headers: { "x-api-key": key, accept: "application/json" },
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-      });
-    } catch (err) {
-      const name = err instanceof Error ? err.name : "";
-      if (name === "TimeoutError" || name === "AbortError") {
-        throw new WorldError("timeout", `request timed out after ${TIMEOUT_MS} ms: ${url}`);
+      let res: Response;
+      try {
+        res = await untilAborted(
+          fetchImpl(`${baseUrl}${path}`, {
+            headers: { "x-api-key": key, accept: "application/json" },
+            signal: controller.signal,
+          }),
+          controller.signal,
+          fail,
+        );
+      } catch (err) {
+        if (controller.signal.aborted) throw fail();
+        throw new WorldError(
+          "network",
+          `request failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
       }
-      throw new WorldError("network", `request failed: ${err instanceof Error ? err.message : String(err)}`);
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => undefined);
+        return { status: res.status };
+      }
+      try {
+        return { status: res.status, data: await untilAborted(res.json(), controller.signal, fail) };
+      } catch (err) {
+        if (controller.signal.aborted) throw fail();
+        if (err instanceof WorldError) throw err;
+        throw new WorldError("parse", `GET ${path}: response is not JSON`);
+      }
+    } finally {
+      clearTimeout(timer);
+      outer?.removeEventListener("abort", onAbort);
     }
   }
 
-  async function getJson<T>(path: string): Promise<T> {
+  async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
     if (!apiKey) {
       throw new WorldError("config", "WORLD_API_KEY is not set; pass apiKey or export WORLD_API_KEY");
     }
-    const url = `${baseUrl}${path}`;
-    let res = await attempt(url, apiKey);
+    let res = await attempt(path, apiKey, signal);
     if (res.status === 429 || res.status >= 500) {
-      await sleep(RETRY_DELAY_MS);
-      res = await attempt(url, apiKey);
+      const backoff = sleep(RETRY_DELAY_MS);
+      await (signal ? untilAborted(backoff, signal, () => abortedError(path, signal.reason)) : backoff);
+      res = await attempt(path, apiKey, signal);
     }
-    if (!res.ok) throw new WorldError("http", `GET ${path} -> HTTP ${res.status}`, res.status);
-    // The fetch signal may not cover the body (custom fetchImpl), so the body read gets its own hard deadline.
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const bodyTimeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(
-        () => reject(new WorldError("timeout", `GET ${path}: body not read within ${TIMEOUT_MS} ms`)),
-        TIMEOUT_MS,
-      );
-    });
-    try {
-      return (await Promise.race([res.json(), bodyTimeout])) as T;
-    } catch (err) {
-      if (err instanceof WorldError) throw err;
-      const name = err instanceof Error ? err.name : "";
-      if (name === "TimeoutError" || name === "AbortError") {
-        throw new WorldError("timeout", `GET ${path}: body timed out after ${TIMEOUT_MS} ms`);
-      }
-      throw new WorldError("parse", `GET ${path}: response is not JSON`);
-    } finally {
-      clearTimeout(timer);
+    if (res.status < 200 || res.status >= 300) {
+      throw new WorldError("http", `GET ${path} -> HTTP ${res.status}`, res.status);
     }
+    return res.data as T;
   }
 
-  const getOrderbook = (marketTicker: string) =>
-    getJson<WorldOrderbookResponse>(`/api/v1/market/${encodeURIComponent(marketTicker)}/orderbook`);
-  const getOrderbookByMint = (mint: string) =>
-    getJson<WorldOrderbookResponse>(`/api/v1/market/by-mint/${encodeURIComponent(mint)}/orderbook`);
+  const getOrderbook = (marketTicker: string, opts?: ReadOptions) =>
+    getJson<WorldOrderbookResponse>(
+      `/api/v1/market/${encodeURIComponent(marketTicker)}/orderbook`,
+      opts?.signal,
+    );
+  const getOrderbookByMint = (mint: string, opts?: ReadOptions) =>
+    getJson<WorldOrderbookResponse>(
+      `/api/v1/market/by-mint/${encodeURIComponent(mint)}/orderbook`,
+      opts?.signal,
+    );
 
-  async function listActiveEvents(seriesTicker: string): Promise<WorldEvent[]> {
+  async function listActiveEvents(seriesTicker: string, opts?: ReadOptions): Promise<WorldEvent[]> {
     const events: WorldEvent[] = [];
     let cursor: number | null = 0;
     for (let page = 0; page < MAX_PAGES && cursor !== null; page++) {
@@ -116,7 +169,11 @@ export function createWorldClient(options: WorldClientOptions = {}): WorldClient
         limit: String(PAGE_LIMIT),
         cursor: String(cursor),
       });
-      const res: WorldEventsResponse = await getJson<WorldEventsResponse>(`/api/v1/events?${qs}`);
+      // getJson refuses to start once the signal has aborted, which also ends paging.
+      const res: WorldEventsResponse = await getJson<WorldEventsResponse>(
+        `/api/v1/events?${qs}`,
+        opts?.signal,
+      );
       events.push(...res.events);
       cursor = res.events.length === 0 ? null : (res.cursor ?? null);
     }
@@ -125,13 +182,13 @@ export function createWorldClient(options: WorldClientOptions = {}): WorldClient
 
   return {
     listActiveEvents,
-    async listActiveMarkets(seriesTicker) {
-      return (await listActiveEvents(seriesTicker)).flatMap(normaliseEvent);
+    async listActiveMarkets(seriesTicker, opts) {
+      return (await listActiveEvents(seriesTicker, opts)).flatMap((e) => normaliseEventLenient(e).markets);
     },
     getOrderbook,
     getOrderbookByMint,
-    async getQuote(mint) {
-      const ob = await getOrderbookByMint(mint);
+    async getQuote(mint, opts) {
+      const ob = await getOrderbookByMint(mint, opts);
       return normaliseQuote(ob, mint, now().toISOString());
     },
   };

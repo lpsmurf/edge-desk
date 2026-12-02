@@ -6,6 +6,7 @@ export {
   type Envelope,
   PARAMS,
   runScan,
+  ScanDeadlineError,
   type ScanDeps,
   ScanError,
   type ScanOptions,

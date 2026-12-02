@@ -86,7 +86,8 @@ async function main(): Promise<number> {
     const failures = [
       ...envelope.coverage.failed.map((f) => `World series ${f.series} FAILED: ${f.error}`),
       ...envelope.errors.map(
-        (e) => `${e.source === "world" ? "World" : `Phoenix ${e.asset}`} FAILED: ${e.error}`,
+        (e) =>
+          `${{ world: "World", phoenix: `Phoenix ${e.asset}`, pricing: "Pricing" }[e.source]} FAILED: ${e.error}`,
       ),
     ];
     printTable(envelope.ideas, nowMs, [...envelope.notes, ...failures]);
