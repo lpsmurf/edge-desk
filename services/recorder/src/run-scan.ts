@@ -275,6 +275,7 @@ async function loadReferences(
   phoenix: NonNullable<ScanDeps["phoenix"]>,
   assets: string[],
   signal: AbortSignal,
+  deadlineAt: number,
   errors: SourceError[],
 ): Promise<Map<string, Reference>> {
   const out = new Map<string, Reference>();
@@ -289,8 +290,8 @@ async function loadReferences(
       try {
         const [snapshot, candles] = await untilAborted(
           Promise.all([
-            phoenix.getMarketSnapshot(asset, { signal }),
-            phoenix.getRecentCandles(asset, "1m", 120, { signal }),
+            phoenix.getMarketSnapshot(asset, { signal, deadlineAt }),
+            phoenix.getRecentCandles(asset, "1m", 120, { signal, deadlineAt }),
           ]),
           signal,
         );
@@ -356,6 +357,7 @@ export async function runScan(opts: ScanOptions = {}, deps: ScanDeps = {}): Prom
       : { ...PARAMS, protocolFeePerContract: opts.protocolFeePerContract };
   const errors: SourceError[] = [];
   const controller = new AbortController();
+  const deadlineAt = Date.now() + deadlineMs;
   const timer = setTimeout(() => controller.abort(new ScanDeadlineError(deadlineMs)), deadlineMs);
   timer.unref?.();
   const { signal } = controller;
@@ -366,7 +368,13 @@ export async function runScan(opts: ScanOptions = {}, deps: ScanDeps = {}): Prom
       : await loadLiveWorld(deps.world ?? createWorldClient(), series, signal, errors);
     const coverage = scanCoverage(series, world.failed, world.skippedMarkets);
     const assets = [...new Set(world.markets.flatMap((m) => (m.asset ? [m.asset] : [])))];
-    const refs = await loadReferences(deps.phoenix ?? createPhoenixReader(), assets, signal, errors);
+    const refs = await loadReferences(
+      deps.phoenix ?? createPhoenixReader(),
+      assets,
+      signal,
+      deadlineAt,
+      errors,
+    );
     if (fixtures) rescaleFixtureOpens(world, refs);
 
     const dataMode: DataMode = fixtures ? "fixture" : "live";

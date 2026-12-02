@@ -5,6 +5,7 @@ import {
   normaliseMarketStats,
   normaliseTrade,
   PhoenixParseError,
+  PhoenixRateLimitError,
   PhoenixTimeoutError,
   toNumber,
   withDeadline,
@@ -132,5 +133,73 @@ describe("createPhoenixReader deadline", () => {
     ctrl.abort(new Error("stop"));
     await expect(p).rejects.toThrow("stop");
     expect(aborted).toBe(1);
+  });
+});
+
+describe("createPhoenixReader 429 handling", () => {
+  const statsBody = {
+    symbol: "SOL",
+    timestamp_ms: 1796238413000,
+    mark_price: 72,
+    oracle_price: 72,
+    prev_day_mark_price: 70,
+    open_interest: 0,
+    day_volume_usd: 0,
+    day_volume_base: 0,
+    current_funding_rate: 0,
+    eight_hour_funding_rate: 0,
+    annualized_funding_rate: 0,
+  };
+  const fake = (statuses: { status: number; retryAfter?: string }[]) => {
+    const seen: { headers: Headers }[] = [];
+    const fetchImpl = (async (_url: string, init?: RequestInit) => {
+      seen.push({ headers: new Headers(init?.headers) });
+      const next = statuses[Math.min(seen.length - 1, statuses.length - 1)] ?? { status: 200 };
+      if (next.status === 200) return new Response(JSON.stringify(statsBody), { status: 200 });
+      return new Response("slow down", {
+        status: next.status,
+        headers: next.retryAfter === undefined ? {} : { "retry-after": next.retryAfter },
+      });
+    }) as unknown as typeof fetch;
+    return { seen, fetchImpl };
+  };
+
+  it("retries a 429 then succeeds, sending the SDK identity header", async () => {
+    const { seen, fetchImpl } = fake([{ status: 429, retryAfter: "0" }, { status: 200 }]);
+    const snap = await createPhoenixReader({ fetchImpl }).getMarketSnapshot("SOL");
+    expect(snap.markPrice).toBe(72);
+    expect(seen).toHaveLength(2);
+    expect(seen[0]?.headers.get("x-phoenix-client")).toBe(
+      "language=typescript;sdk=@ellipsis-labs/rise;version=0.11.1",
+    );
+  });
+
+  it("falls back to 300 ms when Retry-After is missing", async () => {
+    const { seen, fetchImpl } = fake([{ status: 429 }, { status: 200 }]);
+    const started = Date.now();
+    await createPhoenixReader({ fetchImpl }).getMarketSnapshot("SOL");
+    expect(Date.now() - started).toBeGreaterThanOrEqual(290);
+    expect(seen).toHaveLength(2);
+  });
+
+  it("gives up after two retries", async () => {
+    const { seen, fetchImpl } = fake([{ status: 429, retryAfter: "0" }]);
+    await expect(createPhoenixReader({ fetchImpl }).getMarketSnapshot("SOL")).rejects.toBeInstanceOf(
+      PhoenixRateLimitError,
+    );
+    expect(seen).toHaveLength(3);
+  });
+
+  it("fails fast when Retry-After passes the deadline, and the shared cooldown blocks the next call", async () => {
+    const { seen, fetchImpl } = fake([{ status: 429, retryAfter: "10" }, { status: 200 }]);
+    const reader = createPhoenixReader({ fetchImpl });
+    const started = Date.now();
+    await expect(reader.getMarketSnapshot("SOL", { deadlineAt: Date.now() + 1_000 })).rejects.toThrow(
+      /exceeds the deadline/,
+    );
+    expect(Date.now() - started).toBeLessThan(500);
+    // Same reader, concurrent/next call: waits for the cooldown, which is past its deadline too.
+    await expect(reader.getMarketSnapshot("SOL")).rejects.toBeInstanceOf(PhoenixRateLimitError);
+    expect(seen).toHaveLength(1);
   });
 });

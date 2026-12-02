@@ -140,7 +140,19 @@ export function normaliseEventLenient(event: WorldEvent): { markets: Market[]; i
   const markets: Market[] = [];
   const issues: MarketIssue[] = [];
   const asset = parseSeriesTicker(event.seriesTicker).asset;
-  for (const m of event.markets ?? []) {
+  const entries: unknown[] = Array.isArray(event.markets) ? event.markets : [];
+  for (const [index, entry] of entries.entries()) {
+    // Garbage entries (null, numbers, objects without a ticker) count as skipped, never crash the event.
+    if (!isMarketEntry(entry)) {
+      issues.push({
+        ticker: `${typeof event.ticker === "string" ? event.ticker : "event"}#${index}`,
+        ...(asset ? { asset } : {}),
+        error: `market entry ${index} is not an object with a string ticker`,
+        skipped: true,
+      });
+      continue;
+    }
+    const m = entry;
     try {
       markets.push(normaliseMarket(event, m));
     } catch (err) {
@@ -161,6 +173,10 @@ export function normaliseEventLenient(event: WorldEvent): { markets: Market[]; i
     }
   }
   return { markets, issues };
+}
+
+function isMarketEntry(x: unknown): x is WorldMarket {
+  return typeof x === "object" && x !== null && typeof (x as { ticker?: unknown }).ticker === "string";
 }
 
 function side(snap: WorldPriceSnapshot | null | undefined, key: "bid" | "ask"): number | null {

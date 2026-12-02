@@ -54,6 +54,8 @@ export interface TraderTrade {
 /** Per-call options: aborting `signal` cancels the request, body read included. */
 export interface ReadOptions {
   signal?: AbortSignal;
+  /** Caller's overall deadline (epoch ms); a 429 wait that would pass it fails fast instead. */
+  deadlineAt?: number;
 }
 
 export interface PhoenixReader {
@@ -192,6 +194,50 @@ export function withDeadline<T>(
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
+/** Phoenix kept answering 429 (or asked us to wait past the deadline). */
+export class PhoenixRateLimitError extends Error {
+  constructor(
+    message: string,
+    readonly retryAfterMs: number | null,
+  ) {
+    super(`phoenix: ${message}`);
+    this.name = "PhoenixRateLimitError";
+  }
+}
+
+/** Retries after a 429, each waiting Retry-After or this fallback. */
+export const RATE_LIMIT_BACKOFF_MS = [300, 900];
+
+/** Same identity header the Rise SDK sends (static for the pinned SDK version 0.11.1). */
+const CLIENT_HEADER = { "X-Phoenix-Client": "language=typescript;sdk=@ellipsis-labs/rise;version=0.11.1" };
+
+/** Retry-After as ms (delta-seconds or HTTP date), null when absent or unreadable. */
+export function retryAfterMs(header: string | null, nowMs: number): number | null {
+  if (header === null || header.trim() === "") return null;
+  const sec = Number(header);
+  if (Number.isFinite(sec)) return Math.max(0, sec * 1000);
+  const at = Date.parse(header);
+  return Number.isNaN(at) ? null : Math.max(0, at - nowMs);
+}
+
+/** Sleep that rejects with the abort reason; clears its timer and listener on settle, never holds the process. */
+export function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  const reason = () => (signal?.reason instanceof Error ? signal.reason : new Error("aborted"));
+  if (signal?.aborted) return Promise.reject(reason());
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(reason());
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    timer.unref?.();
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 /** Minimal transport the SDK sub-clients call; same contract as the SDK's HttpTransport. */
 interface Transport {
   fetch(
@@ -242,6 +288,39 @@ export function createPhoenixReader(options: PhoenixReaderOptions = {}): Phoenix
   const MarketsClient = sdk.markets().constructor as new (t: Transport) => Markets;
   const CandlesClient = sdk.candles().constructor as new (t: Transport) => Candles;
   const TradesClient = sdk.trades().constructor as new (t: Transport) => Trades;
+  /** Shared by every call of this reader: after a 429 nobody hits Phoenix until it has passed. */
+  let cooldownUntil = 0;
+
+  /** One request with bounded, abort-aware 429 handling (GET only, max RATE_LIMIT_BACKOFF_MS.length retries). */
+  async function send(
+    url: string,
+    init: RequestInit,
+    signal: AbortSignal,
+    deadlineAt: number,
+  ): Promise<Response> {
+    for (let attempt = 0; ; attempt++) {
+      const wait = cooldownUntil - Date.now();
+      if (wait > 0) {
+        if (Date.now() + wait > deadlineAt) {
+          throw new PhoenixRateLimitError(`rate-limit cooldown of ${wait} ms exceeds the deadline`, wait);
+        }
+        await abortableSleep(wait, signal);
+      }
+      const res = await fetchImpl(url, { ...init, signal });
+      const fallback = RATE_LIMIT_BACKOFF_MS[attempt];
+      if (res.status !== 429 || init.method !== "GET") return res;
+      await res.body?.cancel().catch(() => undefined);
+      const asked = retryAfterMs(res.headers.get("retry-after"), Date.now());
+      if (fallback === undefined) {
+        throw new PhoenixRateLimitError(`HTTP 429 after ${attempt} retries`, asked);
+      }
+      const delay = asked ?? fallback;
+      cooldownUntil = Math.max(cooldownUntil, Date.now() + delay);
+      if (Date.now() + delay > deadlineAt) {
+        throw new PhoenixRateLimitError(`HTTP 429, Retry-After ${delay} ms exceeds the deadline`, delay);
+      }
+    }
+  }
 
   async function call<T>(
     label: string,
@@ -254,16 +333,21 @@ export function createPhoenixReader(options: PhoenixReaderOptions = {}): Phoenix
     const controller = new AbortController();
     const onAbort = () => controller.abort(outer?.reason);
     outer?.addEventListener("abort", onAbort, { once: true });
+    const deadlineAt = Math.min(Date.now() + timeoutMs, opts?.deadlineAt ?? Number.POSITIVE_INFINITY);
     const transport: Transport = {
       fetch(method, endpoint, reqOpts, body) {
         const url = new URL(`${apiUrl}${endpoint}`);
         appendParams(url, reqOpts?.params);
-        return fetchImpl(url.toString(), {
-          method,
-          headers: { accept: "application/json", ...reqOpts?.headers },
-          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-          signal: controller.signal,
-        });
+        return send(
+          url.toString(),
+          {
+            method: method.toUpperCase(),
+            headers: { accept: "application/json", ...CLIENT_HEADER, ...reqOpts?.headers },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          },
+          controller.signal,
+          deadlineAt,
+        );
       },
     };
     // A transport that ignores the signal still cannot hang us: the race rejects on abort.
