@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { binaryDelta, hedgeForPosition } from "./hedge.js";
+import { binaryDelta, floorToLot, hedgeForPosition } from "./hedge.js";
 import { fairYes, SECONDS_PER_YEAR } from "./updown.js";
 
 /** Small seeded PRNG (mulberry32) so the random cases are reproducible. */
@@ -40,6 +40,14 @@ describe("binaryDelta", () => {
   it("uses S + basis as the reference price", () => {
     const r = binaryDelta({ S: 150, K: 151, tauSec: 1800, sigmaAnnual: 0.5, basis: 1 });
     expect(r.delta).toBeCloseTo(Math.exp((-r.d * r.d) / 2) / Math.sqrt(2 * Math.PI) / (151 * r.sd), 12);
+  });
+
+  it("takes sd from fairYes without squaring and rooting", () => {
+    const input = { S: 150, K: 149, tauSec: 900, sigmaAnnual: 1e-160 };
+    // σ² underflows to 0 here; fairYes keeps sd = σ·√t, and so must the delta.
+    const r = binaryDelta({ ...input, S: 150, K: 150 });
+    expect(r.sd).toBe(fairYes({ ...input, S: 150, K: 150 }).sd);
+    expect(r.sd).toBeGreaterThan(0);
   });
 
   it("is 0 in the zero-variance case", () => {
@@ -83,17 +91,7 @@ describe("hedgeForPosition", () => {
     const S = 150;
     const { delta, d, sd } = binaryDelta({ S, K: S, tauSec: 1800, sigmaAnnual: 0.5 });
     const raw = (100 * Math.exp((-d * d) / 2)) / Math.sqrt(2 * Math.PI) / (S * sd);
-    // Stake set high on purpose: with a realistic ~50 USD stake the hedge is ~10.7k USD (≈213×) and
-    // trips the 10×-stake flag. See the next test.
-    const r = hedgeForPosition({
-      ...base,
-      delta,
-      S,
-      relGap: 0,
-      lotSize: 0.0001,
-      minSize: 0.0001,
-      stakeUsd: 10_000,
-    });
+    const r = hedgeForPosition({ ...base, delta, S, relGap: 0, lotSize: 0.0001, minSize: 0.0001 });
     expect(r.side).toBe("short");
     expect(r.baseUnits).toBeLessThanOrEqual(raw);
     expect(raw - r.baseUnits).toBeLessThan(0.0001);
@@ -104,12 +102,15 @@ describe("hedgeForPosition", () => {
     expect(r.preselect).toBe(true);
   });
 
-  it("a near-the-money hedge at a realistic stake is flagged by the 10× rule", () => {
-    // notional / stake = φ(d) / (sd · price), independent of S and contracts: ≈ 213 here.
+  it("reports notional / stake as information only (no flag, even at ~213×)", () => {
+    // notional / stake = φ(d) / (sd · price), independent of S and contracts.
     const { delta } = binaryDelta({ S: 150, K: 150, tauSec: 1800, sigmaAnnual: 0.5 });
     const r = hedgeForPosition({ ...base, delta, relGap: 0, stakeUsd: 100 * 0.5 });
-    expect(r.notionalUsd / 50).toBeGreaterThan(200);
-    expect(r.unstableReasons).toEqual(["hedge-exceeds-stake-multiple"]);
+    expect(r.notionalToStake).toBeCloseTo(r.notionalUsd / 50, 12);
+    expect(r.notionalToStake as number).toBeGreaterThan(200);
+    expect(r.unstable).toBe(false);
+    expect(r.preselect).toBe(true);
+    expect(hedgeForPosition({ ...base, delta: 0.01, stakeUsd: 0 }).notionalToStake).toBeNull();
   });
 
   it("NO contracts hedge with a long of the same size", () => {
@@ -127,6 +128,16 @@ describe("hedgeForPosition", () => {
     expect(hedgeForPosition({ ...base, delta: 0.00299 }).baseUnits).toBeCloseTo(0.29, 12);
   });
 
+  it("floors with exact integer lots", () => {
+    expect(floorToLot(0.009999999995, 0.01)).toBe(0);
+    expect(floorToLot(0.29, 0.01)).toBe(0.29);
+    expect(floorToLot(0.299, 0.01)).toBe(0.29);
+    expect(floorToLot(1.23456789, 0.001)).toBe(1.234);
+    expect(floorToLot(250, 100)).toBe(200); // lot above 1 (e.g. kBONK-style markets)
+    expect(floorToLot(3e-7, 1e-7)).toBeCloseTo(3e-7, 20);
+    expect(hedgeForPosition({ ...base, contracts: 1, delta: 0.009999999995 }).reason).toBe("below-minimum");
+  });
+
   it("adds the builder fee in bps", () => {
     const r = hedgeForPosition({ ...base, delta: 0.01, builderBps: 2 });
     expect(r.feeUsd).toBeCloseTo(r.notionalUsd * (0.00035 + 0.0002), 12);
@@ -141,14 +152,6 @@ describe("hedgeForPosition", () => {
     // Either condition alone is not enough.
     expect(hedgeForPosition({ ...base, delta: 0.01, tauSec: 240, relGap: 0.002 }).unstable).toBe(false);
     expect(hedgeForPosition({ ...base, delta: 0.01, tauSec: 400, relGap: 0.0005 }).unstable).toBe(false);
-  });
-
-  it("flags a hedge notional above 10× the binary stake", () => {
-    // 100 · 0.05 · 150 = 750 USD of perp for a 50 USD stake (15×).
-    const r = hedgeForPosition({ ...base, delta: 0.05 });
-    expect(r.unstableReasons).toEqual(["hedge-exceeds-stake-multiple"]);
-    expect(r.preselect).toBe(false);
-    expect(hedgeForPosition({ ...base, delta: 0.03 }).unstable).toBe(false); // 450 USD = 9×
   });
 
   it("spec scenario 3: below minimum size → reason, no order", () => {

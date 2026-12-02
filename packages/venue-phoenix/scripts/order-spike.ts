@@ -70,5 +70,5 @@ console.log(
 console.log("simulate.unitsConsumed", String(sim.value.unitsConsumed));
 for (const line of sim.value.logs ?? []) console.log("  log", line);
 
-const margin = await previewMargin(authority, symbol, "short", "0.01");
+const margin = await previewMargin(authority, symbol, "short", "0.01", { maxSlippageBps: 50 });
 console.log("margin", JSON.stringify(margin));

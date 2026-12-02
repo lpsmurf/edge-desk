@@ -10,14 +10,16 @@ import {
   priceUsdToTicksWithMarketParams,
   type SubaccountMarginInputs,
   spotCollateralParamsFromAssets,
+  ticksToUsdWithMarketParams,
 } from "@ellipsis-labs/rise";
-import { DEFAULT_PHOENIX_API_URL, type OrderSide } from "./orders.js";
+import { DEFAULT_PHOENIX_API_URL, type OrderSide, orderFees, worstPriceUsd } from "./orders.js";
 
 /**
  * Margin preview for a hedge before signing (spec 003, US3), using Phoenix's own Rise margin
- * calculator: the trader's current cross-margin account plus a simulated fill at the mark.
- * Slippage and fees are not modelled in the fill. Liquidation is the SDK's local estimate;
- * Phoenix's Hawkeye simulation is the authoritative view.
+ * calculator: the trader's current cross-margin account plus a simulated fill.
+ * Conservative by construction: the fill is simulated at the order's adverse limit (worst) price,
+ * and the maximum taker + builder fee is taken out of collateral. Liquidation is the SDK's local
+ * estimate; Phoenix's Hawkeye simulation is the authoritative view.
  */
 
 export type MarginPreview =
@@ -34,6 +36,12 @@ export type MarginPreview =
       freeCollateralAfterUsd: number;
       riskTierAfter: string;
       markPriceUsd: number;
+      /** Simulated fill price: the adverse limit (mark ∓ maxSlippageBps), rounded against the trader. */
+      fillPriceUsd: number;
+      /** Fees deducted from collateral in the simulation: taker + builder, conservative bound. */
+      feesUsd: number;
+      /** Always true: worst-price fill and maximum fees. */
+      conservative: true;
       source: "phoenix";
       computedAt: string;
     }
@@ -102,32 +110,64 @@ export function computeMarginPreview(params: {
   symbol: string;
   side: OrderSide;
   baseUnits: number | string;
+  maxSlippageBps: number;
+  /** Phoenix taker fee rate for the market (fraction of notional). */
+  takerFeeRate: number;
+  builderBps?: number;
   now?: Date;
 }): MarginPreview {
   const { calculator, symbol, side } = params;
   const market = calculator.markets[symbol];
-  if (!market) return { available: false, reason: `unknown-symbol: ${symbol}` };
+  if (!market) return { available: false, reason: "unknown-symbol" };
   let baseLots: bigint;
   try {
     baseLots = baseUnitsToBaseLotsWithMarketParams(params.baseUnits, {
       baseLotsDecimals: market.baseLotDecimals,
     });
   } catch {
-    return { available: false, reason: "invalid-input: baseUnits must be a non-negative decimal" };
+    return { available: false, reason: "invalid-input" };
   }
-  if (baseLots <= 0n) return { available: false, reason: "invalid-input: below one lot" };
+  if (baseLots <= 0n) return { available: false, reason: "invalid-input" };
+  const builderBps = params.builderBps ?? 0;
+  if (
+    !Number.isFinite(params.takerFeeRate) ||
+    params.takerFeeRate < 0 ||
+    !Number.isFinite(builderBps) ||
+    builderBps < 0 ||
+    !Number.isFinite(params.maxSlippageBps) ||
+    params.maxSlippageBps < 1 ||
+    params.maxSlippageBps > 5000
+  ) {
+    return { available: false, reason: "invalid-input" };
+  }
 
   try {
     const inputs = params.subaccount
       ? buildSubaccountMarginInputsFromSnapshot(params.subaccount)
       : EMPTY_SUBACCOUNT;
+    const units = { tickSize: market.tickSize, baseLotsDecimals: market.baseLotDecimals };
+    const markPriceUsd = ticksToUsdWithMarketParams(market.markPriceTicks, units);
+    const worst = worstPriceUsd(markPriceUsd, side, params.maxSlippageBps);
+    // Round against the trader: up for a buy, down for a sell.
+    const fillTicks = priceUsdToTicksWithMarketParams(worst, units, side === "long" ? "ceil" : "floor");
+    const fillPriceUsd = ticksToUsdWithMarketParams(fillTicks, units);
+    const baseUnits = Number(baseLots) / 10 ** market.baseLotDecimals;
+    const { maxFeeUsd } = orderFees({
+      baseUnits,
+      markPriceUsd,
+      worstPriceUsd: fillPriceUsd,
+      takerFeeRate: params.takerFeeRate,
+      builderBps,
+    });
+    const feeQuoteLots = BigInt(Math.ceil(maxFeeUsd * QUOTE_LOTS_PER_USD));
     const before = calculator.computeSubaccountMarginFromInputs(inputs);
     const fill = calculator.simulatePositionFill({
       subaccount: inputs,
       symbol,
       side: side === "long" ? "bid" : "ask",
       baseLots: baseLots.toString(),
-      priceTicks: market.markPriceTicks.toString(),
+      priceTicks: fillTicks.toString(),
+      feeQuoteLots: feeQuoteLots.toString(),
       marginMode: "cross",
     });
     const after = fill.margin.margin;
@@ -140,25 +180,30 @@ export function computeMarginPreview(params: {
       estLiquidationPriceUsd: fill.liquidationPrice?.liquidationPriceUsd ?? null,
       freeCollateralAfterUsd: usd(after.effectiveCollateralQuoteLots) - usd(after.initialMarginQuoteLots),
       riskTierAfter: String(after.riskTier),
-      markPriceUsd: fill.priceUsd,
+      markPriceUsd,
+      fillPriceUsd,
+      feesUsd: Number(feeQuoteLots) / QUOTE_LOTS_PER_USD,
+      conservative: true,
       source: "phoenix",
       computedAt: (params.now ?? new Date()).toISOString(),
     };
-  } catch (err) {
-    return { available: false, reason: `margin-error: ${err instanceof Error ? err.message : String(err)}` };
+  } catch {
+    // Stable reason only; upstream/SDK text is not exposed.
+    return { available: false, reason: "margin-error" };
   }
 }
 
 /**
- * Margin required and estimated liquidation price for a market order of `baseUnits` on `symbol`
- * by `authority`'s default cross-margin account. Never throws: failures come back as unavailable.
+ * Conservative margin required and estimated liquidation price for a market order of `baseUnits`
+ * on `symbol` by `authority`'s default cross-margin account, at the same slippage limit and builder
+ * fee as the order. Never throws: failures come back as unavailable with a stable reason.
  */
 export async function previewMargin(
   authority: string,
   symbol: string,
   side: OrderSide,
   baseUnits: number | string,
-  options: { apiUrl?: string } = {},
+  options: { maxSlippageBps: number; builderBps?: number; apiUrl?: string },
 ): Promise<MarginPreview> {
   const client = createPhoenixClient({ apiUrl: options.apiUrl ?? DEFAULT_PHOENIX_API_URL, ws: false });
   const api = client.api;
@@ -185,9 +230,20 @@ export async function previewMargin(
       spotCollateralParamsFromAssets(assets, symbolsByAssetId),
     );
     const subaccount = trader.snapshot.subaccounts.find((s) => s.subaccountIndex === 0);
-    return computeMarginPreview({ calculator, subaccount, symbol, side, baseUnits });
-  } catch (err) {
-    return { available: false, reason: `api-error: ${err instanceof Error ? err.message : String(err)}` };
+    const market = exchange.markets.find((m) => m.symbol === symbol);
+    if (!market) return { available: false, reason: "unknown-symbol" };
+    return computeMarginPreview({
+      calculator,
+      subaccount,
+      symbol,
+      side,
+      baseUnits,
+      maxSlippageBps: options.maxSlippageBps,
+      takerFeeRate: market.takerFee,
+      ...(options.builderBps !== undefined ? { builderBps: options.builderBps } : {}),
+    });
+  } catch {
+    return { available: false, reason: "api-error" };
   } finally {
     client.dispose();
   }
