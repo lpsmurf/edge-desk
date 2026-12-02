@@ -147,7 +147,20 @@ export interface CandlePage {
 
 /** Server max is 10,000 bars per page. */
 export const CANDLE_PAGE_LIMIT = 10_000;
-const MAX_CANDLE_PAGES = 1_000;
+export const MAX_CANDLE_PAGES = 1_000;
+
+export type CandlePagingErrorKind = "repeated-cursor" | "missing-cursor" | "page-cap";
+
+/** History could not be fetched completely; the partial result is never returned. */
+export class CandlePagingError extends Error {
+  constructor(
+    readonly kind: CandlePagingErrorKind,
+    message: string,
+  ) {
+    super(`phoenix candle paging: ${message}`);
+    this.name = "CandlePagingError";
+  }
+}
 
 /** Follow cursors until exhausted; sort ascending by time; keep one candle per time (final wins). */
 export async function collectCandlePages(
@@ -155,6 +168,7 @@ export async function collectCandlePages(
 ): Promise<Candle[]> {
   const byTime = new Map<number, Candle>();
   let cursor: string | undefined;
+  const visited = new Set<string>();
   for (let i = 0; i < MAX_CANDLE_PAGES; i++) {
     const res = await fetchPage(cursor);
     for (const raw of res.bars) {
@@ -162,10 +176,16 @@ export async function collectCandlePages(
       const prev = byTime.get(c.t);
       if (!prev || (c.isFinal && !prev.isFinal) || c.isFinal === prev.isFinal) byTime.set(c.t, c);
     }
-    if (!res.page.hasMore || !res.page.nextCursor || res.page.nextCursor === cursor) break;
-    cursor = res.page.nextCursor;
+    if (!res.page.hasMore) return [...byTime.values()].sort((a, b) => a.t - b.t);
+    const next = res.page.nextCursor;
+    if (!next) throw new CandlePagingError("missing-cursor", "hasMore is true but no nextCursor was given");
+    if (visited.has(next) || next === cursor) {
+      throw new CandlePagingError("repeated-cursor", `cursor ${next.slice(0, 40)} was already visited`);
+    }
+    visited.add(next);
+    cursor = next;
   }
-  return [...byTime.values()].sort((a, b) => a.t - b.t);
+  throw new CandlePagingError("page-cap", `still more pages after ${MAX_CANDLE_PAGES} pages`);
 }
 
 export function normaliseTrade(raw: {

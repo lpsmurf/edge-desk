@@ -43,14 +43,18 @@ async function main(): Promise<void> {
       "no-write": { type: "boolean", default: false },
     },
   });
-  const assets = (values.assets as string)
-    .split(",")
-    .map((a) => a.trim().toUpperCase())
-    .filter(Boolean);
+  const assets = [
+    ...new Set(
+      (values.assets as string)
+        .split(",")
+        .map((a) => a.trim().toUpperCase())
+        .filter(Boolean),
+    ),
+  ];
   const days = Number(values.days);
   if (assets.length === 0) throw new Error("--assets is empty");
   if (!Number.isFinite(days) || days <= 0) throw new Error("--days must be a positive number");
-  const lengths = intList(values.windows as string, "windows");
+  const lengths = [...new Set(intList(values.windows as string, "windows"))];
   for (const l of lengths) evaluationOffsets(l); // throws for unsupported lengths
 
   const nowMs = Math.floor(Date.now() / MINUTE_MS) * MINUTE_MS;
@@ -89,6 +93,7 @@ async function main(): Promise<void> {
               type: "calibration-point",
               ts: new Date().toISOString(),
               source: "phoenix",
+              id: `${asset}:${lengthMin}:${w.startMs}:${w.closeMs - minutesBeforeClose * MINUTE_MS}`,
               asset,
               lengthMin,
               windowStart: new Date(w.startMs).toISOString(),

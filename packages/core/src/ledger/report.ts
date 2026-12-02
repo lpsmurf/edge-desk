@@ -1,5 +1,5 @@
 import { BRIER_BASELINE, brier, type CalibrationRow, calibrationTable, logLoss } from "./calibration.js";
-import type { LedgerEvent } from "./events.js";
+import type { CalibrationPointEvent, LedgerEvent } from "./events.js";
 
 export interface LedgerSummary {
   calibration: {
@@ -39,9 +39,22 @@ export interface LedgerSummary {
 const mean = (xs: number[]): number | null =>
   xs.length === 0 ? null : xs.reduce((a, b) => a + b, 0) / xs.length;
 
+/** Calibration points with repeated ids (reruns on the same ledger) counted once; first wins. */
+export function uniqueCalibrationPoints(events: readonly LedgerEvent[]): CalibrationPointEvent[] {
+  const seen = new Set<string>();
+  return events.flatMap((e) => {
+    if (e.type !== "calibration-point") return [];
+    if (e.id !== undefined) {
+      if (seen.has(e.id)) return [];
+      seen.add(e.id);
+    }
+    return [e];
+  });
+}
+
 /** Everything the report claims, computed from ledger events only (FR-007). */
 export function summarizeLedger(events: readonly LedgerEvent[]): LedgerSummary {
-  const points = events.flatMap((e) => (e.type === "calibration-point" ? [e] : []));
+  const points = uniqueCalibrationPoints(events);
   const opened = events.flatMap((e) => (e.type === "entry-opened" ? [e] : []));
   const closed = events.flatMap((e) => (e.type === "entry-closed" ? [e] : []));
   const obs = events.flatMap((e) => (e.type === "basis-observation" ? [e] : []));

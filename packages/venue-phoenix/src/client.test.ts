@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  CandlePagingError,
   collectCandlePages,
   createPhoenixReader,
+  MAX_CANDLE_PAGES,
   normaliseCandle,
   normaliseMarketStats,
   normaliseTrade,
@@ -175,12 +177,38 @@ describe("collectCandlePages", () => {
     expect(out[0]).toMatchObject({ c: 9, isFinal: true });
   });
 
-  it("stops on a repeated cursor", async () => {
+  it("throws on a repeated cursor instead of returning partial history", async () => {
     let calls = 0;
-    await collectCandlePages(async () => {
+    const p = collectCandlePages(async () => {
       calls++;
-      return { bars: [], page: { hasMore: true, nextCursor: "same" } };
+      return { bars: [bar(1, 1)], page: { hasMore: true, nextCursor: "same" } };
     });
+    await expect(p).rejects.toMatchObject({ name: "CandlePagingError", kind: "repeated-cursor" });
     expect(calls).toBe(2);
+  });
+
+  it("throws on a cursor cycle that is not immediately repeated", async () => {
+    const next: Record<string, string> = { first: "a", a: "b", b: "a" };
+    const p = collectCandlePages(async (c) => ({
+      bars: [],
+      page: { hasMore: true, nextCursor: next[c ?? "first"] },
+    }));
+    await expect(p).rejects.toMatchObject({ kind: "repeated-cursor" });
+  });
+
+  it("throws when hasMore is true but there is no cursor", async () => {
+    const p = collectCandlePages(async () => ({ bars: [bar(1, 1)], page: { hasMore: true } }));
+    await expect(p).rejects.toBeInstanceOf(CandlePagingError);
+    await expect(p).rejects.toMatchObject({ kind: "missing-cursor" });
+  });
+
+  it("throws when the page cap is hit", async () => {
+    let n = 0;
+    const p = collectCandlePages(async () => ({
+      bars: [],
+      page: { hasMore: true, nextCursor: `c${n++}` },
+    }));
+    await expect(p).rejects.toMatchObject({ kind: "page-cap" });
+    expect(n).toBe(MAX_CANDLE_PAGES);
   });
 });

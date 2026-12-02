@@ -143,3 +143,29 @@ describe("parseLedger", () => {
     expect(r.skipped).toEqual([{ line: 1, reason: 'unknown type "constructor"' }]);
   });
 });
+
+describe("hostile input", () => {
+  it("handles deeply nested values and long strings with bounded diagnostics", () => {
+    const deep = `${"[".repeat(5000)}${"]".repeat(5000)}`;
+    const lines = [
+      `{"v":${deep},"type":"x"}`,
+      `{"v":1,"type":${deep}}`,
+      `{"v":1,"type":"${"a".repeat(100_000)}"}`,
+      `{"v":{"a":{"b":1}},"type":"x"}`,
+    ].join("\n");
+    const { events, skipped } = parseLedger(lines);
+    expect(events).toHaveLength(0);
+    expect(skipped).toHaveLength(4);
+    for (const s of skipped) expect(s.reason.length).toBeLessThanOrEqual(120);
+  });
+
+  it("accepts calibration points with or without an id, rejects a non-string id", () => {
+    const base = { ...calib } as Record<string, unknown>;
+    const text = [base, { ...base, id: "BTC:60:1:2" }, { ...base, id: 5 }]
+      .map((e) => JSON.stringify(e))
+      .join("\n");
+    const { events, skipped } = parseLedger(text);
+    expect(events).toHaveLength(2);
+    expect(skipped).toEqual([{ line: 3, reason: "missing or invalid id" }]);
+  });
+});

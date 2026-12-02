@@ -17,6 +17,11 @@ interface EventBase {
  */
 export interface CalibrationPointEvent extends EventBase {
   type: "calibration-point";
+  /**
+   * Stable identity `${asset}:${lengthMin}:${windowStartMs}:${evalMs}`, so reruns appended to the same
+   * ledger are counted once. Absent on older lines, which are then never de-duplicated.
+   */
+  id?: string;
   asset: string;
   lengthMin: number;
   /** ISO-8601 */
@@ -137,6 +142,15 @@ const SCHEMAS: Record<LedgerEventType, Record<string, FieldKind>> = {
   },
 };
 
+const MAX_REASON = 120;
+
+/** Bounded, non-recursive description of an untrusted value for diagnostics. */
+function show(x: unknown): string {
+  if (typeof x === "string") return JSON.stringify(x.slice(0, 40)) + (x.length > 40 ? "..." : "");
+  if (typeof x === "number" || typeof x === "boolean" || x === null || x === undefined) return String(x);
+  return Array.isArray(x) ? "array" : typeof x;
+}
+
 const isIso = (x: unknown): boolean => typeof x === "string" && Number.isFinite(Date.parse(x));
 
 function fieldOk(value: unknown, kind: FieldKind): boolean {
@@ -159,10 +173,9 @@ function fieldOk(value: unknown, kind: FieldKind): boolean {
 function validate(raw: unknown): LedgerEvent | string {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return "not a JSON object";
   const obj = raw as Record<string, unknown>;
-  if (obj.v !== LEDGER_VERSION) return `unsupported version ${JSON.stringify(obj.v)}`;
+  if (obj.v !== LEDGER_VERSION) return `unsupported version ${show(obj.v)}`;
   const type = obj.type;
-  if (typeof type !== "string" || !Object.hasOwn(SCHEMAS, type))
-    return `unknown type ${JSON.stringify(type)}`;
+  if (typeof type !== "string" || !Object.hasOwn(SCHEMAS, type)) return `unknown type ${show(type)}`;
   if (!isIso(obj.ts)) return "missing or invalid ts";
   if (typeof obj.source !== "string" || !(SOURCES as readonly string[]).includes(obj.source)) {
     return "missing or invalid source";
@@ -170,6 +183,9 @@ function validate(raw: unknown): LedgerEvent | string {
   const schema = SCHEMAS[type as LedgerEventType];
   for (const [field, kind] of Object.entries(schema)) {
     if (!fieldOk(obj[field], kind)) return `missing or invalid ${field}`;
+  }
+  if (type === "calibration-point" && obj.id !== undefined && typeof obj.id !== "string") {
+    return "missing or invalid id";
   }
   return obj as unknown as LedgerEvent;
 }
@@ -197,8 +213,13 @@ export function parseLedger(text: string): ParsedLedger {
       skipped.push({ line: i + 1, reason });
       return;
     }
-    const result = validate(parsed);
-    if (typeof result === "string") skipped.push({ line: i + 1, reason: result });
+    let result: LedgerEvent | string;
+    try {
+      result = validate(parsed);
+    } catch {
+      result = "validation failed";
+    }
+    if (typeof result === "string") skipped.push({ line: i + 1, reason: result.slice(0, MAX_REASON) });
     else events.push(result);
   });
   return { events, skipped };

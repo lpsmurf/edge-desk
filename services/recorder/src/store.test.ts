@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parseLedger } from "@edge-desk/core";
 import { describe, expect, it } from "vitest";
 import { openLedgerWriter, readLedgerText } from "./store.js";
 
@@ -30,13 +31,16 @@ describe("ledger store", () => {
     await w.close();
     const after = await readFile(path, "utf8");
     expect(after.startsWith(before)).toBe(true);
-    expect(after).toBe(`${before}{"n":1}\n`);
+    expect(after).toBe(`${before}\n{"n":1}\n`);
+    expect(after.split("\n")).toEqual(['{"ok":1}', '{"broken":', '{"n":1}', ""]);
+    expect(parseLedger(after).skipped.map((x) => x.line)).toEqual([1, 2, 3]); // none of these are ledger events
   });
 
   it("rejects a second writer naming the pid, and close releases the lock", async () => {
     const path = join(await tmp(), "ledger.jsonl");
     const w = await openLedgerWriter(path);
     await expect(openLedgerWriter(path)).rejects.toThrow(new RegExp(`pid ${process.pid}`));
+    expect(await exists(`${path}.lock`)).toBe(true); // the failed second open must not remove the holder's lock
     await w.close();
     expect(await exists(`${path}.lock`)).toBe(false);
     const w2 = await openLedgerWriter(path);

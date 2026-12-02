@@ -14,11 +14,15 @@ export async function openLedgerWriter(path: string): Promise<LedgerWriter> {
   const lockPath = `${path}.lock`;
   try {
     const handle = await open(lockPath, "wx");
+    // We created the file, so it is ours: if writing the metadata fails, remove it before rethrowing.
     try {
       await handle.writeFile(JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
-    } finally {
-      await handle.close();
+    } catch (err) {
+      await handle.close().catch(() => undefined);
+      await rm(lockPath, { force: true });
+      throw err;
     }
+    await handle.close();
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "EEXIST") {
       let holder = "unknown pid";
@@ -34,9 +38,16 @@ export async function openLedgerWriter(path: string): Promise<LedgerWriter> {
     throw err;
   }
   let closed = false;
+  let checkedTail = false;
   return {
     async append(event) {
       if (closed) throw new Error("ledger writer is closed");
+      if (!checkedTail) {
+        // A crash can leave a last line without "\n"; terminate it so it cannot swallow our event.
+        const text = await readLedgerText(path);
+        if (text !== "" && !text.endsWith("\n")) await appendFile(path, "\n", { flag: "a" });
+        checkedTail = true;
+      }
       await appendFile(path, `${JSON.stringify(event)}\n`, { flag: "a" });
     },
     async close() {
