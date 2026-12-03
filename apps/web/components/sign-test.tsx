@@ -97,7 +97,7 @@ export function SignTest({ wallet, account }: { wallet: Wallet; account: WalletA
           )}
           {result && (
             <div className="flex flex-col gap-2">
-              <pre className="whitespace-pre-wrap break-all text-dim">{result.message}</pre>
+              <pre className="whitespace-pre-wrap break-words text-dim">{result.message}</pre>
               <div className="flex items-center gap-2">
                 <span className="num break-all" title={result.signature}>
                   {shortSignature(result.signature)}
