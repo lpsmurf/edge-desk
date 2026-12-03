@@ -51,7 +51,41 @@ export interface Row {
   verdict: SkillVerdict | "error" | "history-too-long";
   openPositions: number;
   capped: boolean;
+  /** Share of fills with maker=true, by notional; null with no fills. */
+  makerShare: number | null;
+  /** makerShare >= MAKER_HEAVY_SHARE: the random-taker control is unfair, so not ranked. */
+  makerHeavy: boolean;
+  /** Median fee / notional of the trader's taker fills; null when too few (default fee used). */
+  takerFeeRate: number | null;
   error?: string;
+}
+
+export const MAKER_HEAVY_SHARE = 0.5;
+const MIN_TAKER_FILLS_FOR_FEE = 5;
+
+/** Maker share by notional, and median taker fee rate (null with < MIN_TAKER_FILLS_FOR_FEE usable fills). */
+export function fillStats(fills: readonly VenueFill[]): {
+  makerShare: number | null;
+  takerFeeRate: number | null;
+} {
+  let total = 0;
+  let maker = 0;
+  const rates: number[] = [];
+  for (const f of fills) {
+    const n = Math.abs(f.baseQty) * f.priceUsd;
+    if (!(n > 0)) continue;
+    total += n;
+    if (f.maker) maker += n;
+    else rates.push(Math.max(0, f.feeUsd) / n);
+  }
+  rates.sort((a, b) => a - b);
+  const mid = rates.length >> 1;
+  const median =
+    rates.length % 2 ? (rates[mid] as number) : ((rates[mid - 1] as number) + (rates[mid] as number)) / 2;
+  return {
+    makerShare: total > 0 ? maker / total : null,
+    takerFeeRate: rates.length >= MIN_TAKER_FILLS_FOR_FEE ? median : null,
+  };
 }
 
 const VERDICT_RANK: Record<Row["verdict"], number> = {
@@ -133,8 +167,12 @@ export async function scoreOne(
         verdict: "history-too-long",
         openPositions: 0,
         capped: true,
+        makerShare: null,
+        makerHeavy: false,
+        takerFeeRate: null,
       };
     }
+    const { makerShare, takerFeeRate } = fillStats(venueFills);
     const { trips, open } = buildRoundTrips(venueFills.map(toCoreFill));
     const s: SkillScore = scoreTrader({
       trips,
@@ -144,6 +182,7 @@ export async function scoreOne(
       sims: p.sims,
       seed: p.seed,
       minTrips: p.minTrades,
+      ...(takerFeeRate !== null ? { takerFee: takerFeeRate } : {}),
     });
     let openPositions = open.length;
     try {
@@ -161,6 +200,9 @@ export async function scoreOne(
       verdict: s.verdict,
       openPositions,
       capped,
+      makerShare,
+      makerHeavy: makerShare !== null && makerShare >= MAKER_HEAVY_SHARE,
+      takerFeeRate,
     };
   } catch (err) {
     return {
@@ -173,13 +215,27 @@ export async function scoreOne(
       verdict: "error",
       openPositions: 0,
       capped: false,
+      makerShare: null,
+      makerHeavy: false,
+      takerFeeRate: null,
       error: err instanceof Error ? err.message : String(err),
     };
   }
 }
 
 function formatTable(rows: Row[]): string {
-  const head = ["authority", "trips", "elig", "net PnL $", "win%", "pctile", "verdict", "open", "capped"];
+  const head = [
+    "authority",
+    "trips",
+    "elig",
+    "net PnL $",
+    "win%",
+    "pctile",
+    "verdict",
+    "maker%",
+    "fee bps",
+    "open",
+  ];
   const body = rows.map((r) => [
     shortAuthority(r.authority),
     String(r.trips),
@@ -188,8 +244,9 @@ function formatTable(rows: Row[]): string {
     r.winRate === null ? "-" : `${(r.winRate * 100).toFixed(0)}%`,
     r.percentile === null ? "-" : r.percentile.toFixed(2),
     r.verdict === "error" ? `error: ${r.error?.slice(0, 40)}` : r.verdict,
+    r.makerShare === null ? "-" : `${(r.makerShare * 100).toFixed(0)}%`,
+    r.takerFeeRate === null ? "default" : (r.takerFeeRate * 1e4).toFixed(2),
     String(r.openPositions),
-    r.capped ? "yes" : "",
   ]);
   const w = head.map((h, i) => Math.max(h.length, ...body.map((b) => (b[i] as string).length)));
   const line = (c: string[]) => c.map((x, i) => x.padEnd(w[i] as number)).join("  ");
@@ -206,6 +263,13 @@ const rpcHost = (u: string) => {
 
 function parseAuthorities(spec: string): string[] {
   const text = existsSync(spec) ? readFileSync(spec, "utf8") : spec;
+  try {
+    const j = JSON.parse(text) as { authorities?: unknown };
+    if (Array.isArray(j.authorities))
+      return [...new Set(j.authorities.filter((x): x is string => typeof x === "string"))];
+  } catch {
+    /* plain list */
+  }
   return [...new Set(text.split(/[\s,]+/).filter((x) => x.length > 0))];
 }
 
@@ -331,12 +395,14 @@ async function main(): Promise<void> {
       ),
     );
   });
-  const sorted = sortRows(rows.filter((r) => r.verdict !== "history-too-long"));
+  const sorted = sortRows(rows.filter((r) => r.verdict !== "history-too-long" && !r.makerHeavy));
+  const makers = rows.filter((r) => r.makerHeavy);
   const tooLong = rows.filter((r) => r.verdict === "history-too-long");
 
   const header = {
     period: { from: new Date(fromMs).toISOString(), to: new Date(toMs).toISOString(), days },
     discovered,
+    marketMakers: makers,
     historyTooLong: tooLong.map((r) => r.authority),
     scored: sorted.filter((r) => r.verdict !== "error").length,
     rpcHost: values.authorities ? null : rpcHost(rpcUrl),
@@ -356,6 +422,16 @@ async function main(): Promise<void> {
   console.log(`# sims ${sims}, seed ${seed}, min trades ${minTrades}`);
   console.log(`# caveat: ${CAVEAT}`);
   console.log(formatTable(sorted));
+  if (makers.length > 0) {
+    console.log("# maker-heavy, n/a (market maker), not ranked:");
+    console.log(
+      formatTable(
+        makers
+          .map((r) => ({ ...r, verdict: "history-too-long" as const }))
+          .map((r) => ({ ...r, verdict: "n/a (market maker)" as unknown as Row["verdict"] })),
+      ),
+    );
+  }
   if (tooLong.length > 0) {
     console.log(
       `# history too long to verify (not ranked): ${tooLong.map((r) => shortAuthority(r.authority)).join(", ")}`,
