@@ -273,4 +273,11 @@ describe("parseWorldMcpSnapshot", () => {
     i.market.rulesSecondary.tokens.window.value = w;
     expect(reason(i)).toMatch(/rules window/);
   });
+  it("rejects an overlong settlement source instead of truncating it", () => {
+    const i = hourly();
+    const src = `Chainlink BTC/USD ${" ".repeat(200)}ETH/USD`;
+    i.market.rulesPrimary.tokens.source.value = src;
+    i.market.rulesSecondary.tokens.source.value = src;
+    expect(reason(i)).toMatch(/settlement source is too long/);
+  });
 });

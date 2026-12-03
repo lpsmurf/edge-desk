@@ -288,6 +288,8 @@ function build(input: unknown, nowMs: number): WorldMarketSnapshot {
     tokenString(m.rulesSecondary, "source") ??
     m.rulesSecondary?.template ??
     null;
+  // Never truncate the settlement source: a second asset past the cut would hide from the asset check.
+  if (source !== null && source.length > MAX_STR) return fail("settlement source is too long");
 
   const snap: WorldMarketSnapshot = {
     ticker: trunc(m.ticker),
