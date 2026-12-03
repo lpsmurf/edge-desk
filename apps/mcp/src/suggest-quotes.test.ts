@@ -87,6 +87,18 @@ describe("suggestWorldQuotes handler", () => {
     expect(r.ok).toBe(false);
   });
 
+  it("refuses when the open price is unverified and passes evaluation reasons on", async () => {
+    const i = input();
+    delete (i.market as { yesSubTitle?: string }).yesSubTitle;
+    const r = await make().suggestWorldQuotes(i);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reason).toMatch(/open price unverified/);
+    // subtitle verified but no open-minute candle: quotes, with the evaluation's reasons in the notes
+    const ok = await make().suggestWorldQuotes(input());
+    if (!ok.ok) throw new Error(ok.reason);
+    expect(ok.notes.join(" ")).toMatch(/Evaluation: open price not cross-checked against Phoenix/);
+  });
+
   it("is exposed as an MCP tool", async () => {
     const [a, b] = InMemoryTransport.createLinkedPair();
     await createServer(make()).connect(a);

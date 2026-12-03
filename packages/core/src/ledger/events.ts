@@ -144,10 +144,18 @@ export interface WorldMmSimEvent extends EventBase {
   /** ISO times of the first and last recorded row. */
   dataFrom: string;
   dataTo: string;
-  /** ISO times the recordings were read (min and max read_at). */
-  recordedFrom: string;
-  recordedTo: string;
+  /** ISO times the recordings were read (min and max read_at); null when the files do not say. */
+  recordedFrom: string | null;
+  recordedTo: string | null;
+  /** Volume rule: share of the recorded flow we capture (1 = upper bound); null for the cross rule. */
+  captureShare: number | null;
   pnlUsd: number;
+  /** Sum over fills of contracts × (fair when quoted − fill price), signed for our side. */
+  spreadCaptureUsd: number;
+  /** pnlUsd − spreadCaptureUsd: inventory moves and settlement. */
+  inventoryPnlUsd: number;
+  /** Sum of signed YES inventory left at settlement over all markets. */
+  endInventorySum: number;
   fills: number;
   contracts: number;
   maxInventory: number;
@@ -155,7 +163,10 @@ export interface WorldMmSimEvent extends EventBase {
   markoutUsd: number;
   avgSpreadOurs: number | null;
   avgSpreadWorld: number | null;
-  capitalUsd: number;
+  /** Max over markets of the worst settlement loss of the filled position carried. */
+  peakSettlementLossUsd: number;
+  /** Max over quoted rows of suggestQuotes capitalUsd (inventory at fair + one full fill per side). */
+  restingCollateralUsd: number;
   tickers: string;
   reportJson: string;
 }
@@ -184,6 +195,7 @@ export interface ParsedLedger {
 type FieldKind =
   | "string"
   | "iso"
+  | "nullable-iso"
   | "number"
   | "nullable-number"
   | "boolean"
@@ -268,16 +280,21 @@ const SCHEMAS: Record<LedgerEventType, Record<string, FieldKind>> = {
     markets: "number",
     dataFrom: "iso",
     dataTo: "iso",
-    recordedFrom: "iso",
-    recordedTo: "iso",
+    recordedFrom: "nullable-iso",
+    recordedTo: "nullable-iso",
+    captureShare: "nullable-number",
     pnlUsd: "number",
+    spreadCaptureUsd: "number",
+    inventoryPnlUsd: "number",
+    endInventorySum: "number",
     fills: "number",
     contracts: "number",
     maxInventory: "number",
     markoutUsd: "number",
     avgSpreadOurs: "nullable-number",
     avgSpreadWorld: "nullable-number",
-    capitalUsd: "number",
+    peakSettlementLossUsd: "number",
+    restingCollateralUsd: "number",
     tickers: "string",
     reportJson: "string",
   },
@@ -301,6 +318,8 @@ function fieldOk(value: unknown, kind: FieldKind): boolean {
       return typeof value === "string";
     case "iso":
       return isIso(value);
+    case "nullable-iso":
+      return value === null || isIso(value);
     case "number":
       return typeof value === "number" && Number.isFinite(value);
     case "nullable-number":

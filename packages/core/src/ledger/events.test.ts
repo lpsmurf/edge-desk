@@ -208,15 +208,20 @@ describe("world-mm-sim event", () => {
     dataFrom: "2026-12-02T06:04:59.000Z",
     dataTo: "2026-12-03T17:59:59.000Z",
     recordedFrom: "2026-12-03T18:46:18Z",
-    recordedTo: "2026-12-03T18:50:19Z",
+    recordedTo: null,
+    captureShare: null,
     pnlUsd: -1.5,
+    spreadCaptureUsd: 0.5,
+    inventoryPnlUsd: -2,
+    endInventorySum: 10,
     fills: 3,
     contracts: 30,
     maxInventory: 20,
     markoutUsd: -2,
     avgSpreadOurs: 0.12,
     avgSpreadWorld: null,
-    capitalUsd: 9,
+    peakSettlementLossUsd: 9,
+    restingCollateralUsd: 12,
     tickers: "A,B",
     reportJson: "{}",
   };
@@ -225,5 +230,7 @@ describe("world-mm-sim event", () => {
     const r = parseLedger(`${JSON.stringify({ ...ev, fillRule: "guess" })}\n`);
     expect(r.events).toEqual([]);
     expect(r.skipped[0]?.reason).toContain("fillRule");
+    const badIso = parseLedger(`${JSON.stringify({ ...ev, recordedFrom: "unknown" })}\n`);
+    expect(badIso.skipped[0]?.reason).toContain("recordedFrom");
   });
 });

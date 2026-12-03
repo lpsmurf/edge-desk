@@ -10,11 +10,17 @@ export const FILL_RULE_LABELS: Record<FillRule, string> = {
   volume: "volume share (assumption)",
 };
 
+/** Label of a run: the volume rule carries its capture share; 100% is the upper bound. */
+export const fillRuleLabel = (rule: FillRule, captureShare: number | null): string =>
+  rule === "cross" || captureShare === null
+    ? FILL_RULE_LABELS[rule]
+    : `volume share ${Math.round(captureShare * 100)}%${captureShare >= 1 ? ", upper bound" : ""} (assumption)`;
+
 export const FILL_RULE_NOTES: Record<FillRule, string> = {
   cross:
-    "Our YES bid fills its size when World's YES ask at the NEXT recorded row is <= our bid; our YES ask fills when World's YES bid at the next row is >= our ask; fill at our price. These fills are adverse by construction: they only happen when World's price moved through ours.",
+    "Our YES bid fills its size when World's YES ask at the NEXT recorded row is <= our bid; our YES ask fills when World's YES bid at the next row is >= our ask; fill at our price. Quotes are cancelled at the TWAP window start (no fill from a row with tau <= window) and a next row more than 1.5 quote intervals away gives no fill (both counted). These fills are adverse by construction: they only happen when World's price moved through ours.",
   volume:
-    "Assumption, not observed: the market's recorded total volume is spread evenly over its rows, half buy side, half sell side. When our price is strictly better than World's quote on that side at the same row, we take min(our size, that row's share), whole contracts (World trades whole contracts only); fill at our price. No individual trades were recorded.",
+    "Assumption, not observed: the market's recorded total volume is spread evenly over its rows, half buy side, half sell side. When our price is strictly better than World's quote on that side at the same row, we take min(our size, capture share x that row's half share), whole contracts (World trades whole contracts only); fill at our price. We are better on nearly every row and these fills carry no adverse selection, so 100% capture is an upper bound. No individual trades were recorded.",
 };
 
 /** One recorded 5-minute row with the model fair at that time. */
@@ -65,6 +71,10 @@ export interface MarketSim {
   pnlUsd: number;
   maxInventory: number;
   markoutUsd: number;
+  /** Sum over fills of contracts × (fair when quoted − fill price), signed for our side. */
+  spreadCaptureUsd: number;
+  /** pnlUsd − spreadCaptureUsd: inventory moves and settlement. */
+  inventoryPnlUsd: number;
   /** Mean of our YES ask − bid over rows where we quoted both sides. */
   avgSpreadOurs: number | null;
   /** Mean of World's YES ask − bid over those same rows. */
@@ -72,8 +82,14 @@ export interface MarketSim {
   /** Rows behind avgSpreadOurs / avgSpreadWorld (their weights in the totals). */
   spreadRowsOurs: number;
   spreadRowsWorld: number;
-  /** Max over time of the worst settlement loss of the position held (= cash needed to carry it). */
-  capitalUsd: number;
+  /** Max over time of the worst settlement loss of the filled position carried. */
+  peakSettlementLossUsd: number;
+  /** Max over quoted rows of suggestQuotes capitalUsd (inventory at fair + one full fill per side). */
+  restingCollateralUsd: number;
+  /** Cross rule: fills not taken because the next row was inside the TWAP window (quotes cancelled). */
+  skippedInWindow: number;
+  /** Cross rule: fills not taken because the next row was more than 1.5 quote intervals away. */
+  skippedGap: number;
   endInventory: number;
   fillList: SimFill[];
 }
@@ -87,15 +103,25 @@ export interface SimTotals {
   maxInventory: number;
   markoutUsd: number;
   markoutPerContract: number | null;
+  spreadCaptureUsd: number;
+  inventoryPnlUsd: number;
+  /** Sum of signed end inventory over markets, and of its absolute value. */
+  endInventorySum: number;
+  endInventoryAbsSum: number;
   avgSpreadOurs: number | null;
   avgSpreadWorld: number | null;
-  /** Max over markets: hourly markets do not overlap, so capital is reused. */
-  capitalUsd: number;
+  /** Max over markets (hourly markets do not overlap, so the money is reused). */
+  peakSettlementLossUsd: number;
+  restingCollateralUsd: number;
+  skippedInWindow: number;
+  skippedGap: number;
 }
 
 export interface SimResult {
   fillRule: FillRule;
   fillRuleLabel: string;
+  /** Volume rule only; null for cross. */
+  captureShare: number | null;
   params: QuoteParams;
   markets: MarketSim[];
   totals: SimTotals;
@@ -103,20 +129,31 @@ export interface SimResult {
 
 const mean = (xs: number[]): number | null => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 
+/** Next row further than this many quote intervals away: no cross fill. */
+export const MAX_GAP_INTERVALS = 1.5;
+
 /**
  * One market: at every row with a fair value and τ > TWAP window, quote with suggestQuotes given the
  * current inventory, apply the fill rule, and settle what is left at the real outcome ($1 YES, 0 NO).
  */
-export function simulateMarket(m: SimMarket, rule: FillRule, params: QuoteParams): MarketSim {
+export function simulateMarket(
+  m: SimMarket,
+  rule: FillRule,
+  params: QuoteParams,
+  captureShare = 1,
+): MarketSim {
   let cash = 0;
   let inv = 0;
   let maxInv = 0;
-  let capital = 0;
+  let peakLoss = 0;
+  let resting = 0;
   let quotedRows = 0;
+  let skippedInWindow = 0;
+  let skippedGap = 0;
   const ours: number[] = [];
   const world: number[] = [];
   const fillList: SimFill[] = [];
-  const perSideUsd = m.rows.length > 0 ? m.volumeUsd / m.rows.length / 2 : 0;
+  const perSideUsd = m.rows.length > 0 ? (captureShare * m.volumeUsd) / m.rows.length / 2 : 0;
 
   m.rows.forEach((row, i) => {
     const tau = m.closeTime - row.ts;
@@ -131,6 +168,7 @@ export function simulateMarket(m: SimMarket, rule: FillRule, params: QuoteParams
     });
     if (!q.quoting) return;
     quotedRows++;
+    resting = Math.max(resting, q.capitalUsd);
     if (q.yesBid !== null && q.yesAsk !== null) {
       ours.push(q.yesAsk - q.yesBid);
       if (row.worldYesBid !== null && row.worldYesAsk !== null) world.push(row.worldYesAsk - row.worldYesBid);
@@ -144,6 +182,14 @@ export function simulateMarket(m: SimMarket, rule: FillRule, params: QuoteParams
         }
         if (q.yesAsk !== null && next.worldYesBid !== null && next.worldYesBid >= q.yesAsk) {
           fills.push({ side: "sell-yes", contracts: q.askSize, price: q.yesAsk, ts: next.ts });
+        }
+        if (fills.length > 0 && !(m.closeTime - next.ts > m.twapSec)) {
+          // Quotes are cancelled when the settlement window starts.
+          skippedInWindow += fills.length;
+          fills.length = 0;
+        } else if (fills.length > 0 && next.ts - row.ts > MAX_GAP_INTERVALS * params.quoteIntervalSec) {
+          skippedGap += fills.length;
+          fills.length = 0;
         }
       }
     } else {
@@ -163,7 +209,7 @@ export function simulateMarket(m: SimMarket, rule: FillRule, params: QuoteParams
       cash -= sign * f.contracts * f.price;
       inv += sign * f.contracts;
       maxInv = Math.max(maxInv, Math.abs(inv));
-      capital = Math.max(capital, -cash + Math.max(0, -inv));
+      peakLoss = Math.max(peakLoss, -cash + Math.max(0, -inv));
       fillList.push({
         ticker: m.ticker,
         ts: f.ts,
@@ -179,6 +225,11 @@ export function simulateMarket(m: SimMarket, rule: FillRule, params: QuoteParams
     }
   });
 
+  const pnlUsd = cash + (m.outcomeYes ? inv : 0);
+  const spreadCaptureUsd = fillList.reduce(
+    (a, f) => a + (f.side === "buy-yes" ? 1 : -1) * f.contracts * (f.fairAtQuote - f.price),
+    0,
+  );
   return {
     ticker: m.ticker,
     outcome: m.outcomeYes ? "yes" : "no",
@@ -186,56 +237,79 @@ export function simulateMarket(m: SimMarket, rule: FillRule, params: QuoteParams
     quotedRows,
     fills: fillList.length,
     contracts: fillList.reduce((a, f) => a + f.contracts, 0),
-    pnlUsd: cash + (m.outcomeYes ? inv : 0),
+    pnlUsd,
     maxInventory: maxInv,
     markoutUsd: fillList.reduce((a, f) => a + (f.markoutUsd ?? 0), 0),
+    spreadCaptureUsd,
+    inventoryPnlUsd: pnlUsd - spreadCaptureUsd,
     avgSpreadOurs: mean(ours),
     avgSpreadWorld: mean(world),
     spreadRowsOurs: ours.length,
     spreadRowsWorld: world.length,
-    capitalUsd: capital,
+    peakSettlementLossUsd: peakLoss,
+    restingCollateralUsd: resting,
+    skippedInWindow,
+    skippedGap,
     endInventory: inv,
     fillList,
   };
 }
 
-export function simulate(markets: SimMarket[], rule: FillRule, params: QuoteParams): SimResult {
-  const sims = markets.map((m) => simulateMarket(m, rule, params));
-  const contracts = sims.reduce((a, s) => a + s.contracts, 0);
-  const markoutUsd = sims.reduce((a, s) => a + s.markoutUsd, 0);
+/** All markets under one fill rule. `captureShare` (0, 1] applies to the volume rule only. */
+export function simulate(
+  markets: SimMarket[],
+  rule: FillRule,
+  params: QuoteParams,
+  captureShare = 1,
+): SimResult {
+  if (!(captureShare > 0 && captureShare <= 1)) throw new RangeError("captureShare must be in (0, 1]");
+  const share = rule === "volume" ? captureShare : null;
+  const sims = markets.map((m) => simulateMarket(m, rule, params, share ?? 1));
+  const sum = (pick: (s: MarketSim) => number): number => sims.reduce((a, s) => a + pick(s), 0);
+  const contracts = sum((s) => s.contracts);
+  const markoutUsd = sum((s) => s.markoutUsd);
   const weighted = (pick: (s: MarketSim) => [number | null, number]): number | null => {
-    let sum = 0;
+    let total = 0;
     let n = 0;
     for (const s of sims) {
       const [v, rows] = pick(s);
       if (v !== null && rows > 0) {
-        sum += v * rows;
+        total += v * rows;
         n += rows;
       }
     }
-    return n > 0 ? sum / n : null;
+    return n > 0 ? total / n : null;
   };
   return {
     fillRule: rule,
-    fillRuleLabel: FILL_RULE_LABELS[rule],
+    fillRuleLabel: fillRuleLabel(rule, share),
+    captureShare: share,
     params,
     markets: sims,
     totals: {
       markets: sims.length,
       marketsWithFills: sims.filter((s) => s.fills > 0).length,
-      pnlUsd: sims.reduce((a, s) => a + s.pnlUsd, 0),
-      fills: sims.reduce((a, s) => a + s.fills, 0),
+      pnlUsd: sum((s) => s.pnlUsd),
+      fills: sum((s) => s.fills),
       contracts,
       maxInventory: Math.max(0, ...sims.map((s) => s.maxInventory)),
       markoutUsd,
       markoutPerContract: contracts > 0 ? markoutUsd / contracts : null,
+      spreadCaptureUsd: sum((s) => s.spreadCaptureUsd),
+      inventoryPnlUsd: sum((s) => s.inventoryPnlUsd),
+      endInventorySum: sum((s) => s.endInventory),
+      endInventoryAbsSum: sum((s) => Math.abs(s.endInventory)),
       avgSpreadOurs: weighted((s) => [s.avgSpreadOurs, s.spreadRowsOurs]),
       avgSpreadWorld: weighted((s) => [s.avgSpreadWorld, s.spreadRowsWorld]),
-      capitalUsd: Math.max(0, ...sims.map((s) => s.capitalUsd)),
+      peakSettlementLossUsd: Math.max(0, ...sims.map((s) => s.peakSettlementLossUsd)),
+      restingCollateralUsd: Math.max(0, ...sims.map((s) => s.restingCollateralUsd)),
+      skippedInWindow: sum((s) => s.skippedInWindow),
+      skippedGap: sum((s) => s.skippedGap),
     },
   };
 }
 
+/** World volume is in 1e-6 USDC. */
 const PRICE_SCALE_VOLUME = 1e-6;
 
 /**
@@ -274,3 +348,5 @@ export function prepareSimMarkets(
 export const DEFAULT_SIM_PARAMS: QuoteParams = DEFAULT_QUOTE_PARAMS;
 /** Spread settings reported side by side: multipliers on k. */
 export const SPREAD_MULTIPLIERS = [0.5, 1, 2] as const;
+/** Volume-rule capture shares reported; 1 is the upper bound. */
+export const CAPTURE_SHARES = [0.25, 0.5, 1] as const;

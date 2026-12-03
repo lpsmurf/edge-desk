@@ -111,6 +111,28 @@ describe("suggestQuotes", () => {
     expect(DEFAULT_QUOTE_PARAMS.size).toBe(10);
   });
 
+  it("drops a side the clamp would put on the wrong side of fair", () => {
+    const low = suggestQuotes({ ...base, fair: 0.003 });
+    expect(low.yesBid).toBeNull();
+    expect(low.yesAsk as number).toBeGreaterThan(0.003);
+    expect(low.reasons.join(" ")).toMatch(/price floor: no YES bid/);
+    const high = suggestQuotes({ ...base, fair: 0.999 });
+    expect(high.yesAsk).toBeNull();
+    expect(high.yesBid as number).toBeLessThan(0.999);
+    expect(high.reasons.join(" ")).toMatch(/price cap: no YES ask/);
+    for (const fair of [0, 0.004, 0.02, 0.5, 0.98, 0.996, 1]) {
+      const q = suggestQuotes({ ...base, fair });
+      if (q.yesBid !== null) expect(q.yesBid).toBeLessThanOrEqual(fair);
+      if (q.yesAsk !== null) expect(q.yesAsk).toBeGreaterThanOrEqual(fair);
+    }
+  });
+
+  it("offers whole contracts only", () => {
+    const q = suggestQuotes({ ...base, inventory: 45.5, params: { size: 7.9 } });
+    expect(q.bidSize).toBe(4);
+    expect(q.askSize).toBe(7);
+  });
+
   it("rejects bad inputs", () => {
     expect(() => suggestQuotes({ ...base, fair: 1.2 })).toThrow(RangeError);
     expect(() => suggestQuotes({ ...base, sigmaAnnual: 0 })).toThrow(RangeError);

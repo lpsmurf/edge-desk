@@ -195,14 +195,27 @@ export function suggestQuotes(input: SuggestQuotesInput): SuggestedQuotes {
   const skew = inventory === 0 ? 0 : -params.skewFactor * halfSpread * (inventory / params.inventoryLimit);
   const r = fair + skew;
 
-  const bidSize = Math.max(0, Math.min(params.size, params.inventoryLimit - inventory));
-  const askSize = Math.max(0, Math.min(params.size, params.inventoryLimit + inventory));
-  let yesBid: number | null = bidSize > 0 ? round4(floorTick(clamp(r - halfSpread))) : null;
-  let yesAsk: number | null = askSize > 0 ? round4(ceilTick(clamp(r + halfSpread))) : null;
+  // Whole contracts only (World trades whole contracts).
+  const bidSize = Math.floor(Math.max(0, Math.min(params.size, params.inventoryLimit - inventory)) + 1e-9);
+  const askSize = Math.floor(Math.max(0, Math.min(params.size, params.inventoryLimit + inventory)) + 1e-9);
+  const rawBid = r - halfSpread;
+  const rawAsk = r + halfSpread;
+  let yesBid: number | null = bidSize > 0 ? round4(floorTick(clamp(rawBid))) : null;
+  let yesAsk: number | null = askSize > 0 ? round4(ceilTick(clamp(rawAsk))) : null;
   if (bidSize === 0)
     reasons.push(`inventory ${inventory} at the long limit ${params.inventoryLimit}: no YES bid`);
   if (askSize === 0) {
     reasons.push(`inventory ${inventory} at the short limit -${params.inventoryLimit}: no YES ask`);
+  }
+  // The clamp must never move a quote to the wrong side of fair (bid above, ask below): drop that side.
+  // Inventory skew alone may still put a quote past fair when skewFactor > 1; that is deliberate.
+  if (yesBid !== null && rawBid < QUOTE_MIN && yesBid > fair) {
+    yesBid = null;
+    reasons.push(`fair ${fair.toFixed(4)} below the ${QUOTE_MIN} price floor: no YES bid`);
+  }
+  if (yesAsk !== null && rawAsk > QUOTE_MAX && yesAsk < fair) {
+    yesAsk = null;
+    reasons.push(`fair ${fair.toFixed(4)} above the ${QUOTE_MAX} price cap: no YES ask`);
   }
   if (yesBid !== null && yesAsk !== null && yesAsk - yesBid < QUOTE_TICK / 2) {
     // Both clamped to the same edge: step the inner one away by a tick.

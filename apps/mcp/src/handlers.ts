@@ -834,6 +834,15 @@ export function createHandlers(
       if (evaluation.fair === null || evaluation.verdict === "stale") {
         return { ok: false, reason: `no quotes: ${evaluation.verdict}: ${evaluation.reasons.join("; ")}` };
       }
+      // Same rule as the stake: without a Phoenix open-minute check or a verified subtitle, the open price
+      // (the strike) is unverified and no quotes are suggested.
+      if (reference.openRefUsd === undefined && snapshot.openPriceVerified !== true) {
+        return {
+          ok: false,
+          reason:
+            "no quotes: open price unverified (no Phoenix candle at the open minute and the subtitle did not match)",
+        };
+      }
       // Open-minute basis (spec 015 --basis=open): this branch's core evaluate does not apply it, so fair
       // is recomputed here with the same core fairYes and the basis passed in.
       const fi = evaluation.fair.inputs;
@@ -880,6 +889,7 @@ export function createHandlers(
           : `Fair adjusted by the open-minute basis: Phoenix minus World open = ${basisUsd.toFixed(2)} USD.`,
         "Half-spread = floor + k x phi(PhiInv(fair)) x sqrt(min(dt, T_eff)/T_eff) (1-sigma move of fair over the quote interval); skewed against inventory; no quotes inside the TWAP window.",
         "World fees for a liquidity provider are unknown; capital and worst case exclude fees.",
+        ...evaluation.reasons.map((r) => `Evaluation: ${r}`),
       ];
       return {
         ok: true,
