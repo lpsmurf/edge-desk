@@ -3,7 +3,12 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { binaryDelta, bridgeExtremes, JUMP_RISK_WARNING, type PhoenixReference } from "@edge-desk/core";
 import { describe, expect, it } from "vitest";
-import { createHandlers, type ReferenceSource, type WorldBookExposureInput } from "./handlers.js";
+import {
+  assembleWorldBook,
+  createHandlers,
+  type ReferenceSource,
+  type WorldBookExposureInput,
+} from "./handlers.js";
 
 const fx = (name: string): Record<string, unknown> =>
   JSON.parse(
@@ -247,7 +252,7 @@ describe("world_book_exposure", () => {
     const r = await h.worldBookExposure(input());
     if (!r.ok) throw new Error(r.reason);
     expect(r.lines[0]?.status).toBe("stale");
-    expect(r.lines[0]?.reason).toMatch(/at response time/);
+    expect(r.lines[0]?.reason).toMatch(/stale reference: Phoenix/);
     expect(r.hedge).toBeNull();
   });
 
@@ -322,6 +327,69 @@ describe("world_book_exposure", () => {
     if (!r.ok) throw new Error(r.reason);
     expect(r.wallet.hedgeSigner).toMatch(/differs from the World wallet/);
     expect(r.notes.join(" ")).toMatch(/may be a different wallet/);
+  });
+
+  it("re-check P1: World reads age past their limits during later fetches (one clock after all reads)", async () => {
+    // positionsReadAt and as_of 119 s old at the start; each Phoenix read takes 2 s → 121 s at assembly.
+    const h1 = make(NOW_MS, { refAgeMs: 0, fetchMs: 2000 });
+    const old = new Date(NOW_MS - 119_000).toISOString();
+    const r1 = await h1.worldBookExposure(
+      input({
+        positionsReadAt: old,
+        rawPositions: { ...rawPositions(), as_of: old },
+        positions: [pos(HOURLY, "yes", 10)],
+        ytdExtremes: undefined,
+      }),
+    );
+    expect(r1).toMatchObject({ ok: false, reason: expect.stringMatching(/old at response time/) });
+    // Hourly row read 27 s before the start; two reads of 2 s → 31 s, past the 30 s World limit near close.
+    const h2 = make(NOW_MS, { refAgeMs: 0, fetchMs: 2000 });
+    const row = { ...pos(HOURLY, "yes", 10), readAt: new Date(NOW_MS - 27_000).toISOString() };
+    const r2 = await h2.worldBookExposure(input({ positions: [row, pos(B45K, "yes", 50)] }));
+    if (!r2.ok) throw new Error(r2.reason);
+    expect(r2.lines[0]?.status).toBe("stale");
+    expect(r2.lines[0]?.reason).toMatch(/stale World data/);
+    expect(r2.lines[0]?.includedInHedge).toBe(false);
+  });
+
+  it("re-check P2: barrier bridge stops covering the current minute during another position's read", async () => {
+    // Start 16:10:58; the B45K read (bridge up to 16:10:58) takes 1.5 s, the hourly read ends 16:11:01.
+    const start = 1796314258_000;
+    const h = make(start, { refAgeMs: 0, fetchMs: 1500 });
+    const r = await h.worldBookExposure(
+      input(
+        {
+          positions: [pos(B45K, "yes", 100, start), pos(HOURLY, "yes", 10, start)],
+          ytdExtremes: {
+            "WXBTCYR-26LOW-B45K": { ...YTD, observedAt: new Date(start - 3600_000).toISOString() },
+          },
+        },
+        start,
+      ),
+    );
+    if (!r.ok) throw new Error(r.reason);
+    expect(h.clock.now).toBe(start + 3000);
+    expect(r.lines[0]).toMatchObject({ status: "inputs-withheld", includedInHedge: false, deltaBtc: 0 });
+    expect(r.lines[0]?.reason).toMatch(/does not reach the current minute/);
+    // The hedge offsets only the hourly line.
+    expect(r.net.hedgeableDeltaBtc).toBe(r.lines[1]?.deltaBtc);
+    expect(r.hedge?.side).toBe("short");
+  });
+
+  it("guard: phase 2 (all checks + hedge after the one clock sample) is synchronous", () => {
+    expect(assembleWorldBook.constructor.name).toBe("Function");
+    const src = readFileSync(fileURLToPath(new URL("./handlers.ts", import.meta.url)), "utf8");
+    const body = src.slice(
+      src.indexOf("export function assembleWorldBook("),
+      src.indexOf("export function createHandlers("),
+    );
+    expect(body).not.toMatch(/\bawait\b|\bclock\(|Date\.now\(/);
+    const handler = src.slice(
+      src.indexOf("// Phase 2: one clock sample"),
+      src.indexOf("async recordWorldFill("),
+    );
+    expect(handler).not.toMatch(/\bawait\b/);
+    expect(handler.match(/clock\(\)/g)).toHaveLength(1);
   });
 
   it("refuses invalid input", async () => {

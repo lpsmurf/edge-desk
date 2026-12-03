@@ -76,6 +76,7 @@ import {
 import {
   parseWorldMcpSnapshot,
   parseWorldPositions,
+  WORLD_POSITIONS_MAX_AGE_MS,
   type WorldMarketSnapshot,
   type WorldPositionsBook,
 } from "@edge-desk/venue-world";
@@ -781,6 +782,321 @@ function worldFillIds(text: string): Set<string> {
   return set;
 }
 
+export type FreshEvaluation =
+  | { ok: true; evaluation: Evaluation; reference: PhoenixReference; params: object; evalNowMs: number }
+  | { ok: false; reason: string };
+
+/** Asset checks on a parsed snapshot before a Phoenix reference is chosen by asset; null when it passes. */
+export function snapshotAssetRefusal(snapshot: WorldMarketSnapshot): string | null {
+  const asset = assetFromTicker(snapshot.ticker);
+  if (asset === null) return `unsupported asset for ticker ${snapshot.ticker}`;
+  // The Phoenix reference is chosen by asset, so every asset hint in the payload must agree.
+  if (assetFromTicker(snapshot.eventTicker) !== asset) {
+    return `event ticker ${snapshot.eventTicker} disagrees with asset ${asset}`;
+  }
+  if (!snapshot.settlementSource || !settlementNamesOnly(snapshot.settlementSource, asset)) {
+    return `settlement source does not name ${asset}/USD`;
+  }
+  return null;
+}
+
+/** Core evaluation of a snapshot against an already-read Phoenix reference at `nowMs`. Synchronous. */
+export function evaluateWithReference(
+  snapshot: WorldMarketSnapshot,
+  reference: PhoenixReference,
+  params: { stakeUsd: number; bankrollUsd?: number; kellyFraction?: number; ytdExtreme?: YtdExtreme },
+  protocolFeePerContract: number | undefined,
+  nowMs: number,
+): FreshEvaluation {
+  const asset = assetFromTicker(snapshot.ticker) ?? "?";
+  if (reference.readAtMs > nowMs + CLOCK_SKEW_MS) {
+    return { ok: false, reason: `Phoenix reference for ${asset} is timestamped in the future` };
+  }
+  const evaluation = coreEvaluateWorldMarket(snapshot, reference, {
+    ...params,
+    ...(protocolFeePerContract === undefined ? {} : { protocolFeePerContract }),
+    nowMs,
+  });
+  // Open price: cross-check against Phoenix at the open minute when available. A large gap means the
+  // payload is for another hour or wrong. With no check at all, core withholds the stake (structured
+  // stakeWithheld, so the re-check enforces it too) unless the subtitle verified the open price.
+  if (snapshot.openPriceUsd !== undefined && reference.openRefUsd !== undefined) {
+    const gap = Math.abs(snapshot.openPriceUsd / reference.openRefUsd - 1);
+    if (gap > OPEN_PRICE_TOLERANCE) {
+      return {
+        ok: false,
+        reason: `open price ${snapshot.openPriceUsd} is ${(gap * 100).toFixed(2)}% from Phoenix ${asset} at the open minute (${reference.openRefUsd})`,
+      };
+    }
+  }
+  return { ok: true, evaluation, reference, params, evalNowMs: nowMs };
+}
+
+export type WorldBookRef = { ok: true; ref: PhoenixReference } | { ok: false; reason: string };
+
+/** One position after phase 1 of world_book_exposure: what was read for it, no time-based checks yet. */
+export interface WorldBookItem {
+  position: WorldPositionsBook["positions"][number];
+  pre:
+    | { kind: "no-exposure" | "unpriced"; reason: string }
+    | { kind: "ref"; ref: WorldBookRef; ytd?: YtdExtreme };
+}
+
+export interface WorldBookPlan {
+  book: WorldPositionsBook;
+  items: WorldBookItem[];
+  limits: TicketLimits;
+  slip: number;
+  lotSize: number;
+  phoenixAuthority?: string;
+  protocolFeePerContract?: number;
+}
+
+/**
+ * Phase 2 of world_book_exposure: every time-dependent check (World read ages, World and Phoenix freshness,
+ * bridge coverage and withheld inputs, time to close / TWAP eligibility), every evaluation and the hedge,
+ * at one `nowMs`. Synchronous by design: nothing can age between the checks and the hedge.
+ */
+export function assembleWorldBook(plan: WorldBookPlan, nowMs: number): WorldBookExposureResult {
+  const { book, items, limits, slip, lotSize, phoenixAuthority } = plan;
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const phoenixLimitMs = FRESHNESS_LIMITS_MS.phoenix;
+  const tooOld = (what: string, ms: number) =>
+    nowMs - ms > WORLD_POSITIONS_MAX_AGE_MS
+      ? `${what} is ${Math.round((nowMs - ms) / 1000)} s old at response time, limit ${WORLD_POSITIONS_MAX_AGE_MS / 1000} s: read world_positions again`
+      : null;
+  const ageRefusal =
+    tooOld("positionsReadAt", book.readAtMs) ??
+    (book.raw === undefined ? null : tooOld("world_positions.as_of", Date.parse(book.raw.asOf))) ??
+    items.reduce<string | null>(
+      (acc, it, i) => acc ?? tooOld(`positions[${i}].readAt`, it.position.readAtMs),
+      null,
+    );
+  if (ageRefusal !== null) return { ok: false, reason: ageRefusal };
+
+  // Every line and the hedge use the first spot read (position order).
+  let bookSpot: PhoenixReference | undefined;
+  for (const it of items) {
+    if (it.pre.kind === "ref" && it.pre.ref.ok) {
+      bookSpot = it.pre.ref.ref;
+      break;
+    }
+  }
+
+  type Rec = { extra: Omit<WorldBookLine, keyof BookLine>; model: BookLineModel; twapSec?: number };
+  const recs: Rec[] = [];
+  for (const { position: p, pre } of items) {
+    const snap = p.snapshot;
+    const extra: Omit<WorldBookLine, keyof BookLine> = {
+      title: snap.title,
+      kind: snap.kind,
+      timeToCloseSec: (snap.closeTimeSec * 1000 - nowMs) / 1000,
+      position: { mint: p.mint, source: p.source, readAt: iso(p.readAtMs) },
+      inputs: [{ name: "contracts", value: p.contracts, source: p.source, readAt: iso(p.readAtMs) }],
+      notes: [],
+    };
+    const add = (model: BookLineModel, twapSec?: number) =>
+      recs.push({ extra, model, ...(twapSec === undefined ? {} : { twapSec }) });
+    if (pre.kind !== "ref") {
+      add({ kind: pre.kind, reason: pre.reason });
+      continue;
+    }
+    if (!pre.ref.ok || bookSpot === undefined) {
+      add({ kind: "unpriced", reason: pre.ref.ok ? "no Phoenix reference" : pre.ref.reason });
+      continue;
+    }
+    const r = pre.ref.ref;
+    const ref: PhoenixReference = {
+      ...r,
+      spotUsd: bookSpot.spotUsd,
+      readAtMs: Math.min(r.readAtMs, bookSpot.readAtMs),
+      source: r === bookSpot ? r.source : `${r.source}; spot from ${bookSpot.source}`,
+    };
+    const fresh = evaluateWithReference(
+      snap,
+      ref,
+      { stakeUsd: 1, ...(pre.ytd === undefined ? {} : { ytdExtreme: pre.ytd }) },
+      plan.protocolFeePerContract,
+      nowMs,
+    );
+    if (!fresh.ok) {
+      add({ kind: "unpriced", reason: fresh.reason });
+      continue;
+    }
+    const ev = fresh.evaluation;
+    extra.inputs.push(
+      ...ev.inputs
+        .filter((i) => !i.name.startsWith("World "))
+        .map((i) => ({ name: i.name, value: i.value, source: i.source, readAt: iso(nowMs - i.ageMs) })),
+    );
+    if (ref.volWindow !== undefined) extra.notes.push(`volatility window: ${ref.volWindow}`);
+    const why = ev.reasons.join("; ");
+    const f = ev.fair;
+    if (f === null) {
+      add(
+        /probably touched/.test(why) ? { kind: "touched", reason: why } : { kind: "unpriced", reason: why },
+      );
+      continue;
+    }
+    if (f.method === "barrier-touch" && f.alreadyTouched) {
+      add({ kind: "touched", reason: why });
+      continue;
+    }
+    // Only a fresh, actionable evaluation with every input check passed counts toward the hedge.
+    if (ev.verdict === "stale") {
+      add({ kind: "stale", reason: `stale: ${why}` });
+      continue;
+    }
+    if (ev.verdict === "not-actionable" || ev.verdict === "unsupported") {
+      add({ kind: "unpriced", reason: `${ev.verdict}: ${why}` });
+      continue;
+    }
+    const withheld = ev.stakeWithheld ?? [];
+    if (withheld.length > 0) {
+      add({ kind: "withheld", reason: `inputs withheld: ${withheld.join("; ")}` });
+      continue;
+    }
+    if (f.method === "barrier-touch") {
+      add({
+        kind: "barrier",
+        input: {
+          direction: f.inputs.direction,
+          S: f.inputs.S,
+          B: f.inputs.B,
+          tauSec: f.inputs.tauSec,
+          sigmaAnnual: f.inputs.sigmaAnnual,
+          extremeSoFar: f.inputs.effectiveExtremeUsd,
+        },
+      });
+    } else {
+      // Delta w.r.t. raw Phoenix spot: S is raw spot, basis takes it to the adjusted spot evaluate prices with.
+      add(
+        {
+          kind: "updown",
+          input: {
+            S: f.inputs.S,
+            K: f.inputs.K,
+            tauSec: f.inputs.tauSec,
+            sigmaAnnual: f.inputs.sigmaAnnual,
+            twapSec: f.inputs.twapSec,
+            basis: f.basis === null ? 0 : -f.basis.usd,
+          },
+        },
+        f.inputs.twapSec,
+      );
+    }
+  }
+
+  const lineInputs: BookLineInput[] = recs.map((r, i) => {
+    const p = (items[i] as WorldBookItem).position;
+    return {
+      id: p.snapshot.ticker,
+      side: p.side,
+      contracts: p.contracts,
+      timeToCloseSec: r.extra.timeToCloseSec,
+      ...(r.twapSec === undefined ? {} : { twapSec: r.twapSec }),
+      model: r.model,
+    };
+  });
+
+  const verified = book.raw !== undefined;
+  const completenessNote = verified
+    ? "world_positions coverage checked (history and market data available, trades not truncated); its items were not read."
+    : "BOOK COMPLETENESS UNVERIFIED: no raw world_positions coverage was passed, so positions may be missing. The hedge is indicative only and no prepare_ticket arguments are given.";
+  const notes = [
+    ...(verified ? [] : [completenessNote]),
+    "World positions and markets were passed by the agent and are not verified by Edge Desk; Phoenix was read live.",
+    "Deltas are per $1 move of the Phoenix BTC spot; deltaBtc is the equivalent BTC position, deltaUsd its USD value. Every line uses the same Phoenix spot.",
+    `Every check (World read ages, freshness, bridge coverage, time to close) uses one time, ${iso(nowMs)}, taken after all Phoenix reads.`,
+    "Only fresh, actionable lines with every input check passed and more than 10 min to close count toward the hedge.",
+    `Hedge capped at the ticket limit $${limits.maxNotionalUsd} at the worst price (spot + ${slip} bps), as prepare_ticket checks it.`,
+    "Margin and max leverage are checked by prepare_ticket's Phoenix margin preview (live leverage tiers, your collateral); this suggestion does not know your collateral.",
+    "The Phoenix hedge is signed by phoenixAuthority, which may be a different wallet from the World wallet confirmed above.",
+    "Nothing is built, signed or traded by this tool. A hedge goes through prepare_ticket and the Solflare hand-off unchanged.",
+    ...book.notes,
+  ];
+  const missing: string[] = [];
+  // prepare_ticket checks notional at the worst price (mark ± slippage): cap with that margin.
+  const exposure = bookExposure(lineInputs, {
+    spotUsd: bookSpot?.spotUsd ?? 1,
+    lotSize,
+    minSize: lotSize,
+    maxNotionalUsd: limits.maxNotionalUsd / (1 + slip / 10_000),
+  });
+  const lines: WorldBookLine[] = exposure.lines.map((l, i) => ({ ...l, ...(recs[i] as Rec).extra }));
+  const hedge = exposure.hedge;
+  let prepareTicketArgs: Extract<WorldBookExposureResult, { ok: true }>["prepareTicketArgs"] = null;
+  if (hedge !== null && hedge.side !== null && bookSpot !== undefined) {
+    const ageMs = nowMs - bookSpot.readAtMs;
+    if (!verified) {
+      notes.push("No prepare_ticket arguments: book completeness unverified (pass rawPositions).");
+    } else if (!(ageMs <= phoenixLimitMs)) {
+      notes.push(
+        `No prepare_ticket arguments: Phoenix spot is ${ageMs} ms old (limit ${phoenixLimitMs} ms); run again.`,
+      );
+    } else {
+      const order = {
+        symbol: "BTC",
+        side: hedge.side === "long" ? ("buy" as const) : ("sell" as const),
+        baseUnits: hedge.baseUnits,
+        maxSlippageBps: slip,
+      };
+      if (phoenixAuthority === undefined)
+        missing.push("phoenix.authority (public key of the signing wallet)");
+      prepareTicketArgs = {
+        phoenix: phoenixAuthority === undefined ? order : { ...order, authority: phoenixAuthority },
+      };
+    }
+  }
+  return {
+    ok: true,
+    wallet: {
+      address: book.wallet,
+      confirm: "Confirm with the user that this is the wallet they meant before acting on this book.",
+      hedgeSigner:
+        phoenixAuthority === undefined
+          ? "not given: the Phoenix hedge needs the public key of the wallet that signs it"
+          : phoenixAuthority === book.wallet
+            ? `${phoenixAuthority} (same as the World wallet)`
+            : `${phoenixAuthority} (differs from the World wallet: confirm with the user)`,
+    },
+    bookCompleteness: { verified, note: completenessNote },
+    positionsReadAt: iso(book.readAtMs),
+    ...(book.raw === undefined ? {} : { rawPositions: book.raw }),
+    spot:
+      bookSpot === undefined
+        ? null
+        : {
+            name: "Phoenix BTC spot",
+            value: bookSpot.spotUsd,
+            source: bookSpot.source,
+            readAt: iso(bookSpot.readAtMs),
+          },
+    lines,
+    net: {
+      netDeltaBtc: exposure.netDeltaBtc,
+      netDeltaUsd: bookSpot === undefined ? 0 : exposure.netDeltaUsd,
+      hedgeableDeltaBtc: exposure.hedgeableDeltaBtc,
+      hedgeableDeltaUsd: bookSpot === undefined ? 0 : exposure.hedgeableDeltaUsd,
+    },
+    hedge:
+      hedge === null
+        ? null
+        : {
+            ...hedge,
+            symbol: "BTC",
+            lotSize,
+            maxNotionalUsd: limits.maxNotionalUsd,
+            suggestionOnly: true,
+            indicativeOnly: !verified,
+          },
+    prepareTicketArgs,
+    missing,
+    warning: JUMP_RISK_WARNING,
+    notes,
+  };
+}
+
 export function createHandlers(
   source: ScanSource = defaultSource,
   ledgerPaths: () => LedgerPaths = defaultLedgerPaths,
@@ -858,31 +1174,20 @@ export function createHandlers(
     ],
   });
 
-  type FreshEvaluation =
-    | { ok: true; evaluation: Evaluation; reference: PhoenixReference; params: object; evalNowMs: number }
-    | { ok: false; reason: string };
   /** Asset checks, a live Phoenix reference and the core evaluation for one parsed snapshot. */
   const evaluateSnapshot = async (
     snapshot: WorldMarketSnapshot,
     params: { stakeUsd: number; bankrollUsd?: number; kellyFraction?: number; ytdExtreme?: YtdExtreme },
     nowMs: number,
-    refSource: ReferenceSource = referenceSource,
   ): Promise<FreshEvaluation> => {
-    const asset = assetFromTicker(snapshot.ticker);
-    if (asset === null) return { ok: false, reason: `unsupported asset for ticker ${snapshot.ticker}` };
-    // The Phoenix reference is chosen by asset, so every asset hint in the payload must agree.
-    if (assetFromTicker(snapshot.eventTicker) !== asset) {
-      return { ok: false, reason: `event ticker ${snapshot.eventTicker} disagrees with asset ${asset}` };
-    }
-    if (!snapshot.settlementSource || !settlementNamesOnly(snapshot.settlementSource, asset)) {
-      return { ok: false, reason: `settlement source does not name ${asset}/USD` };
-    }
-
+    const refusal = snapshotAssetRefusal(snapshot);
+    if (refusal !== null) return { ok: false, reason: refusal };
+    const asset = assetFromTicker(snapshot.ticker) as string;
     let reference: PhoenixReference;
     try {
       const longVol = snapshot.kind === "barrier-low" || snapshot.kind === "barrier-high";
       const bridgeFromMs = longVol ? params.ytdExtreme?.observedAtMs : undefined;
-      reference = await refSource(asset, nowMs, {
+      reference = await referenceSource(asset, nowMs, {
         openTimeMs: snapshot.openTimeSec * 1000,
         ...(longVol ? { longVol } : {}),
         ...(bridgeFromMs === undefined ? {} : { bridgeFromMs }),
@@ -895,28 +1200,7 @@ export function createHandlers(
     }
     // Re-sample the clock: the Phoenix fetch takes time, and freshness and the settlement-window
     // check must use the time the evaluation is actually made.
-    const evalNowMs = clock();
-    if (reference.readAtMs > evalNowMs + CLOCK_SKEW_MS) {
-      return { ok: false, reason: `Phoenix reference for ${asset} is timestamped in the future` };
-    }
-    const evaluation = coreEvaluateWorldMarket(snapshot, reference, {
-      ...params,
-      ...(feeConfig.fee === undefined ? {} : { protocolFeePerContract: feeConfig.fee }),
-      nowMs: evalNowMs,
-    });
-    // Open price: cross-check against Phoenix at the open minute when available. A large gap means the
-    // payload is for another hour or wrong. With no check at all, core withholds the stake (structured
-    // stakeWithheld, so the re-check enforces it too) unless the subtitle verified the open price.
-    if (snapshot.openPriceUsd !== undefined && reference.openRefUsd !== undefined) {
-      const gap = Math.abs(snapshot.openPriceUsd / reference.openRefUsd - 1);
-      if (gap > OPEN_PRICE_TOLERANCE) {
-        return {
-          ok: false,
-          reason: `open price ${snapshot.openPriceUsd} is ${(gap * 100).toFixed(2)}% from Phoenix ${asset} at the open minute (${reference.openRefUsd})`,
-        };
-      }
-    }
-    return { ok: true, evaluation, reference, params, evalNowMs };
+    return evaluateWithReference(snapshot, reference, params, feeConfig.fee, clock());
   };
 
   const evaluations = new Map<string, StoredEvaluation>();
@@ -1225,271 +1509,76 @@ export function createHandlers(
       if (pinned === null) return { ok: false, reason: "no pinned Phoenix BTC market" };
       const lotSize = 1 / 10 ** pinned.baseLotsDecimals;
 
-      const iso = (ms: number) => new Date(ms).toISOString();
-      const phoenixLimitMs = FRESHNESS_LIMITS_MS.phoenix;
-      // One Phoenix read per asset + vol window (+ open minute / bridge start); every line and the hedge are
-      // priced from the first spot read, so the book never mixes spots.
-      const refCache = new Map<string, Promise<PhoenixReference>>();
-      let bookSpot: PhoenixReference | undefined;
-      const bookRef: ReferenceSource = async (asset, now, opts) => {
-        const key = opts?.longVol
-          ? `${asset}|long|${opts.bridgeFromMs ?? ""}`
-          : `${asset}|short|${opts?.openTimeMs ?? ""}`;
-        let pending = refCache.get(key);
-        if (pending === undefined) {
-          pending = referenceSource(asset, now, opts);
-          refCache.set(key, pending);
-        }
-        const r = await pending;
-        bookSpot ??= r;
-        return {
-          ...r,
-          spotUsd: bookSpot.spotUsd,
-          readAtMs: Math.min(r.readAtMs, bookSpot.readAtMs),
-          source: r === bookSpot ? r.source : `${r.source}; spot from ${bookSpot.source}`,
-        };
-      };
-
-      type Rec = {
-        p: (typeof book.positions)[number];
-        extra: Omit<WorldBookLine, keyof BookLine>;
-        model: BookLineModel;
-        twapSec?: number;
-        /** Oldest Phoenix read behind the line (spot or vol), re-checked at response time. */
-        refReadAtMs?: number;
-      };
-      const recs: Rec[] = [];
+      // Phase 1: every network read (Phoenix refs and bridges), one per asset + vol window (+ open minute /
+      // bridge start). Plain data out; no validation that depends on the time.
+      const refCache = new Map<string, Promise<WorldBookRef>>();
+      const items: WorldBookItem[] = [];
       for (const p of book.positions) {
         const snap = p.snapshot;
-        const extra: Omit<WorldBookLine, keyof BookLine> = {
-          title: snap.title,
-          kind: snap.kind,
-          timeToCloseSec: null,
-          position: { mint: p.mint, source: p.source, readAt: iso(p.readAtMs) },
-          inputs: [{ name: "contracts", value: p.contracts, source: p.source, readAt: iso(p.readAtMs) }],
-          notes: [],
-        };
-        const add = (model: BookLineModel, more: Partial<Rec> = {}) =>
-          recs.push({ p, extra, model, ...more });
         const asset = assetFromTicker(snap.ticker);
         if (asset !== "BTC") {
-          add({
-            kind: "no-exposure",
-            reason: asset === null ? "not a crypto market" : `${asset} market, not BTC`,
+          items.push({
+            position: p,
+            pre: {
+              kind: "no-exposure",
+              reason: asset === null ? "not a crypto market" : `${asset} market, not BTC`,
+            },
           });
           continue;
         }
         if (snap.kind === "unsupported") {
-          add({ kind: "no-exposure", reason: `unsupported market: ${snap.unsupportedReason ?? "unknown"}` });
-          continue;
-        }
-        const barrier = snap.kind === "barrier-low" || snap.kind === "barrier-high";
-        const ytd = barrier ? ytdByTicker.get(snap.ticker) : undefined;
-        const fresh = await evaluateSnapshot(
-          snap,
-          { stakeUsd: 1, ...(ytd === undefined ? {} : { ytdExtreme: ytd }) },
-          nowMs,
-          bookRef,
-        );
-        if (!fresh.ok) {
-          add({ kind: "unpriced", reason: fresh.reason });
-          continue;
-        }
-        const { evaluation: ev, reference: ref, evalNowMs } = fresh;
-        extra.inputs.push(
-          ...ev.inputs
-            .filter((i) => !i.name.startsWith("World "))
-            .map((i) => ({
-              name: i.name,
-              value: i.value,
-              source: i.source,
-              readAt: iso(evalNowMs - i.ageMs),
-            })),
-        );
-        if (ref.volWindow !== undefined) extra.notes.push(`volatility window: ${ref.volWindow}`);
-        const why = ev.reasons.join("; ");
-        const f = ev.fair;
-        if (f === null) {
-          add(
-            /probably touched/.test(why)
-              ? { kind: "touched", reason: why }
-              : { kind: "unpriced", reason: why },
-          );
-          continue;
-        }
-        if (f.method === "barrier-touch" && f.alreadyTouched) {
-          add({ kind: "touched", reason: why });
-          continue;
-        }
-        // Only a fresh, actionable evaluation with every input check passed counts toward the hedge.
-        if (ev.verdict === "stale") {
-          add({ kind: "stale", reason: `stale: ${why}` });
-          continue;
-        }
-        if (ev.verdict === "not-actionable" || ev.verdict === "unsupported") {
-          add({ kind: "unpriced", reason: `${ev.verdict}: ${why}` });
-          continue;
-        }
-        const withheld = ev.stakeWithheld ?? [];
-        if (withheld.length > 0) {
-          add({ kind: "withheld", reason: `inputs withheld: ${withheld.join("; ")}` });
-          continue;
-        }
-        if (f.method === "barrier-touch") {
-          add(
-            {
-              kind: "barrier",
-              input: {
-                direction: f.inputs.direction,
-                S: f.inputs.S,
-                B: f.inputs.B,
-                tauSec: f.inputs.tauSec,
-                sigmaAnnual: f.inputs.sigmaAnnual,
-                extremeSoFar: f.inputs.effectiveExtremeUsd,
-              },
+          items.push({
+            position: p,
+            pre: {
+              kind: "no-exposure",
+              reason: `unsupported market: ${snap.unsupportedReason ?? "unknown"}`,
             },
-            { refReadAtMs: ref.readAtMs },
-          );
-        } else {
-          // Delta w.r.t. raw Phoenix spot: S is raw spot, basis takes it to the adjusted spot evaluate prices with.
-          add(
-            {
-              kind: "updown",
-              input: {
-                S: f.inputs.S,
-                K: f.inputs.K,
-                tauSec: f.inputs.tauSec,
-                sigmaAnnual: f.inputs.sigmaAnnual,
-                twapSec: f.inputs.twapSec,
-                basis: f.basis === null ? 0 : -f.basis.usd,
-              },
-            },
-            { twapSec: f.inputs.twapSec, refReadAtMs: ref.readAtMs },
-          );
+          });
+          continue;
         }
-      }
-
-      // Eligibility at response time: time to close (≤ 10 min / TWAP window) and Phoenix age, after every fetch.
-      const aggNowMs = clock();
-      const lineInputs: BookLineInput[] = recs.map((r) => {
-        const timeToCloseSec = (r.p.snapshot.closeTimeSec * 1000 - aggNowMs) / 1000;
-        r.extra.timeToCloseSec = timeToCloseSec;
-        let model = r.model;
-        if (r.refReadAtMs !== undefined && !(aggNowMs - r.refReadAtMs <= phoenixLimitMs)) {
-          model = {
-            kind: "stale",
-            reason: `stale: Phoenix reference ${aggNowMs - r.refReadAtMs} ms old at response time, limit ${phoenixLimitMs} ms`,
-          };
+        const refusal = snapshotAssetRefusal(snap);
+        if (refusal !== null) {
+          items.push({ position: p, pre: { kind: "unpriced", reason: refusal } });
+          continue;
         }
-        return {
-          id: r.p.snapshot.ticker,
-          side: r.p.side,
-          contracts: r.p.contracts,
-          timeToCloseSec,
-          ...(r.twapSec === undefined ? {} : { twapSec: r.twapSec }),
-          model,
+        const longVol = snap.kind === "barrier-low" || snap.kind === "barrier-high";
+        const ytd = longVol ? ytdByTicker.get(snap.ticker) : undefined;
+        const opts = {
+          openTimeMs: snap.openTimeSec * 1000,
+          ...(longVol ? { longVol } : {}),
+          ...(ytd === undefined ? {} : { bridgeFromMs: ytd.observedAtMs }),
         };
-      });
-
-      const verified = book.raw !== undefined;
-      const completenessNote = verified
-        ? "world_positions coverage checked (history and market data available, trades not truncated); its items were not read."
-        : "BOOK COMPLETENESS UNVERIFIED: no raw world_positions coverage was passed, so positions may be missing. The hedge is indicative only and no prepare_ticket arguments are given.";
-      const notes = [
-        ...(verified ? [] : [completenessNote]),
-        "World positions and markets were passed by the agent and are not verified by Edge Desk; Phoenix was read live.",
-        "Deltas are per $1 move of the Phoenix BTC spot; deltaBtc is the equivalent BTC position, deltaUsd its USD value. Every line uses the same Phoenix spot.",
-        "Only fresh, actionable lines with every input check passed and more than 10 min to close count toward the hedge.",
-        `Hedge capped at the ticket limit $${limits.maxNotionalUsd} at the worst price (spot + ${slip} bps), as prepare_ticket checks it.`,
-        "Margin and max leverage are checked by prepare_ticket's Phoenix margin preview (live leverage tiers, your collateral); this suggestion does not know your collateral.",
-        "The Phoenix hedge is signed by phoenixAuthority, which may be a different wallet from the World wallet confirmed above.",
-        "Nothing is built, signed or traded by this tool. A hedge goes through prepare_ticket and the Solflare hand-off unchanged.",
-        ...book.notes,
-      ];
-      const missing: string[] = [];
-      const spotUsd = bookSpot?.spotUsd ?? 1;
-      // prepare_ticket checks notional at the worst price (mark ± slippage): cap with that margin.
-      const exposure = bookExposure(lineInputs, {
-        spotUsd,
-        lotSize,
-        minSize: lotSize,
-        maxNotionalUsd: limits.maxNotionalUsd / (1 + slip / 10_000),
-      });
-      const lines: WorldBookLine[] = exposure.lines.map((l, i) => ({
-        ...l,
-        ...(recs[i] as Rec).extra,
-      }));
-      const hedge = exposure.hedge;
-      let prepareTicketArgs: Extract<WorldBookExposureResult, { ok: true }>["prepareTicketArgs"] = null;
-      if (hedge !== null && hedge.side !== null && bookSpot !== undefined) {
-        const ageMs = clock() - bookSpot.readAtMs;
-        if (!verified) {
-          notes.push("No prepare_ticket arguments: book completeness unverified (pass rawPositions).");
-        } else if (!(ageMs <= phoenixLimitMs)) {
-          notes.push(
-            `No prepare_ticket arguments: Phoenix spot is ${ageMs} ms old (limit ${phoenixLimitMs} ms); run again.`,
+        const key = longVol ? `BTC|long|${ytd?.observedAtMs ?? ""}` : `BTC|short|${opts.openTimeMs}`;
+        let pending = refCache.get(key);
+        if (pending === undefined) {
+          pending = referenceSource("BTC", clock(), opts).then(
+            (ref): WorldBookRef => ({ ok: true, ref }),
+            (err: unknown): WorldBookRef => ({
+              ok: false,
+              reason: `Phoenix reference unavailable for BTC: ${err instanceof Error ? err.message : String(err)}`,
+            }),
           );
-        } else {
-          const order = {
-            symbol: "BTC",
-            side: hedge.side === "long" ? ("buy" as const) : ("sell" as const),
-            baseUnits: hedge.baseUnits,
-            maxSlippageBps: slip,
-          };
-          if (phoenixAuthority === undefined)
-            missing.push("phoenix.authority (public key of the signing wallet)");
-          prepareTicketArgs = {
-            phoenix: phoenixAuthority === undefined ? order : { ...order, authority: phoenixAuthority },
-          };
+          refCache.set(key, pending);
         }
+        items.push({
+          position: p,
+          pre: { kind: "ref", ref: await pending, ...(ytd === undefined ? {} : { ytd }) },
+        });
       }
-      return {
-        ok: true,
-        wallet: {
-          address: book.wallet,
-          confirm: "Confirm with the user that this is the wallet they meant before acting on this book.",
-          hedgeSigner:
-            phoenixAuthority === undefined
-              ? "not given: the Phoenix hedge needs the public key of the wallet that signs it"
-              : phoenixAuthority === book.wallet
-                ? `${phoenixAuthority} (same as the World wallet)`
-                : `${phoenixAuthority} (differs from the World wallet: confirm with the user)`,
+
+      // Phase 2: one clock sample after the last read; everything from here is synchronous.
+      return assembleWorldBook(
+        {
+          book,
+          items,
+          limits,
+          slip,
+          lotSize,
+          ...(phoenixAuthority === undefined ? {} : { phoenixAuthority }),
+          ...(feeConfig.fee === undefined ? {} : { protocolFeePerContract: feeConfig.fee }),
         },
-        bookCompleteness: { verified, note: completenessNote },
-        positionsReadAt: iso(book.readAtMs),
-        ...(book.raw === undefined ? {} : { rawPositions: book.raw }),
-        spot:
-          bookSpot === undefined
-            ? null
-            : {
-                name: "Phoenix BTC spot",
-                value: bookSpot.spotUsd,
-                source: bookSpot.source,
-                readAt: iso(bookSpot.readAtMs),
-              },
-        lines,
-        net: {
-          netDeltaBtc: exposure.netDeltaBtc,
-          netDeltaUsd: bookSpot === undefined ? 0 : exposure.netDeltaUsd,
-          hedgeableDeltaBtc: exposure.hedgeableDeltaBtc,
-          hedgeableDeltaUsd: bookSpot === undefined ? 0 : exposure.hedgeableDeltaUsd,
-        },
-        hedge:
-          hedge === null
-            ? null
-            : {
-                ...hedge,
-                symbol: "BTC",
-                lotSize,
-                maxNotionalUsd: limits.maxNotionalUsd,
-                suggestionOnly: true,
-                indicativeOnly: !verified,
-              },
-        prepareTicketArgs,
-        missing,
-        warning: JUMP_RISK_WARNING,
-        notes,
-      };
+        clock(),
+      );
     },
 
     async recordWorldFill({ ticketId, payboxRequestId, txSignature, filledContracts, avgPrice }) {
