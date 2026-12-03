@@ -514,3 +514,14 @@ describe("no PayBox calls from Edge Desk code", () => {
     }
   });
 });
+
+describe("prepare revalidates the Phoenix reference age", () => {
+  it("refuses when the Phoenix reference is past its 10 s limit (Codex input)", async () => {
+    const m = make();
+    const { r } = await evaluated(m); // reference read at now - 1 s
+    m.clock.now += 11_000; // first prepare 11 s later: reference is 12 s old
+    const p = await m.h.prepareWorldOrder({ evaluationId: r.evaluationId });
+    expect(p.status).toBe("refused");
+    if (p.status === "refused") expect(p.reason).toMatch(/Phoenix reference \d+ ms old/);
+  });
+});

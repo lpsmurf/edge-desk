@@ -5,6 +5,7 @@ import {
   evaluateWorldMarket as coreEvaluateWorldMarket,
   type DataMode,
   type Evaluation,
+  FRESHNESS_LIMITS_MS,
   type Idea,
   type LedgerSummary,
   type PhoenixReference,
@@ -196,6 +197,8 @@ export interface StoredEvaluation {
   evaluation: Evaluation;
   snapshot: WorldMarketSnapshot;
   createdAtMs: number;
+  /** When the Phoenix reference behind this evaluation was read. */
+  referenceReadAtMs: number;
 }
 
 /** Live reference for one asset (spot + realized vol); injected so tests need no network. */
@@ -739,7 +742,13 @@ export function createHandlers(
       const evaluationId = `ev_${inputHash.slice(0, 16)}`;
       // Re-insert so the entry is the newest; evict the oldest beyond the cap.
       evaluations.delete(evaluationId);
-      evaluations.set(evaluationId, { inputHash, evaluation, snapshot, createdAtMs: evalNowMs });
+      evaluations.set(evaluationId, {
+        inputHash,
+        evaluation,
+        snapshot,
+        createdAtMs: evalNowMs,
+        referenceReadAtMs: reference.readAtMs,
+      });
       for (const [id, e] of evaluations) {
         if (evaluations.size <= EVALUATION_MAX_ENTRIES && evalNowMs - e.createdAtMs <= EVALUATION_TTL_MS)
           break;
@@ -787,6 +796,12 @@ export function createHandlers(
       const staleReason = worldDataStaleReason(snapshot, nowMs);
       if (staleReason !== null) {
         return refuse(`evaluation is stale: evaluate again (${staleReason})`);
+      }
+      const phoenixAgeMs = nowMs - stored.referenceReadAtMs;
+      if (!(phoenixAgeMs <= FRESHNESS_LIMITS_MS.phoenix)) {
+        return refuse(
+          `evaluation is stale: evaluate again (Phoenix reference ${phoenixAgeMs} ms old, limit ${FRESHNESS_LIMITS_MS.phoenix} ms)`,
+        );
       }
       if (ev.verdict !== "edge-yes" && ev.verdict !== "edge-no") {
         return refuse(`verdict is ${ev.verdict}, not an edge: ${ev.reasons.join("; ")}`);
@@ -878,6 +893,7 @@ export function createHandlers(
           readAtMs: snapshot.readAtMs,
           fairSide: ev.fair[ticket.side],
           feesPerContract: sideEval.fees.total,
+          fractionalTrading: snapshot.fractionalTrading,
         },
         fresh.evalNowMs,
       );

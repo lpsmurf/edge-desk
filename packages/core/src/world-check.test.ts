@@ -22,6 +22,7 @@ const fresh = (over: Partial<Parameters<typeof checkWorldOrder>[1]> = {}) => ({
   readAtMs: NOW - 1000,
   fairSide: 0.7,
   feesPerContract: 0.01,
+  fractionalTrading: false,
   ...over,
 });
 
@@ -116,5 +117,30 @@ describe("checkWorldOrder", () => {
 
   it("refuses a malformed size", () => {
     expect(checkWorldOrder(ticket({ sizeAtomicUsdc: "5e6" }), fresh(), NOW).ok).toBe(false);
+  });
+});
+
+describe("fractional markets", () => {
+  it("refuses when the visible book does not cover the full spend (Codex input)", () => {
+    const b = book();
+    const yes = b.yes ? { ...b.yes, ask: 0.5, askQty: 2 } : null;
+    const r = checkWorldOrder(
+      ticket({ side: "yes", sizeAtomicUsdc: "1445349", maxAvgPrice: 0.6, minNetEdge: 0.02 }),
+      fresh({ book: { yes, no: b.no }, fairSide: 0.8, fractionalTrading: true }),
+      NOW,
+    );
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reason).toMatch(/book too thin/);
+  });
+
+  it("passes when the book covers the full spend", () => {
+    const b = book();
+    const yes = b.yes ? { ...b.yes, ask: 0.5, askQty: 10 } : null;
+    const r = checkWorldOrder(
+      ticket({ side: "yes", sizeAtomicUsdc: "1445349", maxAvgPrice: 0.6, minNetEdge: 0.02 }),
+      fresh({ book: { yes, no: b.no }, fairSide: 0.8, fractionalTrading: true }),
+      NOW,
+    );
+    expect(r.ok).toBe(true);
   });
 });

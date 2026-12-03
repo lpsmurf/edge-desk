@@ -1,7 +1,7 @@
 // Re-check a World order ticket against a fresh order book before the user submits it (spec 012 T003).
 // Pure: no I/O, no clock (the caller passes nowMs). Structural ticket type so core never imports ticket.
 
-import { asksFor, walkBookWhole } from "./depth.js";
+import { asksFor, walkBook, walkBookWhole } from "./depth.js";
 import type { TopOfBookWithTs } from "./evaluate.js";
 
 /** Structural subset of packages/ticket's WorldOrderTicket. */
@@ -22,6 +22,8 @@ export interface WorldCheckFresh {
   fairSide: number;
   /** All fees per contract at the fresh price. */
   feesPerContract: number;
+  /** The market allows fractional contracts (World `fractionalTradingEnabled`). */
+  fractionalTrading: boolean;
 }
 
 export type WorldCheckResult =
@@ -61,14 +63,17 @@ export function checkWorldOrder(
   // contract than the size affords at an exact boundary. walkBookWhole's relative tolerance (1e-9 of
   // the stake, far below one atomic unit) absorbs float noise such as 0.3 / 0.1 = 2.9999….
   const stakeUsd = Number(ticket.sizeAtomicUsdc) / 1e6;
-  const fill = walkBookWhole(asks, stakeUsd);
+  const fill = fresh.fractionalTrading ? walkBook(asks, stakeUsd) : walkBookWhole(asks, stakeUsd);
   if (fill.avgPrice === null || fill.contracts === 0) {
     return refuse("price moved: the ticket's stake no longer buys one whole contract");
   }
   // PayBox spends the whole ticket size, so the book must absorb it: leftover of one contract's cost
   // (or more) at the dearest ask means the walk stopped at the book, not the size.
+  // PayBox spends the whole ticket size, so the visible book must cover it: fully for fractional
+  // markets (within one atomic unit), and to within less than one contract for whole-contract markets.
   const dearest = Math.max(...asks.filter((l) => l.qty > 0).map((l) => l.price));
-  if (fill.unfilledUsd >= dearest - 1e-9 * Math.max(1, stakeUsd)) {
+  const allowedUnfilled = fresh.fractionalTrading ? 1e-6 : dearest - 1e-9 * Math.max(1, stakeUsd);
+  if (fresh.fractionalTrading ? fill.unfilledUsd > allowedUnfilled : fill.unfilledUsd >= allowedUnfilled) {
     return refuse(
       `book too thin for ticket size: fills ${fill.filledUsd.toFixed(6)} of ${stakeUsd.toFixed(6)} USDC`,
     );
