@@ -1,10 +1,12 @@
 import {
   type Authority,
   baseUnitsToBaseLotsWithMarketParams,
+  buildMarketOrderPacketFromMarketParams,
   createPhoenixClient,
   DISCRIMINANTS,
   flight,
   getPhoenixTraderSubaccountAddress,
+  getPlaceMarketOrderEncoder,
   type InstructionsWithAccountsAndData,
   PHOENIX_GLOBAL_CONFIGURATION_ADDRESS,
   PHOENIX_LOG_AUTHORITY_ADDRESS,
@@ -117,6 +119,34 @@ export const PHOENIX_GLOBAL_CONFIG_ID: string = PHOENIX_GLOBAL_CONFIGURATION_ADD
 export const PLACE_MARKET_ORDER_DISCRIMINATOR: Uint8Array = DISCRIMINANTS.PLACE_MARKET_ORDER as Uint8Array;
 export const WITHDRAW_FUNDS_DISCRIMINATOR: Uint8Array = DISCRIMINANTS.WITHDRAW_FUNDS as Uint8Array;
 
+/**
+ * PlaceMarketOrder instruction data for a market order, built and encoded by the SDK exactly as
+ * {@link buildMarketOrderTx} does (default packet fields). Used to pin the ticket package's
+ * SDK-free decoder to the real encoding.
+ */
+export function placeMarketOrderData(params: {
+  side: OrderSide;
+  baseUnits: number | string;
+  priceLimitUsd: number;
+  tickSize: number;
+  baseLotsDecimals: number;
+}): { data: Uint8Array; priceInTicks: bigint; numBaseLots: bigint } {
+  const packet = buildMarketOrderPacketFromMarketParams(
+    {
+      side: params.side === "long" ? Side.Bid : Side.Ask,
+      baseUnits: params.baseUnits,
+      priceLimitUsd: params.priceLimitUsd,
+    },
+    { tickSize: params.tickSize, baseLotsDecimals: params.baseLotsDecimals },
+  );
+  if (packet.priceInTicks === null) throw invalid("price limit is required");
+  return {
+    data: new Uint8Array(getPlaceMarketOrderEncoder().encode(packet)),
+    priceInTicks: packet.priceInTicks,
+    numBaseLots: packet.numBaseLots,
+  };
+}
+
 /** The trader account (PDA) an order for `authority` writes to: pda index 0, subaccount 0. */
 export async function traderAccountFor(
   authority: string,
@@ -152,6 +182,13 @@ export interface MarketOrderSummary {
   markFetchedAt: string;
   /** On-chain price limit, snapped to the tick grid inside the slippage bound. */
   worstPriceUsd: number;
+  /** The same price limit as encoded in the order packet, in ticks (decimal string). */
+  priceInTicks: string;
+  /** Market unit params, so a client can turn ticks/lots back into USD/units and check them. */
+  tickSize: number;
+  baseLotsDecimals: number;
+  /** Phoenix market (orderbook) account the order trades on; checked in the tx bytes. */
+  marketAccount: string;
   maxSlippageBps: number;
   /** baseUnits × mark; the fill is within maxSlippageBps of it. */
   notionalUsd: number;
@@ -491,6 +528,7 @@ export async function buildOrderWith(
     if (orderPacket.priceInTicks === null || orderPacket.numBaseLots !== baseLots) {
       throw new PhoenixOrderError("order-build-failed", { cause: "packet does not match the request" });
     }
+    const marketAccount = String(market.marketPubkey);
 
     // The fee shown must be the fee charged: decode what was built and compare.
     const routing = orderRouting(ix, client.pda.getProgramAddress());
@@ -541,6 +579,10 @@ export async function buildOrderWith(
         markPriceUsd: mark.markPrice,
         markFetchedAt: mark.fetchedAt,
         worstPriceUsd: worst,
+        priceInTicks: orderPacket.priceInTicks.toString(),
+        tickSize: Number(market.tickSize),
+        baseLotsDecimals: market.baseLotsDecimals,
+        marketAccount,
         maxSlippageBps: input.maxSlippageBps,
         notionalUsd: baseUnits * mark.markPrice,
         takerFeeRate,

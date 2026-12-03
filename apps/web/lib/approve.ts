@@ -25,6 +25,8 @@ export interface ApproveInput {
   formMatches: boolean;
   hasAccount: boolean;
   busy: boolean;
+  /** An earlier order for this wallet is sent or unknown and not yet resolved or dismissed. */
+  pendingOrder?: boolean;
   nowMs: number;
 }
 
@@ -40,6 +42,12 @@ export function approveAction(p: ApproveInput): ApproveAction {
   const t = p.ticket;
   if (!p.hasAccount) return { kind: "disabled", why: "Connect a wallet first." };
   if (p.busy) return { kind: "disabled", why: "Working…" };
+  if (p.pendingOrder) {
+    return {
+      kind: "disabled",
+      why: "An earlier order for this wallet is still pending; wait for it to resolve or dismiss it.",
+    };
+  }
   if (!t?.quote || !p.summary) return { kind: "disabled", why: "Get a quote first." };
   if (!p.formMatches) return { kind: "disabled", why: "The order changed; get a new quote first." };
   switch (t.state) {
