@@ -15,6 +15,11 @@ import { encodeBase58 } from "./base58.js";
  * - the Phoenix instruction is a PlaceMarketOrder (IOC packet): its discriminator, its fixed
  *   accounts (program, log authority, global config, the wallet as signer) and its trader account,
  *   which must be the wallet's own trader PDA (index 0, subaccount 0), supplied by the caller;
+ * - the order packet itself, fully decoded with no short or trailing bytes: side, base lots, price
+ *   limit in ticks and the market (orderbook) account must equal the ticket's, the order must fill
+ *   in full or not at all, and every other field must be the SDK's default (no expiry slot, no
+ *   client id, no flags, no quote-lot cap), so nothing the user did not see can ride in the packet;
+ * - the recent blockhash (the transaction's on-chain expiry) equals the ticket's, when given.
  * - no writable account except the fee payer and the order's own writable accounts.
  * Flight-routed orders are not accepted here yet (the route builds direct Phoenix orders only).
  */
@@ -47,6 +52,8 @@ export type TxCheckCode =
   | "compute-budget"
   | "order-instruction"
   | "trader-account"
+  | "order-params"
+  | "blockhash"
   | "writable-accounts";
 
 const MESSAGES: Record<TxCheckCode, string> = {
@@ -60,6 +67,8 @@ const MESSAGES: Record<TxCheckCode, string> = {
   "compute-budget": "The compute-budget instruction is not a plain compute-unit limit.",
   "order-instruction": "The Phoenix instruction is not a plain market order.",
   "trader-account": "The order does not trade from your own Phoenix trader account.",
+  "order-params": "The order in the transaction differs from the ticket (market, side, size or price limit).",
+  blockhash: "The transaction's blockhash differs from the ticket's.",
   "writable-accounts": "The transaction writes to accounts the Phoenix order does not use.",
 };
 
@@ -72,6 +81,17 @@ export class TxCheckError extends Error {
   }
 }
 
+/** What the order packet must say: the ticket the user is looking at. */
+export interface ExpectedMarketOrder {
+  side: "long" | "short";
+  /** Exact size in base lots (decimal integer string or bigint). */
+  baseLots: string | bigint;
+  /** Exact price limit in ticks (decimal integer string or bigint). */
+  priceInTicks: string | bigint;
+  /** Phoenix market (orderbook) account; the second-to-last account of the instruction. */
+  marketAccount: string;
+}
+
 export interface OrderTxExpectation {
   /** The connected wallet; must be the only signer and the fee payer. */
   feePayer: string;
@@ -79,6 +99,10 @@ export interface OrderTxExpectation {
   traderAccount: string;
   /** Phoenix program id; defaults to {@link PHOENIX_PROGRAM}. */
   phoenixProgramId?: string;
+  /** The order the packet must encode. */
+  order: ExpectedMarketOrder;
+  /** The ticket's blockhash; checked when given. */
+  recentBlockhash?: string;
 }
 
 export interface VerifiedOrderTx {
@@ -136,6 +160,115 @@ class Reader {
     const out = this.b.subarray(this.o, this.o + n);
     this.o += n;
     return out;
+  }
+}
+
+/**
+ * The IOC order packet, as `@ellipsis-labs/rise` 0.11.1 encodes it (getPlaceMarketOrderEncoder:
+ * discriminator, tag 2, then getImmediateOrCancelOrderPacketEncoder): side u8, priceInTicks
+ * Option<u64>, numBaseLots u64, numQuoteLots Option<u64>, minBaseLotsToFill u64,
+ * minQuoteLotsToFill u64, selfTradeBehavior u8, matchLimit Option<u64>, clientOrderId u128,
+ * lastValidSlot Option<u64>, orderFlags u8, cancelExisting bool. Options are a u8 tag (0 none,
+ * 1 some) then the value; integers little-endian. A test round-trips the SDK's own encoder.
+ */
+export interface DecodedMarketOrder {
+  side: "long" | "short";
+  priceInTicks: bigint | null;
+  numBaseLots: bigint;
+  numQuoteLots: bigint | null;
+  minBaseLotsToFill: bigint;
+  minQuoteLotsToFill: bigint;
+  selfTradeBehavior: number;
+  matchLimit: bigint | null;
+  clientOrderId: bigint;
+  lastValidSlot: bigint | null;
+  orderFlags: number;
+  cancelExisting: boolean;
+}
+
+/** Decode PlaceMarketOrder instruction data; throws "order-instruction" on any other shape. */
+export function decodeMarketOrderData(data: Uint8Array): DecodedMarketOrder {
+  const bad = () => new TxCheckError("order-instruction");
+  let o = 0;
+  const need = (n: number) => {
+    if (o + n > data.length) throw bad();
+  };
+  const u8 = () => {
+    need(1);
+    return data[o++] as number;
+  };
+  const u64 = () => {
+    need(8);
+    let v = 0n;
+    for (let i = 7; i >= 0; i--) v = (v << 8n) | BigInt(data[o + i] as number);
+    o += 8;
+    return v;
+  };
+  const opt = () => {
+    const tag = u8();
+    if (tag === 0) return null;
+    if (tag !== 1) throw bad();
+    return u64();
+  };
+  const bool = () => {
+    const b = u8();
+    if (b > 1) throw bad();
+    return b === 1;
+  };
+  for (const b of PLACE_MARKET_ORDER_DISCRIMINATOR) if (u8() !== b) throw bad();
+  if (u8() !== IOC_PACKET_TAG) throw bad();
+  const sideByte = u8();
+  if (sideByte > 1) throw bad();
+  const out: DecodedMarketOrder = {
+    side: sideByte === 0 ? "long" : "short",
+    priceInTicks: opt(),
+    numBaseLots: u64(),
+    numQuoteLots: opt(),
+    minBaseLotsToFill: u64(),
+    minQuoteLotsToFill: u64(),
+    selfTradeBehavior: u8(),
+    matchLimit: opt(),
+    clientOrderId: (() => {
+      const lo = u64();
+      return (u64() << 64n) | lo;
+    })(),
+    lastValidSlot: opt(),
+    orderFlags: u8(),
+    cancelExisting: bool(),
+  };
+  if (o !== data.length) throw bad();
+  return out;
+}
+
+const toLots = (v: string | bigint): bigint | null => {
+  if (typeof v === "bigint") return v;
+  return typeof v === "string" && /^\d{1,20}$/.test(v) ? BigInt(v) : null;
+};
+
+/** Throws "order-params" unless the decoded packet is exactly the expected plain IOC order. */
+function checkOrderParams(d: DecodedMarketOrder, e: ExpectedMarketOrder): void {
+  const lots = toLots(e.baseLots);
+  const ticks = toLots(e.priceInTicks);
+  if (
+    lots === null ||
+    ticks === null ||
+    lots <= 0n ||
+    ticks <= 0n ||
+    d.side !== e.side ||
+    d.numBaseLots !== lots ||
+    d.priceInTicks !== ticks ||
+    // Fill in full within the price limit or not at all; no other caps, ids, expiry slots or flags.
+    d.minBaseLotsToFill !== lots ||
+    d.numQuoteLots !== null ||
+    d.minQuoteLotsToFill !== 1n ||
+    d.selfTradeBehavior !== 0 ||
+    d.matchLimit !== null ||
+    d.clientOrderId !== 0n ||
+    d.lastValidSlot !== null ||
+    d.orderFlags !== 0 ||
+    d.cancelExisting
+  ) {
+    throw new TxCheckError("order-params");
   }
 }
 
@@ -198,16 +331,13 @@ export function verifyOrderTx(txBase64: string, expected: OrderTxExpectation): V
     throw new TxCheckError("compute-budget");
   }
 
-  // The order instruction itself: market-order discriminator + IOC packet, fixed account layout,
-  // and the wallet's own trader account.
-  const d = order.data;
-  if (
-    d.length <= PLACE_MARKET_ORDER_DISCRIMINATOR.length ||
-    PLACE_MARKET_ORDER_DISCRIMINATOR.some((b, i) => d[i] !== b) ||
-    d[PLACE_MARKET_ORDER_DISCRIMINATOR.length] !== IOC_PACKET_TAG
-  ) {
-    throw new TxCheckError("order-instruction");
+  if (expected.recentBlockhash !== undefined && recentBlockhash !== expected.recentBlockhash) {
+    throw new TxCheckError("blockhash");
   }
+
+  // The order instruction itself: a fully decoded IOC market order, fixed account layout, the
+  // wallet's own trader account and the ticket's market, side, size and price limit.
+  const decoded = decodeMarketOrderData(order.data);
   const acc = order.accounts;
   const key = (i: number) => keys[acc[i] as number];
   if (
@@ -220,6 +350,9 @@ export function verifyOrderTx(txBase64: string, expected: OrderTxExpectation): V
     throw new TxCheckError("order-instruction");
   }
   if (key(4) !== expected.traderAccount) throw new TxCheckError("trader-account");
+  // Orderbook then spline collection close the account list (after the variable-length arenas).
+  if (key(acc.length - 2) !== expected.order.marketAccount) throw new TxCheckError("order-params");
+  checkOrderParams(decoded, expected.order);
 
   const isWritable = (i: number) =>
     i < numRequired ? i < numRequired - numReadonlySigned : i < numKeys - numReadonlyUnsigned;

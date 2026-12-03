@@ -1,7 +1,9 @@
 import {
   checkQuoteLimits,
   DEFAULT_TICKET_LIMITS,
+  expectedOrderFromSummary,
   isPublicKey,
+  type OrderTxExpectation,
   type TicketLimits,
   TxCheckError,
 } from "@edge-desk/ticket";
@@ -26,6 +28,7 @@ import { RpcError, type SimulationResult } from "./solana-rpc";
 
 export type TicketRouteErrorCode =
   | "invalid-json"
+  | "aborted-body"
   | "invalid-input"
   | "invalid-authority"
   | "over-limit"
@@ -63,10 +66,12 @@ export interface TicketRouteDeps {
   ) => Promise<{ order: UnsignedOrderTx; margin: MarginPreview }>;
   simulate: (txBase64: string) => Promise<SimulationResult>;
   /**
-   * Throws TxCheckError unless the bytes are exactly the accepted order shape (verifyOrderTx),
-   * including the trader account, which the server re-derives and compares with `traderAccount`.
+   * Throws TxCheckError unless the bytes are exactly the accepted order shape (verifyOrderTx):
+   * fee payer, the decoded order (market, side, lots, tick price limit) and blockhash from
+   * `expected`. `expected.traderAccount` is the summary's claim; the server re-derives the trader
+   * PDA and compares it with both the claim and the bytes.
    */
-  verify: (txBase64: string, feePayer: string, traderAccount: string) => unknown;
+  verify: (txBase64: string, expected: OrderTxExpectation) => unknown;
   limits: TicketLimits;
   timeoutMs: number;
 }
@@ -189,9 +194,21 @@ export async function handleTicketRequest(rawBody: string, deps: TicketRouteDeps
   );
   if (over) return fail(422, "over-limit", over.message);
 
-  // The bytes themselves: v0, one empty signature, paid by the caller, ComputeBudget + Phoenix only.
+  // The summary against the request, then the bytes against the summary: v0, one empty
+  // signature, paid by the caller, ComputeBudget + Phoenix only, and the order the user asked for.
   try {
-    await deps.verify(txBase64, input.authority, summary.traderAccount);
+    const expected = expectedOrderFromSummary(summary, {
+      symbol: input.symbol,
+      side: input.side,
+      baseUnits: Number(baseUnits),
+      maxSlippageBps: input.maxSlippageBps,
+    });
+    await deps.verify(txBase64, {
+      feePayer: input.authority,
+      traderAccount: summary.traderAccount,
+      order: expected.order,
+      recentBlockhash: expected.recentBlockhash,
+    });
   } catch (err) {
     console.warn(`ticket/phoenix: tx check ${err instanceof TxCheckError ? err.code : "error"}`);
     return fail(500, "unsafe-transaction", "The built transaction failed its safety check.");
