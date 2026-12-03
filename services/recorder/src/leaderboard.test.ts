@@ -42,6 +42,10 @@ const row = (authority: string, verdict: Row["verdict"], percentile: number | nu
   verdict,
   openPositions: 0,
   capped: false,
+  makerShare: null,
+  makerHeavy: false,
+  takerFeeRate: null,
+  controlFeeBps: 3.5,
 });
 
 describe("sortRows", () => {
@@ -150,5 +154,89 @@ describe("scoreOne maker-heavy and fee", () => {
     const p = { fromMs: 0, toMs: 1000, sims: 5, seed: 1, minTrades: 15 };
     expect((await scoreOne("A", deps(true), p)).makerHeavy).toBe(true);
     expect((await scoreOne("A", deps(false), p)).makerHeavy).toBe(false);
+  });
+});
+
+describe("control fee", () => {
+  // 30 free round trips plus 5 tiny open taker fills (other symbol) that set the measured rate only.
+  const trips = (rate: number) => [
+    ...Array.from({ length: 30 }, (_, i) => [
+      venueFill({
+        ts: 1000 + i * 2000,
+        side: "buy",
+        baseQty: 1,
+        priceUsd: 100,
+        feeUsd: 0,
+        maker: true,
+        isLiquidation: false,
+        tradeId: `b${i}`,
+      }),
+      venueFill({
+        ts: 2000 + i * 2000,
+        side: "sell",
+        baseQty: 1,
+        priceUsd: 100.5,
+        feeUsd: 0,
+        maker: true,
+        isLiquidation: false,
+        tradeId: `s${i}`,
+      }),
+    ]).flat(),
+    ...Array.from({ length: 5 }, (_, i) =>
+      venueFill({
+        ts: 500 + i,
+        symbol: "ETH",
+        side: "buy",
+        baseQty: 0.01,
+        priceUsd: 100,
+        feeUsd: rate,
+        maker: false,
+        isLiquidation: false,
+        tradeId: `x${i}`,
+      }),
+    ),
+  ];
+  const run = (rate: number) =>
+    scoreOne(
+      "A",
+      {
+        fills: async () => ({ fills: trips(rate), complete: true, oldestTs: 1, pages: 1 }),
+        openCount: async () => 0,
+        priceAt: (_s, ts) => 100 + ((ts / 1000) % 7),
+      },
+      { fromMs: 0, toMs: 100_000, sims: 200, seed: 1, minTrades: 15 },
+    );
+  it("passes the measured fee to the control", async () => {
+    const hi = await run(0.01);
+    const lo = await run(0.0004);
+    expect(hi.controlFeeBps).toBeCloseTo((hi.takerFeeRate as number) * 1e4);
+    expect(hi.controlFeeBps).toBeGreaterThan(lo.controlFeeBps);
+    expect(hi.percentile).not.toBe(lo.percentile);
+  });
+  it("floors a zero measured fee at the published rate", async () => {
+    const zero = await run(0);
+    expect(zero.takerFeeRate).toBe(0);
+    expect(zero.controlFeeBps).toBeCloseTo(3.5);
+  });
+  it("treats makerShare exactly 0.5 as maker-heavy", async () => {
+    const r = await scoreOne(
+      "A",
+      {
+        fills: async () => ({
+          fills: [
+            venueFill({ maker: true, baseQty: 1, priceUsd: 100 }),
+            venueFill({ maker: false, baseQty: 1, priceUsd: 100 }),
+          ],
+          complete: true,
+          oldestTs: 1,
+          pages: 1,
+        }),
+        openCount: async () => 0,
+        priceAt: () => 1,
+      },
+      { fromMs: 0, toMs: 1000, sims: 5, seed: 1, minTrades: 15 },
+    );
+    expect(r.makerShare).toBe(0.5);
+    expect(r.makerHeavy).toBe(true);
   });
 });
