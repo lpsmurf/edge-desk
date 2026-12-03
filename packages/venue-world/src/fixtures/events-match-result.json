@@ -1,0 +1,197 @@
+{
+  "events": [
+    {
+      "ticker": "WXFIFAWCM26-26JUL12ARGSUI",
+      "seriesTicker": "WXFIFAWCM26",
+      "title": "Argentina vs. Switzerland",
+      "subtitle": "",
+      "imageUrl": null,
+      "strikeDate": 1784505600,
+      "strikePeriod": null,
+      "competition": null,
+      "competitionScope": null,
+      "openInterest": 0,
+      "volume": 0,
+      "volume24h": 0,
+      "liquidity": null,
+      "settlementSources": [
+        {
+          "name": "FIFA",
+          "url": null
+        }
+      ],
+      "markets": [
+        {
+          "ticker": "WXFIFAWCM26-26JUL12ARGSUI-ARG",
+          "eventTicker": "WXFIFAWCM26-26JUL12ARGSUI",
+          "marketType": "binary",
+          "title": "",
+          "subtitle": "",
+          "yesSubTitle": "Argentina",
+          "noSubTitle": "Not Argentina",
+          "imageUrl": null,
+          "openTime": 1783900000,
+          "closeTime": 1784520000,
+          "expirationTime": 1784520000,
+          "status": "active",
+          "result": "",
+          "disputeWindowSeconds": 0,
+          "closedAt": null,
+          "volume": 0,
+          "openInterest": 0,
+          "yesBid": "0.55",
+          "yesAsk": null,
+          "noBid": null,
+          "noAsk": null,
+          "canCloseEarly": false,
+          "earlyCloseCondition": null,
+          "fractionalTradingEnabled": true,
+          "marketKind": null,
+          "line": null,
+          "side": null,
+          "subject": null,
+          "rulesPrimary": {
+            "template": "Resolves YES if the close price is at or above the open price.",
+            "tokens": {}
+          },
+          "rulesSecondary": {
+            "template": "",
+            "tokens": {}
+          },
+          "accounts": {
+            "CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH": {
+              "marketLedger": "LedgYesMintA",
+              "yesMint": "YesMintARGMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM",
+              "noMint": "NoMintARGMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM",
+              "isInitialized": true,
+              "redemptionStatus": "open",
+              "scalarOutcomePct": null
+            }
+          },
+          "metadata": {
+            "team": "ARG",
+            "league": "FIFA-WCM"
+          }
+        },
+        {
+          "ticker": "WXFIFAWCM26-26JUL12ARGSUI-SUI",
+          "eventTicker": "WXFIFAWCM26-26JUL12ARGSUI",
+          "marketType": "binary",
+          "title": "",
+          "subtitle": "",
+          "yesSubTitle": "Switzerland",
+          "noSubTitle": "Not Switzerland",
+          "imageUrl": null,
+          "openTime": 1783900000,
+          "closeTime": 1784520000,
+          "expirationTime": 1784520000,
+          "status": "active",
+          "result": "",
+          "disputeWindowSeconds": 0,
+          "closedAt": null,
+          "volume": 0,
+          "openInterest": 0,
+          "yesBid": null,
+          "yesAsk": null,
+          "noBid": null,
+          "noAsk": null,
+          "canCloseEarly": false,
+          "earlyCloseCondition": null,
+          "fractionalTradingEnabled": true,
+          "marketKind": null,
+          "line": null,
+          "side": null,
+          "subject": null,
+          "rulesPrimary": {
+            "template": "Resolves YES if the close price is at or above the open price.",
+            "tokens": {}
+          },
+          "rulesSecondary": {
+            "template": "",
+            "tokens": {}
+          },
+          "accounts": {
+            "CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH": {
+              "marketLedger": "LedgYesMintS",
+              "yesMint": "YesMintSUIMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM",
+              "noMint": "NoMintSUIMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM",
+              "isInitialized": true,
+              "redemptionStatus": "open",
+              "scalarOutcomePct": null
+            }
+          },
+          "metadata": {
+            "team": "SUI",
+            "league": "FIFA-WCM"
+          }
+        },
+        {
+          "ticker": "WXFIFAWCM26-26JUL12ARGSUI-DRAW",
+          "eventTicker": "WXFIFAWCM26-26JUL12ARGSUI",
+          "marketType": "binary",
+          "title": "",
+          "subtitle": "",
+          "yesSubTitle": "Draw",
+          "noSubTitle": "Not Draw",
+          "imageUrl": null,
+          "openTime": 1783900000,
+          "closeTime": 1784520000,
+          "expirationTime": 1784520000,
+          "status": "active",
+          "result": "",
+          "disputeWindowSeconds": 0,
+          "closedAt": null,
+          "volume": 0,
+          "openInterest": 0,
+          "yesBid": null,
+          "yesAsk": null,
+          "noBid": null,
+          "noAsk": null,
+          "canCloseEarly": false,
+          "earlyCloseCondition": null,
+          "fractionalTradingEnabled": true,
+          "marketKind": null,
+          "line": null,
+          "side": null,
+          "subject": null,
+          "rulesPrimary": {
+            "template": "Resolves YES if the close price is at or above the open price.",
+            "tokens": {}
+          },
+          "rulesSecondary": {
+            "template": "",
+            "tokens": {}
+          },
+          "accounts": {
+            "CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH": {
+              "marketLedger": "LedgYesMintD",
+              "yesMint": "YesMintDRAWMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM",
+              "noMint": "NoMintDRAWMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM",
+              "isInitialized": true,
+              "redemptionStatus": "open",
+              "scalarOutcomePct": null
+            }
+          },
+          "metadata": {
+            "team": "DRAW",
+            "league": "FIFA-WCM"
+          }
+        }
+      ],
+      "gameEventTicker": null,
+      "marketKind": null,
+      "mutuallyExclusive": true,
+      "category": "sports",
+      "tags": ["soccer", "fifa-world-cup"],
+      "metadata": {
+        "team_a_code": "ARG",
+        "team_b_code": "SUI",
+        "team_a_id": "43922",
+        "team_b_id": "43971",
+        "kickoff_time_ms": 1784505600000,
+        "fifa_id_match": "400021500"
+      }
+    }
+  ],
+  "cursor": null
+}

@@ -1,5 +1,33 @@
-import { describe, expect, it } from "vitest";
-import { normaliseCandle, normaliseMarketStats, normaliseTrade, toNumber } from "./client.js";
+import { describe, expect, it, vi } from "vitest";
+import {
+  createPhoenixReader,
+  normaliseCandle,
+  normaliseMarketStats,
+  normaliseTrade,
+  PhoenixParseError,
+  PhoenixRateLimitError,
+  PhoenixTimeoutError,
+  toNumber,
+  withDeadline,
+} from "./client.js";
+
+describe("withDeadline", () => {
+  it("rejects a never-resolving promise with PhoenixTimeoutError", async () => {
+    vi.useFakeTimers();
+    try {
+      const p = withDeadline(new Promise<never>(() => undefined), 5000, "stalled body");
+      const check = expect(p).rejects.toBeInstanceOf(PhoenixTimeoutError);
+      await vi.advanceTimersByTimeAsync(5000);
+      await check;
+      await expect(p).rejects.toThrow("phoenix: stalled body timed out after 5000 ms");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("passes through a value that arrives in time", async () => {
+    await expect(withDeadline(Promise.resolve(7), 50, "x")).resolves.toBe(7);
+  });
+});
 
 describe("toNumber", () => {
   it("accepts number, string and bigint", () => {
@@ -34,13 +62,17 @@ describe("normaliseMarketStats", () => {
 
 describe("normaliseCandle", () => {
   it("maps fields", () => {
-    expect(normaliseCandle({ time: 1, open: "2", high: 3, low: 1n, close: 2.5 })).toEqual({
+    expect(normaliseCandle({ time: 1, open: "2", high: 3, low: 1n, close: 2.5, isFinal: true })).toEqual({
       t: 1,
       o: 2,
       h: 3,
       l: 1,
       c: 2.5,
+      isFinal: true,
     });
+  });
+  it("treats a missing isFinal flag as not final", () => {
+    expect(normaliseCandle({ time: 1, open: 1, high: 1, low: 1, close: 1 }).isFinal).toBe(false);
   });
 });
 
@@ -60,5 +92,114 @@ describe("normaliseTrade", () => {
     expect(t.price).toBe(72.1);
     expect(t.baseLotsDelta).toBe(-5);
     expect(t.symbol).toBe("SOL");
+  });
+});
+
+describe("bad prices", () => {
+  const stats = { mark_price: 1, oracle_price: 1, current_funding_rate: 0, timestamp_ms: 1 };
+  it("rejects a zero or negative mark with a typed parse error", () => {
+    expect(() => normaliseMarketStats({ ...stats, mark_price: 0 }, "SOL")).toThrow(PhoenixParseError);
+    expect(() => normaliseMarketStats({ ...stats, mark_price: "-1" }, "SOL")).toThrow(
+      /mark_price must be > 0/,
+    );
+  });
+  it("rejects a zero candle close", () => {
+    expect(() => normaliseCandle({ time: 1, open: 1, high: 1, low: 1, close: 0, isFinal: true })).toThrow(
+      PhoenixParseError,
+    );
+  });
+});
+
+describe("createPhoenixReader deadline", () => {
+  it("aborts the request when the body never arrives", async () => {
+    let aborted = 0;
+    const fetchImpl = (async (_url: string, init?: RequestInit) => {
+      init?.signal?.addEventListener("abort", () => aborted++);
+      return new Response(new ReadableStream({ start() {} }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const reader = createPhoenixReader({ fetchImpl, timeoutMs: 50 });
+    await expect(reader.getMarketSnapshot("SOL")).rejects.toBeInstanceOf(PhoenixTimeoutError);
+    expect(aborted).toBe(1);
+  });
+  it("aborts when the caller's signal aborts", async () => {
+    let aborted = 0;
+    const fetchImpl = (async (_url: string, init?: RequestInit) => {
+      init?.signal?.addEventListener("abort", () => aborted++);
+      return new Response(new ReadableStream({ start() {} }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const reader = createPhoenixReader({ fetchImpl });
+    const ctrl = new AbortController();
+    const p = reader.getRecentCandles("SOL", "1m", 10, { signal: ctrl.signal });
+    ctrl.abort(new Error("stop"));
+    await expect(p).rejects.toThrow("stop");
+    expect(aborted).toBe(1);
+  });
+});
+
+describe("createPhoenixReader 429 handling", () => {
+  const statsBody = {
+    symbol: "SOL",
+    timestamp_ms: 1796238413000,
+    mark_price: 72,
+    oracle_price: 72,
+    prev_day_mark_price: 70,
+    open_interest: 0,
+    day_volume_usd: 0,
+    day_volume_base: 0,
+    current_funding_rate: 0,
+    eight_hour_funding_rate: 0,
+    annualized_funding_rate: 0,
+  };
+  const fake = (statuses: { status: number; retryAfter?: string }[]) => {
+    const seen: { headers: Headers }[] = [];
+    const fetchImpl = (async (_url: string, init?: RequestInit) => {
+      seen.push({ headers: new Headers(init?.headers) });
+      const next = statuses[Math.min(seen.length - 1, statuses.length - 1)] ?? { status: 200 };
+      if (next.status === 200) return new Response(JSON.stringify(statsBody), { status: 200 });
+      return new Response("slow down", {
+        status: next.status,
+        headers: next.retryAfter === undefined ? {} : { "retry-after": next.retryAfter },
+      });
+    }) as unknown as typeof fetch;
+    return { seen, fetchImpl };
+  };
+
+  it("retries a 429 then succeeds, sending the SDK identity header", async () => {
+    const { seen, fetchImpl } = fake([{ status: 429, retryAfter: "0" }, { status: 200 }]);
+    const snap = await createPhoenixReader({ fetchImpl }).getMarketSnapshot("SOL");
+    expect(snap.markPrice).toBe(72);
+    expect(seen).toHaveLength(2);
+    expect(seen[0]?.headers.get("x-phoenix-client")).toBe(
+      "language=typescript;sdk=@ellipsis-labs/rise;version=0.11.1",
+    );
+  });
+
+  it("falls back to 300 ms when Retry-After is missing", async () => {
+    const { seen, fetchImpl } = fake([{ status: 429 }, { status: 200 }]);
+    const started = Date.now();
+    await createPhoenixReader({ fetchImpl }).getMarketSnapshot("SOL");
+    expect(Date.now() - started).toBeGreaterThanOrEqual(290);
+    expect(seen).toHaveLength(2);
+  });
+
+  it("gives up after two retries", async () => {
+    const { seen, fetchImpl } = fake([{ status: 429, retryAfter: "0" }]);
+    await expect(createPhoenixReader({ fetchImpl }).getMarketSnapshot("SOL")).rejects.toBeInstanceOf(
+      PhoenixRateLimitError,
+    );
+    expect(seen).toHaveLength(3);
+  });
+
+  it("fails fast when Retry-After passes the deadline, and the shared cooldown blocks the next call", async () => {
+    const { seen, fetchImpl } = fake([{ status: 429, retryAfter: "10" }, { status: 200 }]);
+    const reader = createPhoenixReader({ fetchImpl });
+    const started = Date.now();
+    await expect(reader.getMarketSnapshot("SOL", { deadlineAt: Date.now() + 1_000 })).rejects.toThrow(
+      /exceeds the deadline/,
+    );
+    expect(Date.now() - started).toBeLessThan(500);
+    // Same reader, concurrent/next call: waits for the cooldown, which is past its deadline too.
+    await expect(reader.getMarketSnapshot("SOL")).rejects.toBeInstanceOf(PhoenixRateLimitError);
+    expect(seen).toHaveLength(1);
   });
 });

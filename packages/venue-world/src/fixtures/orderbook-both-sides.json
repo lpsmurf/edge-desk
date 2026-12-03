@@ -1,0 +1,21 @@
+{
+  "yesMint": "YesMintBTC60AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+  "noMint": "NoMintBTC60AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+  "status": "active",
+  "yes": {
+    "ts": 1796238900,
+    "slotId": 421000123,
+    "bid": 0.51,
+    "ask": 0.53,
+    "bidQty": 120.5,
+    "askQty": 80
+  },
+  "no": {
+    "ts": 1796238900,
+    "slotId": 421000123,
+    "bid": 0.47,
+    "ask": 0.49,
+    "bidQty": 90,
+    "askQty": 150.25
+  }
+}

@@ -33,6 +33,8 @@ export interface Candle {
   h: number;
   l: number;
   c: number;
+  /** True once the candle bucket is closed; false for the still-forming bar */
+  isFinal: boolean;
 }
 
 export interface TraderTrade {
@@ -49,11 +51,31 @@ export interface TraderTrade {
   tradeType: string;
 }
 
+/** Per-call options: aborting `signal` cancels the request, body read included. */
+export interface ReadOptions {
+  signal?: AbortSignal;
+  /** Caller's overall deadline (epoch ms); a 429 wait that would pass it fails fast instead. */
+  deadlineAt?: number;
+}
+
 export interface PhoenixReader {
-  getMarketSnapshot(symbol: string): Promise<MarketSnapshot>;
-  getRecentCandles(symbol: string, interval: CandleInterval, limit: number): Promise<Candle[]>;
+  getMarketSnapshot(symbol: string, opts?: ReadOptions): Promise<MarketSnapshot>;
+  getRecentCandles(
+    symbol: string,
+    interval: CandleInterval,
+    limit: number,
+    opts?: ReadOptions,
+  ): Promise<Candle[]>;
   /** Public on-chain-derived history; no auth needed to read. */
-  getTraderTradeHistory(authority: string, limit?: number): Promise<TraderTrade[]>;
+  getTraderTradeHistory(authority: string, limit?: number, opts?: ReadOptions): Promise<TraderTrade[]>;
+}
+
+/** A Phoenix response field is missing, not numeric or out of range. */
+export class PhoenixParseError extends Error {
+  constructor(message: string) {
+    super(`phoenix: ${message}`);
+    this.name = "PhoenixParseError";
+  }
 }
 
 /** Coerce number | string | bigint to a finite number, or throw naming the field. */
@@ -62,8 +84,15 @@ export function toNumber(value: unknown, field: string): number {
   if (typeof value === "number") n = value;
   else if (typeof value === "bigint") n = Number(value);
   else if (typeof value === "string" && value.trim() !== "") n = Number(value);
-  else throw new Error(`phoenix: ${field} is missing or not numeric`);
-  if (!Number.isFinite(n)) throw new Error(`phoenix: ${field} is not finite`);
+  else throw new PhoenixParseError(`${field} is missing or not numeric`);
+  if (!Number.isFinite(n)) throw new PhoenixParseError(`${field} is not finite`);
+  return n;
+}
+
+/** Same as toNumber, but a price must be > 0: a zero mark or close would price garbage. */
+export function toPrice(value: unknown, field: string): number {
+  const n = toNumber(value, field);
+  if (n <= 0) throw new PhoenixParseError(`${field} must be > 0, got ${n}`);
   return n;
 }
 
@@ -78,8 +107,8 @@ export function normaliseMarketStats(
 ): MarketSnapshot {
   return {
     symbol,
-    markPrice: toNumber(raw.mark_price, "mark_price"),
-    indexPrice: toNumber(raw.oracle_price, "oracle_price"),
+    markPrice: toPrice(raw.mark_price, "mark_price"),
+    indexPrice: toPrice(raw.oracle_price, "oracle_price"),
     fundingRate: toNumber(raw.current_funding_rate, "current_funding_rate"),
     source: "phoenix",
     fetchedAt: new Date(toNumber(raw.timestamp_ms, "timestamp_ms")).toISOString(),
@@ -92,13 +121,16 @@ export function normaliseCandle(raw: {
   high: unknown;
   low: unknown;
   close: unknown;
+  isFinal?: unknown;
 }): Candle {
   return {
     t: toNumber(raw.time, "candle.time"),
-    o: toNumber(raw.open, "candle.open"),
-    h: toNumber(raw.high, "candle.high"),
-    l: toNumber(raw.low, "candle.low"),
-    c: toNumber(raw.close, "candle.close"),
+    o: toPrice(raw.open, "candle.open"),
+    h: toPrice(raw.high, "candle.high"),
+    l: toPrice(raw.low, "candle.low"),
+    c: toPrice(raw.close, "candle.close"),
+    // Missing flag is treated as not final so a forming bar is never trusted as closed.
+    isFinal: raw.isFinal === true,
   };
 }
 
@@ -126,33 +158,236 @@ export function normaliseTrade(raw: {
   };
 }
 
-export interface PhoenixReaderOptions {
-  apiUrl?: string;
+export const DEFAULT_TIMEOUT_MS = 5_000;
+
+/** A Phoenix read did not finish (headers and body) within its deadline. */
+export class PhoenixTimeoutError extends Error {
+  constructor(
+    readonly label: string,
+    readonly timeoutMs: number,
+  ) {
+    super(`phoenix: ${label} timed out after ${timeoutMs} ms`);
+    this.name = "PhoenixTimeoutError";
+  }
 }
 
-/** REST-only reader: no WebSocket, so nothing keeps the process alive. */
+/**
+ * Rejects with PhoenixTimeoutError if `promise` has not settled after `ms`, aborting `controller`
+ * (when given) so the underlying request is cancelled rather than abandoned. The timer is cleared on
+ * settle and never keeps the process alive.
+ */
+export function withDeadline<T>(
+  promise: Promise<T>,
+  ms: number,
+  label: string,
+  controller?: AbortController,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const err = new PhoenixTimeoutError(label, ms);
+      controller?.abort(err);
+      reject(err);
+    }, ms);
+    timer.unref?.();
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+/** Phoenix kept answering 429 (or asked us to wait past the deadline). */
+export class PhoenixRateLimitError extends Error {
+  constructor(
+    message: string,
+    readonly retryAfterMs: number | null,
+  ) {
+    super(`phoenix: ${message}`);
+    this.name = "PhoenixRateLimitError";
+  }
+}
+
+/** Retries after a 429, each waiting Retry-After or this fallback. */
+export const RATE_LIMIT_BACKOFF_MS = [300, 900];
+
+/** Same identity header the Rise SDK sends (static for the pinned SDK version 0.11.1). */
+const CLIENT_HEADER = { "X-Phoenix-Client": "language=typescript;sdk=@ellipsis-labs/rise;version=0.11.1" };
+
+/** Retry-After as ms (delta-seconds or HTTP date), null when absent or unreadable. */
+export function retryAfterMs(header: string | null, nowMs: number): number | null {
+  if (header === null || header.trim() === "") return null;
+  const sec = Number(header);
+  if (Number.isFinite(sec)) return Math.max(0, sec * 1000);
+  const at = Date.parse(header);
+  return Number.isNaN(at) ? null : Math.max(0, at - nowMs);
+}
+
+/** Sleep that rejects with the abort reason; clears its timer and listener on settle, never holds the process. */
+export function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  const reason = () => (signal?.reason instanceof Error ? signal.reason : new Error("aborted"));
+  if (signal?.aborted) return Promise.reject(reason());
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(reason());
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    timer.unref?.();
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/** Minimal transport the SDK sub-clients call; same contract as the SDK's HttpTransport. */
+interface Transport {
+  fetch(
+    method: string,
+    endpoint: string,
+    options?: { params?: unknown; headers?: Record<string, string> },
+    body?: unknown,
+  ): Promise<Response>;
+}
+
+type Markets = ReturnType<PhoenixHttpClient["markets"]>;
+type Candles = ReturnType<PhoenixHttpClient["candles"]>;
+type Trades = ReturnType<PhoenixHttpClient["trades"]>;
+
+function appendParams(url: URL, params: unknown): void {
+  if (params instanceof URLSearchParams) {
+    for (const [k, v] of params) url.searchParams.append(k, v);
+    return;
+  }
+  if (typeof params !== "object" || params === null) return;
+  for (const [k, v] of Object.entries(params)) {
+    if (v === null || v === undefined) continue;
+    if (Array.isArray(v)) for (const item of v) url.searchParams.append(k, String(item));
+    else url.searchParams.set(k, String(v));
+  }
+}
+
+export interface PhoenixReaderOptions {
+  apiUrl?: string;
+  /** Hard deadline per reader call, including body parsing. Default 5000 ms. */
+  timeoutMs?: number;
+  /** Injectable for tests; must honour `init.signal`. */
+  fetchImpl?: typeof fetch;
+}
+
+/**
+ * REST-only reader: no WebSocket, so nothing keeps the process alive.
+ * The SDK's own transport clears its timeout after headers and takes no AbortSignal, so we keep its
+ * endpoint and schema code (its sub-clients) but give them our transport: one AbortController per
+ * call covers fetch and body, aborted on timeout or when the caller's signal aborts.
+ */
 export function createPhoenixReader(options: PhoenixReaderOptions = {}): PhoenixReader {
-  const api = new PhoenixHttpClient({ apiUrl: options.apiUrl ?? "https://perp-api.phoenix.trade" });
+  const apiUrl = (options.apiUrl ?? "https://perp-api.phoenix.trade").replace(/\/+$/, "");
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const fetchImpl = options.fetchImpl ?? fetch;
+  // Only used to reach the sub-client classes, which the package does not export.
+  const sdk = new PhoenixHttpClient({ apiUrl });
+  const MarketsClient = sdk.markets().constructor as new (t: Transport) => Markets;
+  const CandlesClient = sdk.candles().constructor as new (t: Transport) => Candles;
+  const TradesClient = sdk.trades().constructor as new (t: Transport) => Trades;
+  /** Shared by every call of this reader: after a 429 nobody hits Phoenix until it has passed. */
+  let cooldownUntil = 0;
+
+  /** One request with bounded, abort-aware 429 handling (GET only, max RATE_LIMIT_BACKOFF_MS.length retries). */
+  async function send(
+    url: string,
+    init: RequestInit,
+    signal: AbortSignal,
+    deadlineAt: number,
+  ): Promise<Response> {
+    for (let attempt = 0; ; attempt++) {
+      const wait = cooldownUntil - Date.now();
+      if (wait > 0) {
+        if (Date.now() + wait > deadlineAt) {
+          throw new PhoenixRateLimitError(`rate-limit cooldown of ${wait} ms exceeds the deadline`, wait);
+        }
+        await abortableSleep(wait, signal);
+      }
+      const res = await fetchImpl(url, { ...init, signal });
+      const fallback = RATE_LIMIT_BACKOFF_MS[attempt];
+      if (res.status !== 429 || init.method !== "GET") return res;
+      await res.body?.cancel().catch(() => undefined);
+      const asked = retryAfterMs(res.headers.get("retry-after"), Date.now());
+      if (fallback === undefined) {
+        throw new PhoenixRateLimitError(`HTTP 429 after ${attempt} retries`, asked);
+      }
+      const delay = asked ?? fallback;
+      cooldownUntil = Math.max(cooldownUntil, Date.now() + delay);
+      if (Date.now() + delay > deadlineAt) {
+        throw new PhoenixRateLimitError(`HTTP 429, Retry-After ${delay} ms exceeds the deadline`, delay);
+      }
+    }
+  }
+
+  async function call<T>(
+    label: string,
+    opts: ReadOptions | undefined,
+    run: (t: Transport) => Promise<T>,
+  ): Promise<T> {
+    const outer = opts?.signal;
+    if (outer?.aborted)
+      throw outer.reason instanceof Error ? outer.reason : new Error(`phoenix: ${label} aborted`);
+    const controller = new AbortController();
+    const onAbort = () => controller.abort(outer?.reason);
+    outer?.addEventListener("abort", onAbort, { once: true });
+    const deadlineAt = Math.min(Date.now() + timeoutMs, opts?.deadlineAt ?? Number.POSITIVE_INFINITY);
+    const transport: Transport = {
+      fetch(method, endpoint, reqOpts, body) {
+        const url = new URL(`${apiUrl}${endpoint}`);
+        appendParams(url, reqOpts?.params);
+        return send(
+          url.toString(),
+          {
+            method: method.toUpperCase(),
+            headers: { accept: "application/json", ...CLIENT_HEADER, ...reqOpts?.headers },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          },
+          controller.signal,
+          deadlineAt,
+        );
+      },
+    };
+    // A transport that ignores the signal still cannot hang us: the race rejects on abort.
+    const aborted = new Promise<never>((_, reject) => {
+      controller.signal.addEventListener("abort", () => {
+        const r = controller.signal.reason;
+        reject(r instanceof Error ? r : new Error(`phoenix: ${label} aborted`));
+      });
+    });
+    aborted.catch(() => undefined);
+    try {
+      return await withDeadline(Promise.race([run(transport), aborted]), timeoutMs, label, controller);
+    } finally {
+      outer?.removeEventListener("abort", onAbort);
+    }
+  }
 
   return {
-    async getMarketSnapshot(symbol) {
-      const stats = await api.markets().getLatestMarketStats(symbol);
-      return normaliseMarketStats(stats, symbol);
+    getMarketSnapshot(symbol, opts) {
+      return call(`market stats ${symbol}`, opts, async (t) =>
+        normaliseMarketStats(await new MarketsClient(t).getLatestMarketStats(symbol), symbol),
+      );
     },
-    async getRecentCandles(symbol, interval, limit) {
+    getRecentCandles(symbol, interval, limit, opts) {
       const step = INTERVAL_MS[interval];
       const to = Date.now() + step;
-      const res = await api.candles().getCandlesV2(symbol, {
-        timeframe: interval,
-        from: to - step * (limit + 1),
-        to,
-        limit: limit + 1,
+      return call(`candles ${symbol} ${interval}`, opts, async (t) => {
+        const res = await new CandlesClient(t).getCandlesV2(symbol, {
+          timeframe: interval,
+          from: to - step * (limit + 1),
+          to,
+          limit: limit + 1,
+        });
+        return res.bars.slice(-limit).map(normaliseCandle);
       });
-      return res.bars.slice(-limit).map(normaliseCandle);
     },
-    async getTraderTradeHistory(authority, limit = 50) {
-      const res = await api.trades().getTraderTradesHistory(authority, { limit });
-      return res.data.map(normaliseTrade);
+    getTraderTradeHistory(authority, limit = 50, opts) {
+      return call("trader trade history", opts, async (t) =>
+        (await new TradesClient(t).getTraderTradesHistory(authority, { limit })).data.map(normaliseTrade),
+      );
     },
   };
 }
