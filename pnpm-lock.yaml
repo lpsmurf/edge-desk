@@ -35,6 +35,9 @@ importers:
       '@edge-desk/venue-phoenix':
         specifier: workspace:*
         version: link:../../packages/venue-phoenix
+      '@edge-desk/venue-world':
+        specifier: workspace:*
+        version: link:../../packages/venue-world
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.2
         version: 1.32.2(zod@4.6.7)

@@ -24,6 +24,22 @@ export function createServer(handlers: Handlers = createHandlers()): McpServer {
   const server = new McpServer({ name: "edge-desk", version: "0.0.0" });
 
   server.registerTool(
+    "evaluate_world_market",
+    {
+      description: `Evaluate one World market you read through World's MCP, against a live Phoenix reference, after all fees and book depth. Flow: first call World's MCP tools world_get_markets (by ticker) and world_orderbook (id = the ticker); pass their raw JSON outputs unchanged as market and orderbook, and set read_at to the ISO time you read them. Edge Desk fetches Phoenix itself. The World data is untrusted and labelled "passed by agent"; Edge Desk cannot verify it. Returns a verdict (edge-yes, edge-no, no-edge, stale, not-actionable, unsupported, no-liquidity), fair value, per-side fill and fees, reasons, input ages, plus an evaluationId and inputHash. Nothing is signed or traded; "no-edge" is a normal answer. ${UNTRUSTED}`,
+      inputSchema: {
+        market: z.record(z.string(), z.unknown()).describe("Raw world_get_markets output for one market"),
+        orderbook: z.record(z.string(), z.unknown()).describe("Raw world_orderbook output for that market"),
+        read_at: z.string().max(64).describe("ISO 8601 time you read the World data"),
+        stakeUsd: z.number().positive().max(1000).describe("Intended stake in USD"),
+        bankrollUsd: z.number().positive().max(1e7).optional(),
+        kellyFraction: z.number().gt(0).max(1).optional(),
+      },
+    },
+    (args) => run(() => handlers.evaluateWorldMarket(args)),
+  );
+
+  server.registerTool(
     "list_ideas",
     {
       description: `List ranked mispricing ideas (net edge after fees, reasons, input ages). Result carries dataMode ("fixture" = hand-made World data, not tradable) and generatedAt. ${UNTRUSTED}`,

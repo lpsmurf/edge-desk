@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // `edge` CLI over the same handlers as the MCP server. Read-only; never signs.
 import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { parseCliArgs } from "./cli-args.js";
-import { ideaRow } from "./format.js";
+import { evaluationText, ideaRow } from "./format.js";
 import { createHandlers } from "./handlers.js";
 import { openOrderInWallet } from "./handoff.js";
 
@@ -11,6 +12,11 @@ const USAGE = `usage: edge <command> [--json]
   explain <id>              inputs and fees for one idea
   ticket <id>               prepare a ticket (never signs)
   calibration               ledger report: calibration, paper entries, basis
+  evaluate --world-json <file|-> --stake <usd>
+                            evaluate one World market read through World's MCP. The JSON holds
+                            { market, orderbook, read_at } (raw world_get_markets / world_orderbook
+                            output) and may carry stakeUsd, bankrollUsd, kellyFraction. Phoenix is
+                            read live. Nothing is signed or traded.
   open <symbol> <long|short> <size> [--slippage 30] [--note "..."] [--print]
                             open a pre-filled Phoenix order in the web app (EDGE_DESK_URL,
                             default http://localhost:3055); you review and approve in Solflare.
@@ -60,6 +66,33 @@ async function main(argv: string[]): Promise<number> {
       const r = await h.prepareTicket({ id: arg });
       out(r, () => console.log(`${r.status}: ${"reason" in r ? r.reason : r.description}`));
       return r.status === "refused" ? 1 : 3;
+    }
+    case "evaluate": {
+      const file = values["world-json"];
+      if (!file) throw new Error("usage: edge evaluate --world-json <file|-> --stake <usd>");
+      const raw = JSON.parse(readFileSync(file === "-" ? 0 : file, "utf8")) as Record<string, unknown>;
+      const stake = values.stake === undefined ? raw.stakeUsd : Number(values.stake);
+      if (typeof stake !== "number" || !Number.isFinite(stake)) {
+        throw new Error("pass --stake <usd> (or stakeUsd in the JSON)");
+      }
+      const opt = (k: string) => (typeof raw[k] === "number" ? (raw[k] as number) : undefined);
+      const r = await h.evaluateWorldMarket({
+        market: raw.market,
+        orderbook: raw.orderbook,
+        read_at: typeof raw.read_at === "string" ? raw.read_at : "",
+        stakeUsd: stake,
+        bankrollUsd: opt("bankrollUsd"),
+        kellyFraction: opt("kellyFraction"),
+      });
+      out(r, () => {
+        if (!r.ok) return console.log(`refused: ${r.reason}`);
+        console.log(
+          `# ${r.snapshotSource}; evaluation ${r.evaluationId} (input hash ${r.inputHash.slice(0, 16)})`,
+        );
+        for (const line of evaluationText(r.evaluation)) console.log(line);
+        for (const n of r.notes) console.log(`# ${n}`);
+      });
+      return r.ok ? 0 : 1;
     }
     case "open": {
       const [, symbol, side, size] = positionals;

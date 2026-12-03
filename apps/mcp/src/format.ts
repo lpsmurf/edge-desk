@@ -1,5 +1,5 @@
 // Human-readable CLI rows. Pure, so they are unit-tested.
-import type { Idea } from "@edge-desk/core";
+import type { Evaluation, Idea, SideEval } from "@edge-desk/core";
 
 const fmt = (x: number | null) => (x === null ? "-" : x.toFixed(3));
 
@@ -19,4 +19,30 @@ export function ideaRow(i: Idea, nowMs: number): string {
     `phx ${inputAge(i, "phoenix", nowMs)}  world ${inputAge(i, "world", nowMs)}  ` +
     `${i.actionable ? "ACTIONABLE" : i.reason}${warn}`
   );
+}
+
+const usd = (x: number) => `$${x.toFixed(2)}`;
+
+function sideLines(name: string, s: SideEval | null): string[] {
+  if (s === null) return [`  ${name}: no ask`];
+  return [
+    `  ${name}: ${s.fill.contracts.toFixed(2)} contracts at avg ${s.price.toFixed(4)} (filled ${usd(s.fill.filledUsd)}, unfilled ${usd(s.fill.unfilledUsd)})`,
+    `        fees ${s.fees.total.toFixed(4)}/contract, net edge ${s.netEdgePerContract.toFixed(4)}/contract = ${usd(s.netEdgeUsd)}`,
+  ];
+}
+
+/** Human-readable evaluation: verdict, fair value, each side, reasons, inputs with source and age. */
+export function evaluationText(e: Evaluation): string[] {
+  const lines = [`${e.ticker}: ${e.verdict.toUpperCase()}`];
+  if (e.fair) lines.push(`fair YES ${e.fair.yes.toFixed(4)}  NO ${e.fair.no.toFixed(4)}  (${e.fair.method})`);
+  lines.push("sides:", ...sideLines("YES", e.sides.yes), ...sideLines("NO", e.sides.no));
+  lines.push(
+    `suggested stake ${usd(e.suggestedStakeUsd)}${e.best ? `  (best side ${e.best.toUpperCase()})` : ""}`,
+  );
+  if (e.reasons.length > 0) lines.push("reasons:", ...e.reasons.map((r) => `  - ${r}`));
+  lines.push(
+    "inputs:",
+    ...e.inputs.map((i) => `  ${i.name} = ${i.value}  [${i.source}, ${Math.round(i.ageMs / 1000)}s old]`),
+  );
+  return lines;
 }

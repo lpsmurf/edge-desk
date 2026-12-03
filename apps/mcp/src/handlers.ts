@@ -1,5 +1,16 @@
 // Tool handlers shared by the MCP server and the `edge` CLI. Read-only: nothing here signs or submits.
-import { type DataMode, type Idea, type LedgerSummary, parseLedger, summarizeLedger } from "@edge-desk/core";
+import { createHash } from "node:crypto";
+import {
+  evaluateWorldMarket as coreEvaluateWorldMarket,
+  type DataMode,
+  type Evaluation,
+  type Idea,
+  type LedgerSummary,
+  type PhoenixReference,
+  parseLedger,
+  realizedVolAnnualized,
+  summarizeLedger,
+} from "@edge-desk/core";
 import {
   CALIBRATE_COMMAND,
   type Coverage,
@@ -25,6 +36,7 @@ import {
 import {
   type BuildMarketOrderInput,
   buildOrderTicket,
+  createPhoenixReader,
   DEFAULT_SOLANA_RPC_URL,
   type MarginPreview,
   PHOENIX_PROGRAM_ID,
@@ -33,6 +45,7 @@ import {
   traderAccountFor,
   type UnsignedOrderTx,
 } from "@edge-desk/venue-phoenix";
+import { parseWorldMcpSnapshot, type WorldMarketSnapshot } from "@edge-desk/venue-world";
 
 /** Where ideas come from; injected so tests need no network. */
 export type ScanSource = () => Promise<Envelope>;
@@ -140,7 +153,105 @@ export type LedgerSummaryResult =
     }
   | { available: false; reason: string; command: string };
 
+export interface EvaluateWorldInput {
+  /** Raw `world_get_markets` output for one market, passed by the agent. */
+  market: unknown;
+  /** Raw `world_orderbook` output, passed by the agent. */
+  orderbook: unknown;
+  /** ISO time the agent read the two World outputs. */
+  read_at: string;
+  stakeUsd: number;
+  bankrollUsd?: number | undefined;
+  kellyFraction?: number | undefined;
+}
+
+export type EvaluateWorldResult =
+  | {
+      ok: true;
+      evaluationId: string;
+      inputHash: string;
+      evaluation: Evaluation;
+      snapshotSource: WorldMarketSnapshot["source"];
+      notes: string[];
+    }
+  | { ok: false; reason: string };
+
+export interface StoredEvaluation {
+  inputHash: string;
+  evaluation: Evaluation;
+  snapshot: WorldMarketSnapshot;
+  createdAtMs: number;
+}
+
+/** Live reference for one asset (spot + realized vol); injected so tests need no network. */
+export type ReferenceSource = (asset: string, nowMs: number) => Promise<PhoenixReference>;
+
+const CANDLE_MS = 60_000;
+const MAX_CANDLE_AGE_MS = 120_000;
+const VOL_LOOKBACK = 120;
+const REFERENCE_TIMEOUT_MS = 5_000;
+export const EVALUATION_TTL_MS = 5 * 60_000;
+export const EVALUATION_MAX_ENTRIES = 500;
+
+/**
+ * Live Phoenix mark plus realized vol from the last 120 closed 1m candles, the same inputs and
+ * checks as the scan (core fairValueUpDown): at least 3 final candles, no gap, newest ended <= 120 s ago.
+ */
+export const defaultReferenceSource: ReferenceSource = async (asset, nowMs) => {
+  const reader = createPhoenixReader();
+  const signal = AbortSignal.timeout(REFERENCE_TIMEOUT_MS);
+  const opts = { signal, deadlineAt: Date.now() + REFERENCE_TIMEOUT_MS };
+  const [snapshot, candles] = await Promise.all([
+    reader.getMarketSnapshot(asset, opts),
+    reader.getRecentCandles(asset, "1m", VOL_LOOKBACK, opts),
+  ]);
+  const used = candles.filter((c) => c.isFinal).slice(-VOL_LOOKBACK);
+  const newest = used[used.length - 1];
+  if (used.length < 3 || !newest) throw new Error(`fewer than 3 closed 1m candles for ${asset}`);
+  if (nowMs - (newest.t + CANDLE_MS) > MAX_CANDLE_AGE_MS)
+    throw new Error(`1m candles for ${asset} are stale`);
+  for (let i = 1; i < used.length; i++) {
+    if ((used[i]?.t ?? Number.NaN) - (used[i - 1]?.t ?? Number.NaN) !== CANDLE_MS) {
+      throw new Error(`gap in the 1m candles for ${asset}`);
+    }
+  }
+  return {
+    spotUsd: snapshot.markPrice,
+    sigmaAnnual: realizedVolAnnualized(
+      used.map((c) => c.c),
+      1,
+    ),
+    readAtMs: Date.parse(snapshot.fetchedAt),
+    source: `Phoenix ${asset} mark + realized vol (last ${used.length} closed 1m candles)`,
+  };
+};
+
+const SUPPORTED_ASSETS = new Set(["BTC", "ETH", "SOL", "HYPE", "XRP"]);
+
+/** Asset from a World ticker "WX<ASSET>...", e.g. WXBTC60M-... -> BTC; null if unknown. */
+export function assetFromTicker(ticker: string): string | null {
+  const m = /^WX([A-Z]+?)(?=\d|YR|-|$)/.exec(ticker);
+  return m?.[1] && SUPPORTED_ASSETS.has(m[1]) ? m[1] : null;
+}
+
+/** JSON with sorted object keys and undefined dropped, so equal inputs hash equally. */
+function canonicalJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map((x) => canonicalJson(x ?? null)).join(",")}]`;
+  if (v !== null && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    return `{${Object.keys(o)
+      .filter((k) => o[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonicalJson(o[k])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(v) ?? "null";
+}
+
 export interface Handlers {
+  evaluateWorldMarket(input: EvaluateWorldInput): Promise<EvaluateWorldResult>;
+  /** A stored evaluation by id, or undefined when unknown or older than 5 minutes. */
+  getEvaluation(id: string, nowMs?: number): StoredEvaluation | undefined;
   listIdeas(input?: ListIdeasInput): Promise<ListIdeasResult>;
   explainIdea(input: { id: string }): Promise<ExplainIdeaResult>;
   prepareTicket(input: PrepareTicketInput): Promise<PrepareTicketResult>;
@@ -286,7 +397,20 @@ export function createHandlers(
   ledgerPaths: () => LedgerPaths = defaultLedgerPaths,
   phoenixBuilder: PhoenixBuilder = defaultPhoenixBuilder,
   ticketLimits: () => TicketLimits = () => ticketLimitsFromEnv(process.env),
+  referenceSource: ReferenceSource = defaultReferenceSource,
+  clock: () => number = Date.now,
 ): Handlers {
+  const evaluations = new Map<string, StoredEvaluation>();
+  const getEvaluation = (id: string, nowMs: number = clock()): StoredEvaluation | undefined => {
+    const e = evaluations.get(id);
+    if (!e) return undefined;
+    if (nowMs - e.createdAtMs > EVALUATION_TTL_MS) {
+      evaluations.delete(id);
+      return undefined;
+    }
+    return e;
+  };
+
   const find = async (id: string) => {
     const env = await source();
     const idea = env.ideas.find((i) => i.id === id);
@@ -295,6 +419,67 @@ export function createHandlers(
   };
 
   return {
+    getEvaluation,
+
+    async evaluateWorldMarket({ market, orderbook, read_at, stakeUsd, bankrollUsd, kellyFraction }) {
+      const nowMs = clock();
+      if (!Number.isFinite(stakeUsd) || stakeUsd <= 0 || stakeUsd > 1000) {
+        return { ok: false, reason: "stakeUsd must be greater than 0 and at most 1000" };
+      }
+      if (bankrollUsd !== undefined && !(Number.isFinite(bankrollUsd) && bankrollUsd > 0)) {
+        return { ok: false, reason: "bankrollUsd must be positive" };
+      }
+      if (kellyFraction !== undefined && !(kellyFraction > 0 && kellyFraction <= 1)) {
+        return { ok: false, reason: "kellyFraction must be in (0, 1]" };
+      }
+      const parsed = parseWorldMcpSnapshot({ market, orderbook, read_at }, { nowMs });
+      if (!parsed.ok) return { ok: false, reason: parsed.reason };
+      const snapshot = parsed.snapshot;
+      const asset = assetFromTicker(snapshot.ticker);
+      if (asset === null) return { ok: false, reason: `unsupported asset for ticker ${snapshot.ticker}` };
+
+      let reference: PhoenixReference;
+      try {
+        reference = await referenceSource(asset, nowMs);
+      } catch (err) {
+        return {
+          ok: false,
+          reason: `Phoenix reference unavailable for ${asset}: ${err instanceof Error ? err.message : String(err)}`,
+        };
+      }
+
+      const params = {
+        stakeUsd,
+        ...(bankrollUsd === undefined ? {} : { bankrollUsd }),
+        ...(kellyFraction === undefined ? {} : { kellyFraction }),
+      };
+      const evaluation = coreEvaluateWorldMarket(snapshot, reference, { ...params, nowMs });
+      if (snapshot.openPriceVerified === false) evaluation.reasons.push("open price not cross-checked");
+
+      const inputHash = createHash("sha256")
+        .update(canonicalJson({ snapshot, reference, params }))
+        .digest("hex");
+      const evaluationId = `ev_${inputHash.slice(0, 16)}`;
+      // Re-insert so the entry is the newest; evict the oldest beyond the cap.
+      evaluations.delete(evaluationId);
+      evaluations.set(evaluationId, { inputHash, evaluation, snapshot, createdAtMs: nowMs });
+      for (const [id, e] of evaluations) {
+        if (evaluations.size <= EVALUATION_MAX_ENTRIES && nowMs - e.createdAtMs <= EVALUATION_TTL_MS) break;
+        evaluations.delete(id);
+      }
+      return {
+        ok: true,
+        evaluationId,
+        inputHash,
+        evaluation,
+        snapshotSource: snapshot.source,
+        notes: [
+          "World data was passed by the agent and is not verified by Edge Desk; Phoenix was read live.",
+          "Nothing is signed or traded by this evaluation.",
+        ],
+      };
+    },
+
     async listIdeas({ minNetEdge, actionableOnly, limit } = {}) {
       const env = await source();
       let ideas = env.ideas;

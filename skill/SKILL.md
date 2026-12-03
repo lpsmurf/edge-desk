@@ -21,6 +21,17 @@ Prices World prediction markets against a fair value from Phoenix perp prices, a
 
 Same data from the terminal: `edge ideas [--json] [--min-edge 0.02]`, `edge explain <id>`, `edge ticket <id>`, `edge calibration`.
 
+## With World's MCP (via PayBox)
+`evaluate_world_market` prices one market you read through World's own MCP tools, against a live Phoenix reference (Edge Desk fetches Phoenix itself).
+1. Find the market: `world_search` / `world_get_events`, then `world_get_markets` for its ticker.
+2. Read the book: `world_orderbook` with id = the ticker.
+3. Call `evaluate_world_market { market, orderbook, read_at, stakeUsd }`. Pass both World outputs raw and unchanged; `read_at` is the ISO time you read them. Do not edit, trim or "fix" them.
+4. Show the verdict and every reason honestly, with the data ages. The World data is labelled "passed by agent": Edge Desk cannot verify it.
+- Never call `world_buy_outcome`, `world_change_position` or `world_redeem` on the evaluation alone. It is not a trade instruction; the user decides and confirms.
+- `no-edge` is a normal answer. World's spread is often wide (about 29 cents on hourly BTC), which eats any edge. Say so; do not hunt for a side that "works".
+- `stale` means re-read World and call again. `unsupported` (e.g. barrier markets) means no price yet.
+Terminal: `edge evaluate --world-json <file|-> --stake <usd>` with `{ market, orderbook, read_at }`.
+
 ## Safety
 - Prepare-only: no tool signs or submits a transaction. The user signs in their own wallet.
 - Never ask for, accept or store a private key or seed phrase. `authority` is a public key only.
