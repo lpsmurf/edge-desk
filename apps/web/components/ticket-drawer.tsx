@@ -27,6 +27,8 @@ import {
   isResolved,
   type PendingOrder,
   type PendingSummary,
+  type PendingTx,
+  parseLastValidBlockHeight,
   pendingFromTicket,
   resolveWithStatus,
 } from "@/lib/pending-orders";
@@ -36,9 +38,9 @@ import { deriveTraderAccount } from "@/lib/trader-pda";
 import {
   acquirePendingSlot,
   readPendingOrder,
+  updatePendingOrder,
   usePendingOrder,
   withWalletOrderLock,
-  writePendingOrder,
 } from "@/lib/use-pending-order";
 import { shortAddress, WalletError } from "@/lib/wallet";
 import { useWallet } from "./wallet";
@@ -134,7 +136,7 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
     ticketId: string;
     wallet: string;
     summary: PendingSummary;
-    lastValidBlockHeight: number | null;
+    tx: PendingTx;
   } | null>(null);
   const [dismissMsg, setDismissMsg] = useState<string | null>(null);
 
@@ -142,17 +144,12 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
     ticketRef.current = t;
     if (alive.current) setTicket(t);
     // Keeps writing after the drawer closed: the wallet may answer later.
+    // Only ever changes the record this drawer created (same recordId), inside the wallet's lock.
     const tr = tracked.current;
     if (tr && tr.ticketId === t.id) {
-      const next = pendingFromTicket(
-        readPendingOrder(tr.wallet),
-        t,
-        tr.wallet,
-        tr.summary,
-        Date.now(),
-        tr.lastValidBlockHeight,
+      void updatePendingOrder(tr.wallet, tr.tx.recordId, (cur) =>
+        pendingFromTicket(cur, t, tr.wallet, tr.summary, Date.now(), tr.tx),
       );
-      if (next !== undefined) writePendingOrder(next, tr.wallet);
     }
   }, []);
 
@@ -184,7 +181,7 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
   useEffect(() => {
     if (!pending?.signature || isResolved(pending)) return;
     if (tracked.current?.ticketId === pending.ticketId && alive.current) return;
-    const { signature, wallet } = pending;
+    const { signature, wallet, recordId } = pending;
     let cancelled = false;
     void (async () => {
       let delay = POLL_MS;
@@ -194,11 +191,20 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
         if (cancelled) return;
         const status = await fetchTxStatus(signature);
         delay = nextPollDelay(delay, status !== null);
+        if (cancelled) return;
+        let gone = false;
+        let done = false;
+        await updatePendingOrder(wallet, recordId, (cur) => {
+          if (cur.signature !== signature) {
+            gone = true;
+            return undefined;
+          }
+          const next = resolveWithStatus(cur, status, Date.now());
+          done = isResolved(next);
+          return next !== cur ? next : undefined;
+        });
         const cur = readPendingOrder(wallet);
-        if (cancelled || !cur || cur.signature !== signature) return;
-        const next = resolveWithStatus(cur, status, Date.now());
-        if (next !== cur) writePendingOrder(next, wallet);
-        if (isResolved(next)) return;
+        if (gone || done || !cur || cur.recordId !== recordId || isResolved(cur)) return;
       }
     })();
     return () => {
@@ -357,7 +363,16 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
       }
       // Throws ticket-expired past the client deadline: no prompt opens after it.
       const asking = step(t, { type: "request-signature" });
-      const lvbh = Number(data.summary.lastValidBlockHeight);
+      // Server-supplied: parse strictly and refuse the ticket otherwise (fail closed), or a "0" or ""
+      // would let the pending order be dismissed at once.
+      const lvbh = parseLastValidBlockHeight(data.summary.lastValidBlockHeight);
+      if (lvbh === null) {
+        fail(t, {
+          code: "unsafe-transaction",
+          message: "The ticket's expiry block (lastValidBlockHeight) is missing or malformed.",
+        });
+        return;
+      }
       const track = {
         ticketId: asking.id,
         wallet: account.address,
@@ -368,7 +383,12 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
           worstPriceUsd: data.summary.worstPriceUsd,
           maxSlippageBps: data.summary.maxSlippageBps,
         },
-        lastValidBlockHeight: Number.isSafeInteger(lvbh) && lvbh >= 0 ? lvbh : null,
+        tx: {
+          recordId: crypto.randomUUID(),
+          // Checked above against the transaction bytes (verifyOrderTx).
+          blockhash: data.summary.recentBlockhash,
+          lastValidBlockHeight: lvbh,
+        },
       };
       // One order per wallet at a time, across tabs: an exclusive Web Lock around re-reading the
       // store, writing the pending record (read back), the wallet prompt and storing the signature.
@@ -380,7 +400,7 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
           track.wallet,
           track.summary,
           Date.now(),
-          track.lastValidBlockHeight,
+          track.tx,
         );
         if (!record) return { kind: "storage" as const };
         const slot = acquirePendingSlot(record);

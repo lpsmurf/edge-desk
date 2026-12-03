@@ -5,15 +5,18 @@ import {
   type ChainCheck,
   canDismiss,
   dismissPending,
+  dismissWithLock,
   type KeyValueStorage,
   type LockManagerLike,
   loadPending,
   PENDING_EXPIRE_MS,
   type PendingOrder,
+  parseLastValidBlockHeight,
   pendingFromTicket,
   pendingKey,
   resolveWithStatus,
   savePending,
+  updatePendingLocked,
   withOrderLock,
 } from "./pending-orders";
 
@@ -42,17 +45,24 @@ const tk = (state: string, signature: string | null = null) =>
   ({ id: "t1", state, signature }) as Parameters<typeof pendingFromTicket>[1];
 
 const LVBH = 1_000;
-const chain = (blockHeight: number, found: boolean | null = false): ChainCheck => ({
+const HASH = "4uQeVj5tqViQh7yWWGStvkEG1Zmhx6uasJtWCJziofM";
+const TX = { recordId: "r1", blockhash: HASH, lastValidBlockHeight: LVBH };
+const chain = (
+  blockHeight: number,
+  found: boolean | null = false,
+  blockhashValid: boolean | null = false,
+): ChainCheck => ({
   status: found ? "processed" : found === null ? null : "pending",
   found,
   blockHeight,
+  blockhashValid,
 });
 
 /** Run a ticket through states, mirroring each into the record as the drawer does. */
 function run(...steps: [string, string | null][]): PendingOrder | null {
   let p: PendingOrder | null = null;
   steps.forEach(([state, sig], i) => {
-    const next = pendingFromTicket(p, tk(state, sig), W, S, T0 + i * 1000, LVBH);
+    const next = pendingFromTicket(p, tk(state, sig), W, S, T0 + i * 1000, TX);
     if (next !== undefined) p = next;
   });
   return p;
@@ -143,6 +153,8 @@ describe("pending orders", () => {
       [
         "createdAtMs",
         "lastValidBlockHeight",
+        "blockhash",
+        "recordId",
         "signature",
         "state",
         "summary",
@@ -173,14 +185,17 @@ describe("pending orders", () => {
     expect(loadPending(throwing, W)).toBeNull();
     expect(savePending(throwing, p)).toBe(false);
     // An older record without lastValidBlockHeight still blocks, with an unknown expiry block.
-    const { lastValidBlockHeight: _, ...old } = p;
+    const { lastValidBlockHeight: _, recordId: __, blockhash: ___, ...old } = p;
     store.m.set(pendingKey(W), JSON.stringify(old));
-    expect(loadPending(store, W)).toMatchObject({ lastValidBlockHeight: null, state: "sent" });
+    const legacy = loadPending(store, W) as PendingOrder;
+    expect(legacy).toMatchObject({ lastValidBlockHeight: null, blockhash: null, state: "sent" });
+    expect(legacy.recordId).toBe(`legacy:t1:${T0}`);
+    expect(canDismiss({ ...legacy, lastValidBlockHeight: LVBH }, chain(LVBH + 1, false))).toBe(false);
   });
 });
 
 describe("taking the pending slot (fail closed)", () => {
-  const fresh = () => pendingFromTicket(null, tk("awaiting-signature"), W, S, T0, LVBH) as PendingOrder;
+  const fresh = () => pendingFromTicket(null, tk("awaiting-signature"), W, S, T0, TX) as PendingOrder;
 
   it("refuses when storage throws or does not keep the write", () => {
     const throwing: KeyValueStorage = {
@@ -208,7 +223,7 @@ describe("taking the pending slot (fail closed)", () => {
       W,
       S,
       T0,
-      LVBH,
+      { ...TX, recordId: "r2" },
     );
     expect(acquireOrderSlot(store, other as PendingOrder)).toBe("pending");
   });
@@ -254,7 +269,7 @@ describe("taking the pending slot (fail closed)", () => {
           W,
           S,
           T0,
-          LVBH,
+          { ...TX, recordId: id },
         );
         const slot = acquireOrderSlot(store, rec as PendingOrder);
         if (slot === "ok") await walletOpen; // the wallet prompt is open while the lock is held
@@ -268,5 +283,165 @@ describe("taking the pending slot (fail closed)", () => {
     // After the first finished, a third attempt gets the lock but the stored record still blocks.
     expect(await tab("c")).toEqual({ kind: "ok", value: "pending" });
     expect(loadPending(store, W)?.ticketId).toBe("a");
+  });
+});
+
+describe("expiry checks against an untrusted server", () => {
+  it("parses lastValidBlockHeight strictly and refuses anything malformed", () => {
+    expect(parseLastValidBlockHeight("123456789")).toBe(123_456_789);
+    expect(parseLastValidBlockHeight(42)).toBe(42);
+    for (const bad of [
+      "0",
+      0,
+      "",
+      null,
+      undefined,
+      " 5",
+      "5 ",
+      "0x10",
+      "1e3",
+      "-1",
+      -1,
+      "01",
+      1.5,
+      "1.5",
+      NaN,
+      "9".repeat(17),
+      Number.MAX_SAFE_INTEGER + 1,
+      {},
+      [],
+    ]) {
+      expect(parseLastValidBlockHeight(bad)).toBeNull();
+    }
+  });
+
+  it("blocks a dismissal while the chain still reports the blockhash valid", () => {
+    const sent = run(["awaiting-signature", null], ["sent", SIG]) as PendingOrder;
+    const unsigned = run(["awaiting-signature", null], ["unknown", null]) as PendingOrder;
+    for (const p of [sent, unsigned]) {
+      expect(canDismiss(p, chain(LVBH + 50, false, true))).toBe(false);
+      expect(canDismiss(p, chain(LVBH + 50, false, null))).toBe(false);
+      expect(canDismiss(p, chain(LVBH + 50, false, false))).toBe(true);
+      // Blockhash expired but the height is not past lastValidBlockHeight: still blocked.
+      expect(canDismiss(p, chain(LVBH, false, false))).toBe(false);
+      expect(canDismiss({ ...p, blockhash: null }, chain(LVBH + 50, false, false))).toBe(false);
+      expect(canDismiss({ ...p, lastValidBlockHeight: 0 }, chain(LVBH + 50, false, false))).toBe(false);
+    }
+  });
+});
+
+describe("record changes under the wallet lock", () => {
+  /** A Web Locks fake that queues waiting requests (FIFO) and answers ifAvailable with null. */
+  const queuedLocks = (): LockManagerLike => {
+    const tails = new Map<string, Promise<unknown>>();
+    const held = new Set<string>();
+    return {
+      async request(name, opts, cb) {
+        if (opts.ifAvailable && held.has(name)) return cb(null);
+        const prev = tails.get(name) ?? Promise.resolve();
+        let release: () => void = () => undefined;
+        const mine = new Promise<void>((r) => {
+          release = r;
+        });
+        tails.set(
+          name,
+          prev.then(() => mine),
+        );
+        await prev;
+        held.add(name);
+        try {
+          return await cb({ name });
+        } finally {
+          held.delete(name);
+          release();
+        }
+      },
+    };
+  };
+  const confirmedOld = () => {
+    const p = run(["awaiting-signature", null], ["sent", SIG]) as PendingOrder;
+    return resolveWithStatus(p, "finalized", T0 + 5_000);
+  };
+  const newOrder = () =>
+    pendingFromTicket(null, { id: "t2", state: "awaiting-signature", signature: null } as never, W, S, T0, {
+      ...TX,
+      recordId: "r2",
+    }) as PendingOrder;
+
+  it("a dismiss interleaved with a replace keeps the new record", async () => {
+    const locks = queuedLocks();
+    const store = mem();
+    savePending(store, confirmedOld());
+    let openWallet: () => void = () => undefined;
+    const walletAnswered = new Promise<void>((r) => {
+      openWallet = r;
+    });
+    // Tab A takes the lock and replaces the resolved record with a new order; wallet prompt open.
+    const tabA = withOrderLock(locks, W, async () => {
+      const slot = acquireOrderSlot(store, newOrder());
+      await walletAnswered;
+      return slot;
+    });
+    // Tab B read the old resolved record, then waits for the lock and must not delete A's record.
+    const tabB = dismissWithLock({
+      locks,
+      storage: store,
+      wallet: W,
+      check: async () => null,
+      now: () => T0,
+    });
+    openWallet();
+    expect(await tabA).toEqual({ kind: "ok", value: "ok" });
+    expect(await tabB).toBe("The pending order changed; try again.");
+    expect(loadPending(store, W)).toMatchObject({ recordId: "r2", ticketId: "t2" });
+  });
+
+  it("a dismiss whose chain check spans a replace does not clear the new record", async () => {
+    const locks = queuedLocks();
+    const store = mem();
+    savePending(store, confirmedOld());
+    const unsigned = run(["awaiting-signature", null], ["unknown", null]) as PendingOrder;
+    savePending(store, unsigned);
+    const r = await dismissWithLock({
+      locks,
+      storage: store,
+      wallet: W,
+      // While B waits on the network, the record is resolved and replaced by tab A.
+      check: async () => {
+        savePending(store, { ...unsigned, state: "failed" });
+        await withOrderLock(locks, W, async () => acquireOrderSlot(store, newOrder()));
+        return chain(LVBH + 1, false, false);
+      },
+      now: () => T0,
+    });
+    expect(r).toBe("The pending order changed; try again.");
+    expect(loadPending(store, W)?.recordId).toBe("r2");
+  });
+
+  it("updates only the record it names, and dismisses under the lock when allowed", async () => {
+    const locks = queuedLocks();
+    const store = mem();
+    savePending(store, newOrder());
+    const stale = await updatePendingLocked(locks, store, W, "r1", () => ({ next: null, result: 1 }));
+    expect(stale).toEqual({ kind: "changed" });
+    expect(loadPending(store, W)?.recordId).toBe("r2");
+    expect(await updatePendingLocked(undefined, store, W, "r2", () => ({ next: null, result: 1 }))).toEqual({
+      kind: "no-locks",
+    });
+    // An unknown order: blocked while the blockhash is valid, cleared once it is not.
+    const unsigned = run(["awaiting-signature", null], ["unknown", null]) as PendingOrder;
+    savePending(store, unsigned);
+    const dismiss = (valid: boolean) =>
+      dismissWithLock({
+        locks,
+        storage: store,
+        wallet: W,
+        check: async () => chain(LVBH + 1, null, valid),
+        now: () => T0,
+      });
+    expect(await dismiss(true)).toMatch(/still accepts its blockhash/);
+    expect(loadPending(store, W)).toEqual(unsigned);
+    expect(await dismiss(false)).toBeNull();
+    expect(loadPending(store, W)).toBeNull();
   });
 });

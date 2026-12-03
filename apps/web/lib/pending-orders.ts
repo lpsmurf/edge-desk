@@ -1,4 +1,4 @@
-import type { Ticket } from "@edge-desk/ticket";
+import { isPublicKey, type Ticket } from "@edge-desk/ticket";
 
 /**
  * Orders that may be on-chain, held outside the ticket drawer (spec 004, FR-005). Closing the
@@ -10,11 +10,15 @@ import type { Ticket } from "@edge-desk/ticket";
  *
  * A record blocks new orders for its wallet until /api/tx-status resolves it (confirmed / failed)
  * or the user dismisses it, which is allowed only once it is resolved or provably cannot land: the
- * finalized block height is past the transaction's lastValidBlockHeight and the signature is still
- * not found. Wall-clock time alone never allows a dismissal.
+ * finalized block height is past the transaction's lastValidBlockHeight, the chain reports its
+ * blockhash as no longer valid, and the signature is still not found. Wall-clock time alone never
+ * allows a dismissal.
  *
  * Fail closed: the record for a new order is written and read back inside an exclusive Web Lock
  * per wallet before the wallet is asked to sign. No Web Locks or no working localStorage: no order.
+ * Every later change (state mirror, status resolve, dismissal) also runs inside that lock and only
+ * applies to the record it was meant for, matched by {@link PendingOrder.recordId}
+ * (see {@link updatePendingLocked}).
  */
 
 export type PendingState = "awaiting-signature" | "sent" | "unknown" | "confirmed" | "failed";
@@ -31,6 +35,11 @@ export interface PendingOrder {
   v: 1;
   wallet: string;
   ticketId: string;
+  /**
+   * Unique per wallet prompt; a lock-held change applies only while the stored record still has it.
+   * Records written before it existed get a stable id derived from ticket and creation time.
+   */
+  recordId: string;
   state: PendingState;
   /** Set once the wallet returned it; null while (or if) the wallet never answered. */
   signature: string | null;
@@ -40,6 +49,8 @@ export interface PendingOrder {
    * record written before it was stored. Unknown means no dismissal until the status resolves.
    */
   lastValidBlockHeight: number | null;
+  /** The transaction's recent blockhash; null when unknown (older record): no dismissal then. */
+  blockhash: string | null;
   createdAtMs: number;
   updatedAtMs: number;
 }
@@ -80,6 +91,8 @@ export function parsePending(raw: string | null, wallet: string): PendingOrder |
     p?.v !== 1 ||
     p.wallet !== wallet ||
     typeof p.ticketId !== "string" ||
+    !(p.recordId === undefined || (typeof p.recordId === "string" && p.recordId.length > 0)) ||
+    !(p.blockhash === undefined || p.blockhash === null || isPublicKey(p.blockhash)) ||
     !STATES.includes(p.state as PendingState) ||
     !(p.signature === null || (typeof p.signature === "string" && SIG.test(p.signature))) ||
     !(
@@ -102,6 +115,7 @@ export function parsePending(raw: string | null, wallet: string): PendingOrder |
     v: 1,
     wallet,
     ticketId: p.ticketId,
+    recordId: p.recordId ?? `legacy:${p.ticketId}:${p.createdAtMs}`,
     state: p.state as PendingState,
     signature: p.signature,
     summary: {
@@ -112,6 +126,7 @@ export function parsePending(raw: string | null, wallet: string): PendingOrder |
       maxSlippageBps: s.maxSlippageBps,
     },
     lastValidBlockHeight: p.lastValidBlockHeight ?? null,
+    blockhash: p.blockhash ?? null,
     createdAtMs: p.createdAtMs,
     updatedAtMs: p.updatedAtMs,
   };
@@ -130,21 +145,46 @@ export interface ChainCheck {
   found: boolean | null;
   /** Finalized block height. */
   blockHeight: number;
+  /**
+   * isBlockhashValid(record blockhash, finalized), read after the height and before the signature
+   * lookup; null when not asked or not answered.
+   */
+  blockhashValid: boolean | null;
 }
 
 /**
- * Why `p` may not be dismissed yet, or null when it may: it is resolved, or the finalized block
- * height is past its lastValidBlockHeight and its signature was not found after that height was
- * read (or it never got a signature: the wallet never answered, so there is nothing to look up).
+ * Strict parse of a server-supplied lastValidBlockHeight: a decimal integer string or a number,
+ * safe and > 0. Anything else (0, "", null, "0x10", "1e3", " 5") is null and the ticket is refused.
+ */
+export function parseLastValidBlockHeight(x: unknown): number | null {
+  let n: number;
+  if (typeof x === "number") n = x;
+  else if (typeof x === "string" && /^[1-9][0-9]{0,15}$/.test(x)) n = Number(x);
+  else return null;
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+/**
+ * Why `p` may not be dismissed yet, or null when it may: it is resolved, or all of these hold —
+ * the finalized block height is past its lastValidBlockHeight, the chain reports its blockhash as
+ * no longer valid, and its signature was not found after both were read (or it never got a
+ * signature: the wallet never answered, so there is nothing to look up).
+ *
+ * Residual trust: the height, the blockhash validity and the signature lookup all come from one
+ * Solana RPC endpoint via /api/tx-status. A lying or broken RPC (or server) could still report an
+ * order as unable to land. Requiring three independent facts narrows that, it does not remove it.
  */
 export function dismissBlocker(p: PendingOrder, chain: ChainCheck | null): string | null {
   if (isResolved(p)) return null;
-  if (p.lastValidBlockHeight === null) {
+  if (p.lastValidBlockHeight === null || p.lastValidBlockHeight <= 0 || p.blockhash === null) {
     return "Its expiry block is unknown, so it may still land. Check it in the explorer or your wallet.";
   }
   if (!chain || !height(chain.blockHeight)) return "Could not read the chain. Try again.";
   if (chain.blockHeight <= p.lastValidBlockHeight) {
     return `It can still land until block ${p.lastValidBlockHeight} (now ${chain.blockHeight}).`;
+  }
+  if (chain.blockhashValid !== false) {
+    return "The chain still accepts its blockhash, so it may still land. Try again shortly.";
   }
   if (p.signature !== null && chain.found !== false) {
     return "The transaction is on-chain; wait for it to settle.";
@@ -154,6 +194,13 @@ export function dismissBlocker(p: PendingOrder, chain: ChainCheck | null): strin
 
 export const canDismiss = (p: PendingOrder, chain: ChainCheck | null): boolean =>
   dismissBlocker(p, chain) === null;
+
+/** Identity and expiry of the transaction behind a new record (one wallet prompt). */
+export interface PendingTx {
+  recordId: string;
+  blockhash: string | null;
+  lastValidBlockHeight: number | null;
+}
 
 /**
  * What the record should become for a ticket's new state; `undefined` = leave it, `null` = clear
@@ -165,7 +212,7 @@ export function pendingFromTicket(
   wallet: string,
   summary: PendingSummary,
   nowMs: number,
-  lastValidBlockHeight: number | null = null,
+  tx: PendingTx = { recordId: `${t.id}:${nowMs}`, blockhash: null, lastValidBlockHeight: null },
 ): PendingOrder | null | undefined {
   const same = prev !== null && prev.ticketId === t.id;
   // A new wallet prompt is a new transaction: its own summary and expiry block.
@@ -174,10 +221,12 @@ export function pendingFromTicket(
     v: 1,
     wallet,
     ticketId: t.id,
+    recordId: keep ? prev.recordId : tx.recordId,
     state,
     signature: t.signature ?? (same ? prev.signature : null),
     summary: keep ? prev.summary : summary,
-    lastValidBlockHeight: keep ? prev.lastValidBlockHeight : lastValidBlockHeight,
+    lastValidBlockHeight: keep ? prev.lastValidBlockHeight : tx.lastValidBlockHeight,
+    blockhash: keep ? prev.blockhash : tx.blockhash,
     createdAtMs: same ? prev.createdAtMs : nowMs,
     updatedAtMs: nowMs,
   });
@@ -259,7 +308,7 @@ export function acquireOrderSlot(storage: KeyValueStorage, next: PendingOrder): 
 export interface LockManagerLike {
   request<T>(
     name: string,
-    options: { mode: "exclusive"; ifAvailable: true },
+    options: { mode: "exclusive"; ifAvailable?: boolean },
     callback: (lock: unknown) => Promise<T>,
   ): Promise<T>;
 }
@@ -279,6 +328,82 @@ export async function withOrderLock<T>(
   return locks.request(orderLockName(wallet), { mode: "exclusive", ifAvailable: true }, async (lock) =>
     lock ? { kind: "ok" as const, value: await fn() } : { kind: "busy" as const },
   );
+}
+
+/**
+ * Change the wallet's record inside its exclusive order lock (waiting for it), but only while the
+ * stored record still has `recordId`: re-read inside the lock, and on a mismatch (replaced by a
+ * new order, cleared) change nothing — "changed". `fn` returns the new record (same recordId),
+ * `null` to clear it, or `undefined` to leave it, plus a result. `heldHere`: this tab already holds
+ * the lock (the sign flow), so run now; JS runs it without interleaving inside this tab and other
+ * tabs are locked out.
+ */
+export async function updatePendingLocked<T>(
+  locks: LockManagerLike | undefined | null,
+  storage: KeyValueStorage,
+  wallet: string,
+  recordId: string,
+  fn: (cur: PendingOrder) => { next: PendingOrder | null | undefined; result: T },
+  heldHere = false,
+): Promise<{ kind: "ok"; value: T; saved: boolean } | { kind: "changed" } | { kind: "no-locks" }> {
+  const apply = () => {
+    const cur = loadPending(storage, wallet);
+    if (!cur || cur.recordId !== recordId) return { kind: "changed" as const };
+    const { next, result } = fn(cur);
+    let saved = true;
+    if (next === null) clearPending(storage, wallet);
+    else if (next !== undefined) {
+      // Never turn this record into another one from here; only a new order (the slot) does that.
+      if (next.recordId !== recordId || next.wallet !== wallet) return { kind: "changed" as const };
+      saved = savePending(storage, next);
+    }
+    return { kind: "ok" as const, value: result, saved };
+  };
+  if (heldHere) return apply();
+  if (!locks || typeof locks.request !== "function") return { kind: "no-locks" };
+  return locks.request(orderLockName(wallet), { mode: "exclusive" }, async () => apply());
+}
+
+/**
+ * The dismiss flow: read the record, ask the chain (unless it is resolved), then inside the lock
+ * re-read it, require the same record and signature, apply the status and clear it only if
+ * {@link dismissBlocker} allows. Returns why not, or null when cleared (or nothing to clear).
+ */
+export async function dismissWithLock(deps: {
+  locks: LockManagerLike | undefined | null;
+  storage: KeyValueStorage;
+  wallet: string;
+  check: (p: PendingOrder) => Promise<ChainCheck | null>;
+  now: () => number;
+  /** Asked when the change runs (after the chain check): does this tab hold the lock then? */
+  heldHere?: () => boolean;
+}): Promise<string | null> {
+  const first = loadPending(deps.storage, deps.wallet);
+  if (!first) return null;
+  const chain = isResolved(first) ? null : await deps.check(first);
+  const r = await updatePendingLocked(
+    deps.locks,
+    deps.storage,
+    deps.wallet,
+    first.recordId,
+    (cur) => {
+      // The chain answer is about the first read's signature and blockhash.
+      if (cur.signature !== first.signature || cur.blockhash !== first.blockhash) {
+        return { next: undefined, result: "The pending order changed; try again." };
+      }
+      let next = cur;
+      if (chain && cur.signature) next = resolveWithStatus(cur, chain.status, deps.now());
+      const blocker = dismissBlocker(next, chain);
+      if (blocker === null) return { next: null, result: null };
+      return { next: next !== cur ? next : undefined, result: blocker };
+    },
+    deps.heldHere?.() ?? false,
+  );
+  if (r.kind === "no-locks") return "This browser cannot lock orders across tabs (Web Locks API).";
+  if (r.kind === "changed") {
+    return loadPending(deps.storage, deps.wallet) ? "The pending order changed; try again." : null;
+  }
+  return r.value;
 }
 
 /** Dismiss if allowed (see {@link dismissBlocker}); returns whether the record was cleared. */

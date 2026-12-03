@@ -2,28 +2,38 @@ import { describe, expect, it } from "vitest";
 import { txStatus } from "./tx-status";
 
 const SIG = "5".repeat(88);
+const HASH = "4uQeVj5tqViQh7yWWGStvkEG1Zmhx6uasJtWCJziofM";
 
 describe("tx-status", () => {
   it("reads the block height before looking up the signature", async () => {
     const order: string[] = [];
-    const r = await txStatus(SIG, {
-      blockHeight: async () => {
-        order.push("height");
-        return 500;
+    const r = await txStatus(
+      SIG,
+      {
+        blockHeight: async () => {
+          order.push("height");
+          return 500;
+        },
+        lookup: async () => {
+          order.push("lookup");
+          return { found: false, status: "pending" };
+        },
+        blockhashValid: async () => {
+          order.push("blockhash");
+          return false;
+        },
+        now: () => 0,
       },
-      lookup: async () => {
-        order.push("lookup");
-        return { found: false, status: "pending" };
-      },
-      now: () => 0,
-    });
-    expect(order).toEqual(["height", "lookup"]);
+      HASH,
+    );
+    expect(order).toEqual(["height", "blockhash", "lookup"]);
     expect(r).toEqual({
       ok: true,
       body: {
         status: "pending",
         found: false,
         blockHeight: 500,
+        blockhashValid: false,
         source: "solana-rpc",
         checkedAt: new Date(0).toISOString(),
       },
@@ -36,9 +46,13 @@ describe("tx-status", () => {
       lookup: async () => {
         throw new Error("not called");
       },
+      blockhashValid: async () => true,
     };
     const r = await txStatus(null, deps);
-    expect(r.ok && r.body).toMatchObject({ status: null, found: null, blockHeight: 7 });
+    expect(r.ok && r.body).toMatchObject({ status: null, found: null, blockHeight: 7, blockhashValid: null });
+    const h = await txStatus(null, deps, HASH);
+    expect(h.ok && h.body).toMatchObject({ blockhashValid: true });
     expect(await txStatus("not-a-sig", deps)).toEqual({ ok: false, status: 400 });
+    expect(await txStatus(null, deps, "0x-not-base58")).toEqual({ ok: false, status: 400 });
   });
 });
