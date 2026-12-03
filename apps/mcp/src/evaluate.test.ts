@@ -196,3 +196,40 @@ describe("edge evaluate CLI", () => {
     expect(run(["--world-json", "-"], JSON.stringify(noStake)).stderr).toMatch(/--stake/);
   });
 });
+
+describe("Codex re-review fixes", () => {
+  it("uses the clock after the Phoenix fetch for freshness", async () => {
+    const clock = { now: NOW_MS };
+    const slow: ReferenceSource = async () => {
+      clock.now = NOW_MS + 40_000; // fetch takes 40 s: the World book is now stale
+      return { ...ref, readAtMs: clock.now };
+    };
+    const r = await make(clock, slow).evaluateWorldMarket(live());
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.evaluation.verdict).toBe("stale");
+  });
+
+  it("rejects a payload whose ticker names a different asset than the event", async () => {
+    const i = live();
+    (i.market as { ticker: string }).ticker = "WXETH60M-26DEC031600-60";
+    const r = await make().evaluateWorldMarket(i);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reason).toMatch(/disagrees with asset ETH/);
+  });
+
+  it("rejects a settlement rule that is not the time-weighted average", async () => {
+    const i = live();
+    const sec = (i.market as { rulesSecondary: { template: string } }).rulesSecondary;
+    sec.template = "Each price is the maximum over the {window}-second window ending at that time.";
+    const r = await make().evaluateWorldMarket(i);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reason).toMatch(/time-weighted average/);
+  });
+
+  it("rejects a Phoenix reference timestamped in the future", async () => {
+    const future: ReferenceSource = async () => ({ ...ref, readAtMs: NOW_MS + 86_400_000 });
+    const r = await make({ now: NOW_MS }, future).evaluateWorldMarket(live());
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reason).toMatch(/future/);
+  });
+});

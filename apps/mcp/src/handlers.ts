@@ -205,6 +205,13 @@ export const defaultReferenceSource: ReferenceSource = async (asset, nowMs) => {
     reader.getMarketSnapshot(asset, opts),
     reader.getRecentCandles(asset, "1m", VOL_LOOKBACK, opts),
   ]);
+  if (candles.some((c) => c.isFinal && c.t + CANDLE_MS > nowMs + CLOCK_SKEW_MS)) {
+    throw new Error(`1m candles for ${asset} end in the future`);
+  }
+  const markAtMs = Date.parse(snapshot.fetchedAt);
+  if (!Number.isFinite(markAtMs) || markAtMs > nowMs + CLOCK_SKEW_MS) {
+    throw new Error(`Phoenix ${asset} mark time is missing or in the future`);
+  }
   const used = candles.filter((c) => c.isFinal).slice(-VOL_LOOKBACK);
   const newest = used[used.length - 1];
   if (used.length < 3 || !newest) throw new Error(`fewer than 3 closed 1m candles for ${asset}`);
@@ -221,10 +228,13 @@ export const defaultReferenceSource: ReferenceSource = async (asset, nowMs) => {
       used.map((c) => c.c),
       1,
     ),
-    readAtMs: Date.parse(snapshot.fetchedAt),
+    readAtMs: markAtMs,
     source: `Phoenix ${asset} mark + realized vol (last ${used.length} closed 1m candles)`,
   };
 };
+
+/** Tolerated clock difference between this machine and data timestamps. */
+const CLOCK_SKEW_MS = 5_000;
 
 const SUPPORTED_ASSETS = new Set(["BTC", "ETH", "SOL", "HYPE", "XRP"]);
 
@@ -437,6 +447,13 @@ export function createHandlers(
       const snapshot = parsed.snapshot;
       const asset = assetFromTicker(snapshot.ticker);
       if (asset === null) return { ok: false, reason: `unsupported asset for ticker ${snapshot.ticker}` };
+      // The Phoenix reference is chosen by asset, so every asset hint in the payload must agree.
+      if (assetFromTicker(snapshot.eventTicker) !== asset) {
+        return { ok: false, reason: `event ticker ${snapshot.eventTicker} disagrees with asset ${asset}` };
+      }
+      if (!snapshot.settlementSource?.includes(`${asset}/USD`)) {
+        return { ok: false, reason: `settlement source does not name ${asset}/USD` };
+      }
 
       let reference: PhoenixReference;
       try {
@@ -453,7 +470,13 @@ export function createHandlers(
         ...(bankrollUsd === undefined ? {} : { bankrollUsd }),
         ...(kellyFraction === undefined ? {} : { kellyFraction }),
       };
-      const evaluation = coreEvaluateWorldMarket(snapshot, reference, { ...params, nowMs });
+      // Re-sample the clock: the Phoenix fetch takes time, and freshness and the settlement-window
+      // check must use the time the evaluation is actually made.
+      const evalNowMs = clock();
+      if (reference.readAtMs > evalNowMs + CLOCK_SKEW_MS) {
+        return { ok: false, reason: `Phoenix reference for ${asset} is timestamped in the future` };
+      }
+      const evaluation = coreEvaluateWorldMarket(snapshot, reference, { ...params, nowMs: evalNowMs });
       if (snapshot.openPriceVerified === false) evaluation.reasons.push("open price not cross-checked");
 
       const inputHash = createHash("sha256")
@@ -462,9 +485,10 @@ export function createHandlers(
       const evaluationId = `ev_${inputHash.slice(0, 16)}`;
       // Re-insert so the entry is the newest; evict the oldest beyond the cap.
       evaluations.delete(evaluationId);
-      evaluations.set(evaluationId, { inputHash, evaluation, snapshot, createdAtMs: nowMs });
+      evaluations.set(evaluationId, { inputHash, evaluation, snapshot, createdAtMs: evalNowMs });
       for (const [id, e] of evaluations) {
-        if (evaluations.size <= EVALUATION_MAX_ENTRIES && nowMs - e.createdAtMs <= EVALUATION_TTL_MS) break;
+        if (evaluations.size <= EVALUATION_MAX_ENTRIES && evalNowMs - e.createdAtMs <= EVALUATION_TTL_MS)
+          break;
         evaluations.delete(id);
       }
       return {

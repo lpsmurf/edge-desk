@@ -106,6 +106,10 @@ const MAX_UNIX_SEC = 4_102_444_800;
 const UPDOWN_TEMPLATE =
   "If the {source} price at {closeTime} is at least the {source} price at {openTime}, then the market resolves to Yes.";
 
+/** World's exact Up/Down settlement description (secondary rule, 2026-12-03): a time-weighted average. */
+const UPDOWN_SECONDARY_TEMPLATE =
+  "This market is settled using the {source} price feed. The open price is the {source} price at market open time, and the close price is the {source} price at market close time. Each price is a time-weighted average: over the {window}-second window ending at that time, the {source} price is continuously averaged, and that average is the value used to settle.";
+
 const trunc = (s: string): string => (s.length > MAX_STR ? s.slice(0, MAX_STR) : s);
 
 /** Plain decimal only: rejects hex, binary, octal, exponents, whitespace and leading dots. */
@@ -261,6 +265,15 @@ function build(input: unknown, nowMs: number): WorldMarketSnapshot {
     if (ruleOpen !== String(openTimeSec) || ruleClose !== String(closeTimeSec)) {
       return fail("rule openTime/closeTime disagree with the market's openTime/closeTime");
     }
+    const secondary = (m.rulesSecondary?.template ?? "").replace(/\s+/g, " ").trim();
+    if (secondary !== UPDOWN_SECONDARY_TEMPLATE) {
+      return fail("up/down settlement description is not the supported time-weighted average rule");
+    }
+    const srcA = tokenString(m.rulesPrimary, "source");
+    const srcB = tokenString(m.rulesSecondary, "source");
+    if (srcA === null || srcA !== srcB) return fail("primary and secondary rule sources disagree");
+    if (tokenString(m.rulesSecondary, "window") === null)
+      return fail("up/down rule has no settlement window");
   }
   const twap = tokenString(m.rulesSecondary, "window");
   let twapNum: number | undefined;
