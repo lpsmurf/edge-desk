@@ -9,6 +9,7 @@
   returns a transaction to sign. No public way to post resting quotes, no maker program, no maker/taker
   schedule found ([flow of funds](https://docs.world.xyz/concepts/flow-of-funds.md), [orderbook](https://docs.world.xyz/api/markets/market-orderbook.md)).
 - Live books: ~$10 per side; hourly BTC spread 21–29¢.
+- World's LP quotes look formula-driven: YES ask = 1 − NO bid, spread ≈ 29¢ near 50/50 and narrowing toward 0 or 1 (minute history of `WXBTC60M-26DEC031500-60`). History of closed markets is available, so the simulation can backfill.
 - So real quoting needs LP access arranged with World. This spec is advisory and simulated only.
 
 ## Out of scope
