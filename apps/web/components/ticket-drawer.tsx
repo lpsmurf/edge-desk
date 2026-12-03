@@ -43,7 +43,10 @@ import {
 import { shortAddress, WalletError } from "@/lib/wallet";
 import { useWallet } from "./wallet";
 
-export type TicketSource = { kind: "hedge"; idea: Idea } | { kind: "manual" } | { kind: "copy-trade" };
+export type TicketSource =
+  | { kind: "hedge"; idea: Idea }
+  | { kind: "manual"; initial?: TicketRequest }
+  | { kind: "copy-trade" };
 
 const SYMBOLS = ["SOL", "BTC", "ETH"] as const;
 const MANUAL_DEFAULT: TicketRequest = { symbol: "SOL", side: "long", baseUnits: 0.01, maxSlippageBps: 50 };
@@ -113,7 +116,9 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
     [source],
   );
   const dataMode = source.kind === "hedge" ? source.idea.dataMode : "live";
-  const [form, setForm] = useState<TicketRequest>(plan?.ok ? plan.request : MANUAL_DEFAULT);
+  const [form, setForm] = useState<TicketRequest>(
+    plan?.ok ? plan.request : source.kind === "manual" ? (source.initial ?? MANUAL_DEFAULT) : MANUAL_DEFAULT,
+  );
   const [sizeText, setSizeText] = useState(String(form.baseUnits));
   const [ticket, setTicket] = useState<Ticket | null>(null);
   const ticketRef = useRef<Ticket | null>(null);

@@ -1,0 +1,16 @@
+import { parseArgs } from "node:util";
+
+export function parseCliArgs(argv: string[]) {
+  return parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: {
+      json: { type: "boolean", default: false },
+      "min-edge": { type: "string" },
+      slippage: { type: "string" },
+      note: { type: "string" },
+      print: { type: "boolean", default: false },
+      help: { type: "boolean" },
+    },
+  });
+}

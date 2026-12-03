@@ -1,9 +1,10 @@
 "use client";
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import useSWR from "swr";
 import type { IdeasResponse } from "@/lib/types";
 import { useNow } from "@/lib/use-now";
 import { CopyTradersTab } from "./copy-traders-tab";
+import { HandoffReader, type HandoffState } from "./handoff-reader";
 import { IdeaDrawer } from "./idea-drawer";
 import { LedgerTab } from "./ledger-tab";
 import { ScannerTable } from "./scanner-table";
@@ -23,6 +24,7 @@ export function Terminal() {
   const [tab, setTab] = useState<Tab>("Scanner");
   const [selected, setSelected] = useState<string | null>(null);
   const [ticket, setTicket] = useState<TicketSource | null>(null);
+  const [handoff, setHandoff] = useState<HandoffState | null>(null);
   const { data, error } = useSWR("/api/ideas", fetcher, {
     refreshInterval: 5000,
     keepPreviousData: true,
@@ -49,6 +51,39 @@ export function Terminal() {
           <WalletButton />
         </div>
       </header>
+
+      <Suspense fallback={null}>
+        <HandoffReader
+          onHandoff={(h) => {
+            setHandoff(h);
+            setTicket({ kind: "manual", ...(h.ok ? { initial: h.request } : {}) });
+          }}
+        />
+      </Suspense>
+      {handoff && (
+        <div role="status" className="space-y-1 rounded border border-warn/50 bg-warn/10 px-3 py-2 text-sm">
+          {handoff.ok ? (
+            <>
+              <p className="text-warn">
+                Prepared by the agent — review every field. Nothing is signed until you approve in Solflare.
+              </p>
+              {handoff.request.note && <p className="text-dim">Note: {handoff.request.note}</p>}
+            </>
+          ) : (
+            <>
+              <p className="text-loss">Hand-off link rejected; the order form opened with defaults:</p>
+              <ul className="list-disc pl-5 text-dim">
+                {handoff.errors.map((e) => (
+                  <li key={e}>{e}</li>
+                ))}
+              </ul>
+            </>
+          )}
+          <button type="button" onClick={() => setHandoff(null)} className="text-xs text-dim hover:text-ink">
+            Dismiss
+          </button>
+        </div>
+      )}
 
       <div role="tablist" aria-label="Views" className="flex gap-1 border-b border-line">
         {TABS.map((t) => (
