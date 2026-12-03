@@ -12,6 +12,7 @@
       "!.agent",
       "!.agents",
       "!specs",
+      "!services/recorder/fixtures/world-history",
       "!**/*.md"
     ]
   },

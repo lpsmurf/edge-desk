@@ -106,12 +106,33 @@ export interface WorldFillEvent extends EventBase {
   txSignature?: string;
 }
 
+/**
+ * Result of one `world-calibration` report run (spec 015): model vs World mid vs outcome on recorded
+ * World quotes. A backtest, not a live result. `reportJson` is the full WorldCalibrationReport.
+ */
+export interface WorldCalibrationEvent extends EventBase {
+  type: "world-calibration";
+  /** "recorded World quotes, N markets, <dates>" */
+  label: string;
+  markets: number;
+  rowsScored: number;
+  smallSample: boolean;
+  /** Brier on all scored rows. */
+  brierModel: number;
+  brierWorld: number;
+  /** Tickers of the markets behind the numbers, comma-separated. */
+  tickers: string;
+  /** JSON text of the full report. */
+  reportJson: string;
+}
+
 export type LedgerEvent =
   | CalibrationPointEvent
   | EntryOpenedEvent
   | EntryClosedEvent
   | BasisObservationEvent
-  | WorldFillEvent;
+  | WorldFillEvent
+  | WorldCalibrationEvent;
 export type LedgerEventType = LedgerEvent["type"];
 
 export interface SkippedLine {
@@ -193,6 +214,16 @@ const SCHEMAS: Record<LedgerEventType, Record<string, FieldKind>> = {
     filledContracts: "number",
     avgPrice: "number",
     flags: "string-list",
+  },
+  "world-calibration": {
+    label: "string",
+    markets: "number",
+    rowsScored: "number",
+    smallSample: "boolean",
+    brierModel: "number",
+    brierWorld: "number",
+    tickers: "string",
+    reportJson: "string",
   },
 };
 

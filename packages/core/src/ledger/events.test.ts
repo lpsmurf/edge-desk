@@ -169,3 +169,27 @@ describe("hostile input", () => {
     expect(skipped).toEqual([{ line: 3, reason: "missing or invalid id" }]);
   });
 });
+
+describe("world-calibration event", () => {
+  const ev: LedgerEvent = {
+    v: 1,
+    type: "world-calibration",
+    ts: TS,
+    source: "world",
+    label: "recorded World quotes, 36 markets, 2026-12-02 to 2026-12-03",
+    markets: 36,
+    rowsScored: 432,
+    smallSample: false,
+    brierModel: 0.17,
+    brierWorld: 0.13,
+    tickers: "A,B",
+    reportJson: "{}",
+  };
+  it("round-trips and rejects a missing field", () => {
+    expect(parseLedger(`${JSON.stringify(ev)}\n`).events).toEqual([ev]);
+    const { reportJson: _drop, ...bad } = ev as LedgerEvent & { reportJson: string };
+    const r = parseLedger(`${JSON.stringify(bad)}\n`);
+    expect(r.events).toEqual([]);
+    expect(r.skipped[0]?.reason).toContain("reportJson");
+  });
+});

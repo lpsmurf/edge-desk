@@ -1,0 +1,117 @@
+// Offline join for `world-calibration`: saved World quote histories + saved Phoenix 1m candles
+// -> scored rows. No network, no clock: the same files always give the same report.
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  type Candle1m,
+  fairYes,
+  realizedVolAnnualized,
+  WIDE_SPREAD,
+  type WorldCalibrationRow,
+} from "@edge-desk/core";
+
+export const PHOENIX_FILE = "phoenix-btc-1m.json";
+const MIN_MS = 60_000;
+/** Realised-vol lookback, same as the scan (VOL_LOOKBACK in apps/mcp). */
+export const VOL_LOOKBACK = 120;
+/** World prices are in 1e-11 USD. */
+const PRICE_SCALE = 1e-11;
+
+interface Quote {
+  bid: number | null;
+  ask: number | null;
+  ts: number;
+}
+
+export interface WorldMarketFile {
+  ticker: string;
+  market: {
+    result: string;
+    openTime: number;
+    closeTime: number;
+    metadata: { open_price: number; close_price: number };
+    rulesSecondary?: { tokens?: { window?: { value?: string } } };
+  };
+  prices: { yes: Quote[] };
+}
+
+export interface PhoenixFile {
+  source: string;
+  fetchedAt: string;
+  symbol: string;
+  interval: "1m";
+  requestedFromMs: number;
+  requestedToMs: number;
+  coverage: { count: number; firstMs: number | null; lastMs: number | null };
+  candles: Candle1m[];
+}
+
+export async function loadMarkets(dir: string): Promise<WorldMarketFile[]> {
+  const names = (await readdir(dir)).filter((n) => n.startsWith("WXBTC") && n.endsWith(".json")).sort();
+  const out: WorldMarketFile[] = [];
+  for (const n of names) out.push(JSON.parse(await readFile(join(dir, n), "utf8")) as WorldMarketFile);
+  return out;
+}
+
+export async function loadPhoenix(path: string): Promise<PhoenixFile> {
+  return JSON.parse(await readFile(path, "utf8")) as PhoenixFile;
+}
+
+/** Time span (ms) that the fixtures need: 120 candles before the first open up to the last close. */
+export function neededSpanMs(markets: WorldMarketFile[]): { fromMs: number; toMs: number } {
+  const opens = markets.map((m) => m.market.openTime * 1000);
+  const closes = markets.map((m) => m.market.closeTime * 1000);
+  return { fromMs: Math.min(...opens) - (VOL_LOOKBACK + 5) * MIN_MS, toMs: Math.max(...closes) + MIN_MS };
+}
+
+const finite = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
+
+/**
+ * Rows for every 5-minute quote of every market that lies before close. A row has a World mid
+ * when yes bid and ask are present, and a model value when spot candle and the 120 prior candles
+ * are all present and consecutive. `basisUsd` is added to spot (Phoenix minus Chainlink, default 0). Spot = close of the 1m candle containing the row time.
+ */
+export function buildRows(
+  markets: WorldMarketFile[],
+  candles: Candle1m[],
+  basisUsd = 0,
+): WorldCalibrationRow[] {
+  const byT = new Map<number, Candle1m>();
+  for (const c of candles) if (c.isFinal) byT.set(c.t, c);
+  const rows: WorldCalibrationRow[] = [];
+  for (const m of markets) {
+    const closeSec = m.market.closeTime;
+    const openUsd = m.market.metadata.open_price * PRICE_SCALE;
+    const twapSec = Number(m.market.rulesSecondary?.tokens?.window?.value ?? 60);
+    const outcomeUp = m.market.result === "yes";
+    for (const q of m.prices.yes) {
+      if (q.ts >= closeSec) continue;
+      const hasQuote = finite(q.bid) && finite(q.ask);
+      const mid = hasQuote ? ((q.bid as number) + (q.ask as number)) / 2 : null;
+      const wide = hasQuote ? (q.ask as number) - (q.bid as number) > WIDE_SPREAD : false;
+      let modelYes: number | null = null;
+      const minuteMs = Math.floor(q.ts / 60) * MIN_MS;
+      const spot = byT.get(minuteMs);
+      if (spot) {
+        const closes: number[] = [];
+        for (let k = VOL_LOOKBACK; k >= 1; k--) {
+          const c = byT.get(minuteMs - k * MIN_MS);
+          if (!c) break;
+          closes.push(c.c);
+        }
+        if (closes.length === VOL_LOOKBACK) {
+          modelYes = fairYes({
+            S: spot.c,
+            K: openUsd,
+            tauSec: closeSec - q.ts,
+            sigmaAnnual: realizedVolAnnualized(closes, 1),
+            twapSec,
+            basis: basisUsd,
+          }).pYes;
+        }
+      }
+      rows.push({ ticker: m.ticker, ts: q.ts, worldMid: mid, modelYes, wide, outcomeUp });
+    }
+  }
+  return rows;
+}
