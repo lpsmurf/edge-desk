@@ -3,6 +3,7 @@
 // Read-only: no orders, no signing, no keys other than WORLD_API_KEY (live mode, from env).
 import { parseArgs } from "node:util";
 import type { Idea } from "@edge-desk/core";
+import { protocolFeeFromEnv } from "./config.js";
 import { PARAMS, runScan, SUPPORTED_SERIES } from "./run-scan.js";
 import { envelopeErrors } from "./schema.js";
 
@@ -20,7 +21,7 @@ function ageSec(idea: Idea, source: string, nowMs: number): string {
 function printTable(ideas: Idea[], nowMs: number, notes: string[]): void {
   for (const n of notes) console.log(`# ${n}`);
   console.log(
-    `# fees: World protocol fee unverified (0 used), platform fee scale ${PARAMS.platformFeeScale}, ` +
+    `# fees: World protocol fee unverified (0 used) unless WORLD_PROTOCOL_FEE is set, platform fee scale ${PARAMS.platformFeeScale}, ` +
       `slippage ${PARAMS.slippagePerContract}/contract; min net edge ${PARAMS.minNetEdge}; scanned ${new Date(nowMs).toISOString()}`,
   );
   const header = [
@@ -72,7 +73,12 @@ async function main(): Promise<number> {
     : SUPPORTED_SERIES;
 
   // Throws ScanError when every World series failed: exit 1 via the handler below.
-  const envelope = await runScan({ fixtures: values.fixtures, series });
+  const protocolFee = protocolFeeFromEnv();
+  const envelope = await runScan({
+    fixtures: values.fixtures,
+    series,
+    ...(protocolFee === undefined ? {} : { protocolFeePerContract: protocolFee }),
+  });
   const nowMs = Date.parse(envelope.generatedAt);
 
   if (values.json) {

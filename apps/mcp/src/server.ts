@@ -52,14 +52,15 @@ export function createServer(handlers: Handlers = createHandlers()): McpServer {
   server.registerTool(
     "prepare_ticket",
     {
-      description: `Prepare (never sign) an unsigned ticket for an actionable live World idea (id) or a Phoenix order. Refuses fixture and non-actionable ideas. Currently returns status "unavailable" until the order builder lands. ${UNTRUSTED}`,
+      description: `Prepare (never sign) an unsigned ticket for an actionable live World idea (id) or a Phoenix order. Refuses fixture and non-actionable ideas. Phoenix orders (side buy/sell = long/short, authority = public key only) return an UNSIGNED base64 v0 transaction plus summary; sign it in your wallet, this server never signs or accepts keys. World ideas still return "unavailable" until their order builder lands. ${UNTRUSTED}`,
       inputSchema: {
         id: z.string().min(1).max(200).optional(),
         phoenix: z
           .object({
             symbol: z.string().min(1).max(32),
             side: z.enum(["buy", "sell"]),
-            baseUnits: z.number().positive(),
+            baseUnits: z.number().positive().max(1e12),
+            maxSlippageBps: z.number().int().min(1).max(5000).optional(),
             authority: z
               .string()
               .max(64)

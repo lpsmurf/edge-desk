@@ -1,5 +1,6 @@
 // Records quotes, fair values and outcomes into the paper ledger.
 export const PACKAGE = "@edge-desk/recorder";
+export { ConfigError, MAX_PROTOCOL_FEE, protocolFeeFromEnv } from "./config.js";
 export type { LeaderboardFile, Row as LeaderboardRow } from "./leaderboard.js";
 export {
   CALIBRATE_COMMAND,
