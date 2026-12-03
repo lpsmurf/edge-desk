@@ -1,0 +1,82 @@
+import { describe, expect, it } from "vitest";
+import type { TopOfBookWithTs } from "./evaluate.js";
+import { checkWorldOrder, type WorldCheckTicket } from "./world-check.js";
+
+const NOW = 1_796_313_710_000;
+const TS = NOW / 1000 - 2;
+// Recorded 2026-12-03, WXBTC60M-26DEC031600-60 top of book.
+const book = (): TopOfBookWithTs => ({
+  yes: { bid: 0.4231729, ask: 0.71495507, bidQty: 13.988665, askQty: 13.988665, tsSec: TS },
+  no: { bid: 0.28498829, ask: 0.57681542, bidQty: 17.338765, askQty: 17.338765, tsSec: TS },
+});
+const ticket = (over: Partial<WorldCheckTicket> = {}): WorldCheckTicket => ({
+  side: "no",
+  sizeAtomicUsdc: "5000000",
+  maxAvgPrice: 0.5883,
+  expiresAtMs: NOW + 60_000,
+  minNetEdge: 0.02,
+  ...over,
+});
+const fresh = (over: Partial<Parameters<typeof checkWorldOrder>[1]> = {}) => ({
+  book: book(),
+  readAtMs: NOW - 1000,
+  fairSide: 0.7,
+  feesPerContract: 0.01,
+  ...over,
+});
+
+describe("checkWorldOrder", () => {
+  it("accepts a fresh book within limits and walks whole contracts", () => {
+    const r = checkWorldOrder(ticket(), fresh(), NOW);
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.contracts).toBe(8); // $5 / 0.5768 = 8.67 -> 8 whole contracts
+    expect(r.avgPrice).toBeCloseTo(0.57681542, 8);
+    expect(r.netEdgePerContract).toBeCloseTo(0.7 - 0.57681542 - 0.01, 8);
+  });
+
+  it("refuses an expired ticket", () => {
+    const r = checkWorldOrder(ticket({ expiresAtMs: NOW }), fresh(), NOW);
+    expect(r).toEqual({ ok: false, reason: expect.stringMatching(/^expired/) });
+  });
+
+  it("refuses a stale book by read time or by the older side's ts", () => {
+    expect(checkWorldOrder(ticket(), fresh({ readAtMs: NOW - 30_001 }), NOW).ok).toBe(false);
+    const b = book();
+    if (b.yes) b.yes.tsSec = NOW / 1000 - 31; // the other side, still counts
+    const r = checkWorldOrder(ticket(), fresh({ book: b }), NOW);
+    expect(r.ok === false && r.reason).toMatch(/^stale/);
+  });
+
+  it("refuses when the ticket side has no ask", () => {
+    const b = book();
+    if (b.no) {
+      b.no.ask = null;
+      b.no.askQty = null;
+    }
+    const r = checkWorldOrder(ticket(), fresh({ book: b }), NOW);
+    expect(r.ok === false && r.reason).toMatch(/no ask on the NO side/);
+    const gone = checkWorldOrder(ticket(), fresh({ book: { yes: book().yes, no: null } }), NOW);
+    expect(gone.ok).toBe(false);
+  });
+
+  it("refuses when the price moved past the max average price", () => {
+    const r = checkWorldOrder(ticket({ maxAvgPrice: 0.57 }), fresh(), NOW);
+    expect(r.ok === false && r.reason).toMatch(/^price moved: average price/);
+  });
+
+  it("refuses when the stake no longer buys a whole contract", () => {
+    const r = checkWorldOrder(ticket({ sizeAtomicUsdc: "500000" }), fresh(), NOW);
+    expect(r.ok === false && r.reason).toMatch(/one whole contract/);
+  });
+
+  it("refuses when the net edge is gone", () => {
+    const r = checkWorldOrder(ticket(), fresh({ fairSide: 0.6 }), NOW);
+    expect(r.ok === false && r.reason).toMatch(/^edge gone/);
+    // fees alone can remove it
+    expect(checkWorldOrder(ticket(), fresh({ feesPerContract: 0.11 }), NOW).ok).toBe(false);
+  });
+
+  it("refuses a malformed size", () => {
+    expect(checkWorldOrder(ticket({ sizeAtomicUsdc: "5e6" }), fresh(), NOW).ok).toBe(false);
+  });
+});

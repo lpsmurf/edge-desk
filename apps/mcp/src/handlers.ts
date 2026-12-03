@@ -1,6 +1,7 @@
 // Tool handlers shared by the MCP server and the `edge` CLI. Read-only: nothing here signs or submits.
 import { createHash } from "node:crypto";
 import {
+  checkWorldOrder as coreCheckWorldOrder,
   evaluateWorldMarket as coreEvaluateWorldMarket,
   type DataMode,
   type Evaluation,
@@ -10,6 +11,9 @@ import {
   parseLedger,
   realizedVolAnnualized,
   summarizeLedger,
+  validateLedgerEvent,
+  type WorldFillEvent,
+  type WorldFillFlag,
 } from "@edge-desk/core";
 import {
   CALIBRATE_COMMAND,
@@ -18,6 +22,7 @@ import {
   displayPath,
   type Envelope,
   formatReport,
+  openLedgerWriter,
   paperLedgerPath,
   protocolFeeFromEnv,
   readLedgerText,
@@ -29,10 +34,19 @@ import {
   DEFAULT_TICKET_LIMITS,
   expectedOrderFromSummary,
   isPublicKey,
+  isSignature,
   type TicketLimits,
   TxCheckError,
   verifyOrderTx,
 } from "@edge-desk/ticket";
+import {
+  buildWorldOrderTicket,
+  type WorldBuyOutcomeArgs,
+  WorldOrderError,
+  type WorldOrderTicket,
+  worldBuyOutcomeArgs,
+  worldOrderLimitsFromEnv,
+} from "@edge-desk/ticket/world-order";
 import {
   type BuildMarketOrderInput,
   buildOrderTicket,
@@ -233,6 +247,44 @@ export const defaultReferenceSource: ReferenceSource = async (asset, nowMs) => {
   };
 };
 
+export const WORLD_TICKET_MAX_ENTRIES = 200;
+/** Tickets stay readable this long after expiry, so a late PayBox approval can still be recorded. */
+export const WORLD_TICKET_RETAIN_AFTER_EXPIRY_MS = 60 * 60_000;
+/** World protocol fee above this per contract is treated as a typo. */
+export const MAX_WORLD_PROTOCOL_FEE_PER_CONTRACT = 0.1;
+
+export const WORLD_ORDER_INSTRUCTION =
+  "Show this ticket to the user. Only after their explicit go-ahead, call check_world_order with a fresh world_orderbook read, then submit world_buy_outcome ONCE with these arguments plus the user's credential_id, under an approval-gated grant; the user approves in PayBox. Never resubmit this ticket.";
+const WORLD_CHECK_INSTRUCTION =
+  "Still valid. If the user has given their explicit go-ahead, submit world_buy_outcome ONCE with payboxArgs plus the user's credential_id, under an approval-gated grant, then poll PayBox get_request and call record_world_fill. Never resubmit this ticket.";
+
+const PAYBOX_REQUEST_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+/**
+ * EDGE_WORLD_PROTOCOL_FEE_PER_CONTRACT (cash per contract, 0–0.1). Unset = unverified, so no stake is
+ * suggested. Invalid values are ignored with a note rather than guessed.
+ */
+export function worldProtocolFeeFromEnv(env: Record<string, string | undefined>): {
+  fee: number | undefined;
+  notes: string[];
+} {
+  const raw = env.EDGE_WORLD_PROTOCOL_FEE_PER_CONTRACT;
+  if (raw === undefined || raw.trim() === "") return { fee: undefined, notes: [] };
+  const n = Number(raw);
+  if (Number.isFinite(n) && n >= 0 && n <= MAX_WORLD_PROTOCOL_FEE_PER_CONTRACT) {
+    return {
+      fee: n,
+      notes: [`World protocol fee ${n} per contract from EDGE_WORLD_PROTOCOL_FEE_PER_CONTRACT`],
+    };
+  }
+  return {
+    fee: undefined,
+    notes: [
+      `EDGE_WORLD_PROTOCOL_FEE_PER_CONTRACT="${raw.slice(0, 32)}" ignored: must be a number from 0 to ${MAX_WORLD_PROTOCOL_FEE_PER_CONTRACT}; fee treated as unverified`,
+    ],
+  };
+}
+
 /** Tolerated clock difference between this machine and data timestamps. */
 const CLOCK_SKEW_MS = 5_000;
 
@@ -258,8 +310,62 @@ function canonicalJson(v: unknown): string {
   return JSON.stringify(v) ?? "null";
 }
 
+export type PrepareWorldOrderResult =
+  | {
+      status: "prepared";
+      ticket: WorldOrderTicket;
+      /** Tool the user's own session calls; Edge Desk never calls it. */
+      payboxTool: "world_buy_outcome";
+      /** Arguments for that tool; the user's session adds its own credential_id. */
+      payboxArgs: WorldBuyOutcomeArgs;
+      instruction: string;
+      notes: string[];
+    }
+  | { status: "refused"; reason: string };
+
+export interface CheckWorldOrderInput {
+  ticketId: string;
+  /** Fresh raw `world_get_markets` output for the ticket's market. */
+  market: unknown;
+  /** Fresh raw `world_orderbook` output. */
+  orderbook: unknown;
+  read_at: string;
+}
+
+export type CheckWorldOrderResult =
+  | {
+      status: "valid";
+      ticketId: string;
+      avgPrice: number;
+      contracts: number;
+      netEdgePerContract: number;
+      payboxTool: "world_buy_outcome";
+      payboxArgs: WorldBuyOutcomeArgs;
+      expiresAt: string;
+      instruction: string;
+    }
+  | { status: "refused"; reason: string };
+
+export interface RecordWorldFillInput {
+  ticketId: string;
+  payboxRequestId?: string | undefined;
+  txSignature?: string | undefined;
+  filledContracts: number;
+  avgPrice: number;
+}
+
+export type RecordWorldFillResult =
+  | { status: "recorded"; event: WorldFillEvent; ledger: string }
+  | { status: "refused"; reason: string };
+
 export interface Handlers {
   evaluateWorldMarket(input: EvaluateWorldInput): Promise<EvaluateWorldResult>;
+  /** Evaluation → World order ticket + PayBox world_buy_outcome arguments. Never submits. */
+  prepareWorldOrder(input: { evaluationId: string }): Promise<PrepareWorldOrderResult>;
+  /** Re-walks a fresh World book (and a fresh Phoenix reference) against a ticket. */
+  checkWorldOrder(input: CheckWorldOrderInput): Promise<CheckWorldOrderResult>;
+  /** Appends a world-fill event to the paper ledger. */
+  recordWorldFill(input: RecordWorldFillInput): Promise<RecordWorldFillResult>;
   /** A stored evaluation by id, or undefined when unknown or older than 5 minutes. */
   getEvaluation(id: string, nowMs?: number): StoredEvaluation | undefined;
   listIdeas(input?: ListIdeasInput): Promise<ListIdeasResult>;
@@ -409,7 +515,67 @@ export function createHandlers(
   ticketLimits: () => TicketLimits = () => ticketLimitsFromEnv(process.env),
   referenceSource: ReferenceSource = defaultReferenceSource,
   clock: () => number = Date.now,
+  env: Record<string, string | undefined> = process.env,
 ): Handlers {
+  const feeConfig = worldProtocolFeeFromEnv(env);
+  const tickets = new Map<
+    string,
+    { ticket: WorldOrderTicket; yesMint: string; noMint: string; recorded: boolean }
+  >();
+  const pruneTickets = (nowMs: number) => {
+    for (const [id, t] of tickets) {
+      if (nowMs - t.ticket.expiresAtMs > WORLD_TICKET_RETAIN_AFTER_EXPIRY_MS) tickets.delete(id);
+    }
+    while (tickets.size > WORLD_TICKET_MAX_ENTRIES) {
+      const oldest = tickets.keys().next().value;
+      if (oldest === undefined) break;
+      tickets.delete(oldest);
+    }
+  };
+
+  type FreshEvaluation =
+    | { ok: true; evaluation: Evaluation; reference: PhoenixReference; params: object; evalNowMs: number }
+    | { ok: false; reason: string };
+  /** Asset checks, a live Phoenix reference and the core evaluation for one parsed snapshot. */
+  const evaluateSnapshot = async (
+    snapshot: WorldMarketSnapshot,
+    params: { stakeUsd: number; bankrollUsd?: number; kellyFraction?: number },
+    nowMs: number,
+  ): Promise<FreshEvaluation> => {
+    const asset = assetFromTicker(snapshot.ticker);
+    if (asset === null) return { ok: false, reason: `unsupported asset for ticker ${snapshot.ticker}` };
+    // The Phoenix reference is chosen by asset, so every asset hint in the payload must agree.
+    if (assetFromTicker(snapshot.eventTicker) !== asset) {
+      return { ok: false, reason: `event ticker ${snapshot.eventTicker} disagrees with asset ${asset}` };
+    }
+    if (!snapshot.settlementSource?.includes(`${asset}/USD`)) {
+      return { ok: false, reason: `settlement source does not name ${asset}/USD` };
+    }
+
+    let reference: PhoenixReference;
+    try {
+      reference = await referenceSource(asset, nowMs);
+    } catch (err) {
+      return {
+        ok: false,
+        reason: `Phoenix reference unavailable for ${asset}: ${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
+    // Re-sample the clock: the Phoenix fetch takes time, and freshness and the settlement-window
+    // check must use the time the evaluation is actually made.
+    const evalNowMs = clock();
+    if (reference.readAtMs > evalNowMs + CLOCK_SKEW_MS) {
+      return { ok: false, reason: `Phoenix reference for ${asset} is timestamped in the future` };
+    }
+    const evaluation = coreEvaluateWorldMarket(snapshot, reference, {
+      ...params,
+      ...(feeConfig.fee === undefined ? {} : { protocolFeePerContract: feeConfig.fee }),
+      nowMs: evalNowMs,
+    });
+    if (snapshot.openPriceVerified === false) evaluation.reasons.push("open price not cross-checked");
+    return { ok: true, evaluation, reference, params, evalNowMs };
+  };
+
   const evaluations = new Map<string, StoredEvaluation>();
   const getEvaluation = (id: string, nowMs: number = clock()): StoredEvaluation | undefined => {
     const e = evaluations.get(id);
@@ -445,42 +611,17 @@ export function createHandlers(
       const parsed = parseWorldMcpSnapshot({ market, orderbook, read_at }, { nowMs });
       if (!parsed.ok) return { ok: false, reason: parsed.reason };
       const snapshot = parsed.snapshot;
-      const asset = assetFromTicker(snapshot.ticker);
-      if (asset === null) return { ok: false, reason: `unsupported asset for ticker ${snapshot.ticker}` };
-      // The Phoenix reference is chosen by asset, so every asset hint in the payload must agree.
-      if (assetFromTicker(snapshot.eventTicker) !== asset) {
-        return { ok: false, reason: `event ticker ${snapshot.eventTicker} disagrees with asset ${asset}` };
-      }
-      if (!snapshot.settlementSource?.includes(`${asset}/USD`)) {
-        return { ok: false, reason: `settlement source does not name ${asset}/USD` };
-      }
-
-      let reference: PhoenixReference;
-      try {
-        reference = await referenceSource(asset, nowMs);
-      } catch (err) {
-        return {
-          ok: false,
-          reason: `Phoenix reference unavailable for ${asset}: ${err instanceof Error ? err.message : String(err)}`,
-        };
-      }
-
       const params = {
         stakeUsd,
         ...(bankrollUsd === undefined ? {} : { bankrollUsd }),
         ...(kellyFraction === undefined ? {} : { kellyFraction }),
       };
-      // Re-sample the clock: the Phoenix fetch takes time, and freshness and the settlement-window
-      // check must use the time the evaluation is actually made.
-      const evalNowMs = clock();
-      if (reference.readAtMs > evalNowMs + CLOCK_SKEW_MS) {
-        return { ok: false, reason: `Phoenix reference for ${asset} is timestamped in the future` };
-      }
-      const evaluation = coreEvaluateWorldMarket(snapshot, reference, { ...params, nowMs: evalNowMs });
-      if (snapshot.openPriceVerified === false) evaluation.reasons.push("open price not cross-checked");
+      const fresh = await evaluateSnapshot(snapshot, params, nowMs);
+      if (!fresh.ok) return fresh;
+      const { evaluation, reference, evalNowMs } = fresh;
 
       const inputHash = createHash("sha256")
-        .update(canonicalJson({ snapshot, reference, params }))
+        .update(canonicalJson({ snapshot, reference, params, protocolFee: feeConfig.fee }))
         .digest("hex");
       const evaluationId = `ev_${inputHash.slice(0, 16)}`;
       // Re-insert so the entry is the newest; evict the oldest beyond the cap.
@@ -500,8 +641,175 @@ export function createHandlers(
         notes: [
           "World data was passed by the agent and is not verified by Edge Desk; Phoenix was read live.",
           "Nothing is signed or traded by this evaluation.",
+          ...feeConfig.notes,
         ],
       };
+    },
+
+    async prepareWorldOrder({ evaluationId }) {
+      const refuse = (reason: string): PrepareWorldOrderResult => ({ status: "refused", reason });
+      const nowMs = clock();
+      const stored = getEvaluation(evaluationId, nowMs);
+      if (!stored) {
+        return refuse(
+          "unknown or expired evaluation: run evaluate_world_market again (evaluations last 5 minutes)",
+        );
+      }
+      const { evaluation: ev, snapshot } = stored;
+      if (ev.verdict !== "edge-yes" && ev.verdict !== "edge-no") {
+        return refuse(`verdict is ${ev.verdict}, not an edge: ${ev.reasons.join("; ")}`);
+      }
+      const side = ev.verdict === "edge-yes" ? "yes" : "no";
+      const sideEval = ev.sides[side];
+      if (!sideEval) return refuse(`no ${side.toUpperCase()} side in the evaluation`);
+      if (!(ev.suggestedStakeUsd > 0)) {
+        return refuse(`no stake suggested (stake withheld): ${ev.reasons.join("; ")}`);
+      }
+      const { limits, notes } = worldOrderLimitsFromEnv(env);
+      let ticket: WorldOrderTicket;
+      try {
+        ticket = buildWorldOrderTicket(
+          {
+            evaluationId,
+            inputHash: stored.inputHash,
+            ticker: snapshot.ticker,
+            title: snapshot.title,
+            side,
+            mint: side === "yes" ? snapshot.yesMint : snapshot.noMint,
+            yesMint: snapshot.yesMint,
+            noMint: snapshot.noMint,
+            stakeUsd: ev.suggestedStakeUsd,
+            avgPrice: sideEval.price,
+            netEdgePerContract: sideEval.netEdgePerContract,
+            contracts: Math.floor((ev.suggestedStakeUsd + 1e-9) / sideEval.price),
+          },
+          limits,
+          nowMs,
+        );
+      } catch (err) {
+        if (err instanceof WorldOrderError) return refuse(`${err.reason}: ${err.message}`);
+        throw err;
+      }
+      tickets.delete(ticket.id);
+      tickets.set(ticket.id, { ticket, yesMint: snapshot.yesMint, noMint: snapshot.noMint, recorded: false });
+      pruneTickets(nowMs);
+      return {
+        status: "prepared",
+        ticket,
+        payboxTool: "world_buy_outcome",
+        payboxArgs: worldBuyOutcomeArgs(ticket),
+        instruction: WORLD_ORDER_INSTRUCTION,
+        notes: [
+          "Edge Desk never submits or signs, and never takes a PayBox credential_id.",
+          `Expires ${new Date(ticket.expiresAtMs).toISOString()}; size is atomic USDC (1e-6).`,
+          ...notes,
+        ],
+      };
+    },
+
+    async checkWorldOrder({ ticketId, market, orderbook, read_at }) {
+      const refuse = (reason: string): CheckWorldOrderResult => ({ status: "refused", reason });
+      const nowMs = clock();
+      const entry = tickets.get(ticketId);
+      if (!entry) return refuse("unknown ticket: prepare_world_order again");
+      const { ticket } = entry;
+      if (!(nowMs < ticket.expiresAtMs)) return refuse("expired: ticket is past its expiry");
+      const parsed = parseWorldMcpSnapshot({ market, orderbook, read_at }, { nowMs });
+      if (!parsed.ok) return refuse(parsed.reason);
+      const snapshot = parsed.snapshot;
+      if (snapshot.ticker !== ticket.ticker) return refuse("wrong market: ticker differs from the ticket");
+      if (snapshot.yesMint !== entry.yesMint || snapshot.noMint !== entry.noMint) {
+        return refuse("wrong mint: market mints differ from the ticket");
+      }
+      if (ticket.mint !== (ticket.side === "yes" ? snapshot.yesMint : snapshot.noMint)) {
+        return refuse("wrong mint: ticket mint is not this side's mint");
+      }
+      const stakeUsd = Number(ticket.sizeAtomicUsdc) / 1e6;
+      const fresh = await evaluateSnapshot(snapshot, { stakeUsd }, nowMs);
+      if (!fresh.ok) return refuse(fresh.reason);
+      const ev = fresh.evaluation;
+      if (ev.fair === null) return refuse(`no fresh fair value (${ev.verdict}): ${ev.reasons.join("; ")}`);
+      if (ev.verdict === "stale") return refuse(`stale: ${ev.reasons.join("; ")}`);
+      const sideEval = ev.sides[ticket.side];
+      if (sideEval && sideEval.fees.unverified.length > 0) {
+        return refuse(`fees unverified: ${sideEval.fees.unverified.join(", ")}`);
+      }
+      const r = coreCheckWorldOrder(
+        ticket,
+        {
+          book: snapshot.book,
+          readAtMs: snapshot.readAtMs,
+          fairSide: ev.fair[ticket.side],
+          feesPerContract: sideEval?.fees.total ?? 0,
+        },
+        fresh.evalNowMs,
+      );
+      if (!r.ok) return refuse(r.reason);
+      return {
+        status: "valid",
+        ticketId,
+        avgPrice: r.avgPrice,
+        contracts: r.contracts,
+        netEdgePerContract: r.netEdgePerContract,
+        payboxTool: "world_buy_outcome",
+        payboxArgs: worldBuyOutcomeArgs(ticket),
+        expiresAt: new Date(ticket.expiresAtMs).toISOString(),
+        instruction: WORLD_CHECK_INSTRUCTION,
+      };
+    },
+
+    async recordWorldFill({ ticketId, payboxRequestId, txSignature, filledContracts, avgPrice }) {
+      const refuse = (reason: string): RecordWorldFillResult => ({ status: "refused", reason });
+      const nowMs = clock();
+      pruneTickets(nowMs);
+      const entry = tickets.get(ticketId);
+      if (!entry) return refuse("unknown ticket (or retained window passed)");
+      if (entry.recorded) return refuse("this ticket's fill is already recorded");
+      if (payboxRequestId === undefined && txSignature === undefined) {
+        return refuse("pass the PayBox request id or the transaction signature");
+      }
+      if (payboxRequestId !== undefined && !PAYBOX_REQUEST_ID.test(payboxRequestId)) {
+        return refuse("payboxRequestId must be 1-128 characters A-Z, a-z, 0-9, _ or -");
+      }
+      if (txSignature !== undefined && !isSignature(txSignature)) {
+        return refuse("txSignature must be a base58 64-byte Solana signature");
+      }
+      if (!(Number.isFinite(filledContracts) && filledContracts > 0 && filledContracts <= 1e9)) {
+        return refuse("filledContracts must be a positive number");
+      }
+      if (!(avgPrice > 0 && avgPrice <= 1)) return refuse("avgPrice must be in (0, 1]");
+      const { ticket } = entry;
+      const flags: WorldFillFlag[] = [];
+      if (nowMs > ticket.expiresAtMs) flags.push("approved-after-expiry");
+      if (avgPrice > ticket.maxAvgPrice) flags.push("above-max-avg-price");
+      const event: WorldFillEvent = {
+        v: 1,
+        type: "world-fill",
+        ts: new Date(nowMs).toISOString(),
+        source: "world",
+        ticketId: ticket.id,
+        evaluationId: ticket.evaluationId,
+        marketTicker: ticket.ticker,
+        side: ticket.side,
+        mint: ticket.mint,
+        sizeAtomicUsdc: ticket.sizeAtomicUsdc,
+        filledContracts,
+        avgPrice,
+        flags,
+        ...(payboxRequestId === undefined ? {} : { payboxRequestId }),
+        ...(txSignature === undefined ? {} : { txSignature }),
+      };
+      const valid = validateLedgerEvent(event);
+      if (typeof valid === "string") return refuse(`invalid ledger event: ${valid}`);
+      const path = ledgerPaths().paper;
+      const writer = await openLedgerWriter(path);
+      try {
+        await writer.append(event);
+      } finally {
+        await writer.close();
+      }
+      entry.recorded = true;
+      return { status: "recorded", event, ledger: displayPath(path) };
     },
 
     async listIdeas({ minNetEdge, actionableOnly, limit } = {}) {

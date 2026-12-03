@@ -1,0 +1,40 @@
+{
+  "_source": "PayBox get_contract paybox://plugins/world, read-only, 2026-12-03. Trading tool input schemas only; descriptions trimmed.",
+  "world_buy_outcome": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "credential_id": { "type": "string" },
+      "market_mint": { "type": "string" },
+      "size": { "type": "string" },
+      "slippage_bps": { "default": null, "format": "int64", "type": ["integer", "null"] },
+      "value_cents": { "default": null, "format": "int64", "type": ["integer", "null"] }
+    },
+    "required": ["credential_id", "market_mint", "size"],
+    "type": "object"
+  },
+  "world_buy_outcome_notes": "size = exact-in amount in atomic USDC units; approval-gated grant returns pending_approval; never re-call for the same request.",
+  "world_change_position": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "credential_id": { "type": "string" },
+      "market_mint": { "type": "string" },
+      "side": { "type": "string" },
+      "size": { "type": "string" },
+      "slippage_bps": { "default": null, "format": "int64", "type": ["integer", "null"] },
+      "value_cents": { "default": null, "format": "int64", "type": ["integer", "null"] }
+    },
+    "required": ["credential_id", "market_mint", "side", "size"],
+    "type": "object"
+  },
+  "world_redeem": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "credential_id": { "type": "string" },
+      "market_mint": { "type": "string" },
+      "size": { "type": "string" },
+      "value_cents": { "default": null, "format": "int64", "type": ["integer", "null"] }
+    },
+    "required": ["credential_id", "market_mint", "size"],
+    "type": "object"
+  }
+}

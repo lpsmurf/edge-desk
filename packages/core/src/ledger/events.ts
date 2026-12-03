@@ -81,7 +81,37 @@ export interface BasisObservationEvent extends EventBase {
   diff: number;
 }
 
-export type LedgerEvent = CalibrationPointEvent | EntryOpenedEvent | EntryClosedEvent | BasisObservationEvent;
+export type WorldFillFlag = "approved-after-expiry" | "above-max-avg-price";
+
+/**
+ * A World order the user submitted and approved in PayBox, from an Edge Desk ticket (spec 012 T005).
+ * Fill time is `ts`. At least one of payboxRequestId / txSignature is present.
+ */
+export interface WorldFillEvent extends EventBase {
+  type: "world-fill";
+  ticketId: string;
+  evaluationId: string;
+  marketTicker: string;
+  side: "yes" | "no";
+  /** The outcome mint the ticket named. */
+  mint: string;
+  /** Ticket size, integer string in atomic USDC. */
+  sizeAtomicUsdc: string;
+  /** Contracts actually filled (a partial fill is recorded at its size), > 0. */
+  filledContracts: number;
+  /** Average fill price per contract, in (0, 1]. */
+  avgPrice: number;
+  flags: WorldFillFlag[];
+  payboxRequestId?: string;
+  txSignature?: string;
+}
+
+export type LedgerEvent =
+  | CalibrationPointEvent
+  | EntryOpenedEvent
+  | EntryClosedEvent
+  | BasisObservationEvent
+  | WorldFillEvent;
 export type LedgerEventType = LedgerEvent["type"];
 
 export interface SkippedLine {
@@ -95,10 +125,23 @@ export interface ParsedLedger {
   skipped: SkippedLine[];
 }
 
-type FieldKind = "string" | "iso" | "number" | "nullable-number" | "boolean" | readonly string[];
+type FieldKind =
+  | "string"
+  | "iso"
+  | "number"
+  | "nullable-number"
+  | "boolean"
+  | "string-list"
+  | readonly string[];
 
 const SOURCES: readonly Source[] = ["world", "phoenix", "bookmaker", "model"];
 const RESOLVED_BY: readonly ResolvedBy[] = ["live", "backfill", "void-timeout"];
+const WORLD_FILL_FLAGS: readonly string[] = ["approved-after-expiry", "above-max-avg-price"];
+/** PayBox request ids as seen: short opaque tokens. */
+const PAYBOX_REQUEST_ID = /^[A-Za-z0-9_-]{1,128}$/;
+/** Base58 Solana transaction signature (format only). */
+const TX_SIGNATURE = /^[1-9A-HJ-NP-Za-km-z]{64,88}$/;
+const BASE58_KEY = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 /** Required fields per event type, beyond v, type, ts and source. */
 const SCHEMAS: Record<LedgerEventType, Record<string, FieldKind>> = {
@@ -140,6 +183,17 @@ const SCHEMAS: Record<LedgerEventType, Record<string, FieldKind>> = {
     worldOpen: "number",
     diff: "number",
   },
+  "world-fill": {
+    ticketId: "string",
+    evaluationId: "string",
+    marketTicker: "string",
+    side: ["yes", "no"],
+    mint: "string",
+    sizeAtomicUsdc: "string",
+    filledContracts: "number",
+    avgPrice: "number",
+    flags: "string-list",
+  },
 };
 
 const MAX_REASON = 120;
@@ -166,7 +220,33 @@ function fieldOk(value: unknown, kind: FieldKind): boolean {
       return value === null || (typeof value === "number" && Number.isFinite(value));
     case "boolean":
       return typeof value === "boolean";
+    case "string-list":
+      return Array.isArray(value) && value.every((x) => typeof x === "string");
   }
+}
+
+/** Checks beyond field types for a world-fill line; returns a reason or null. */
+function worldFillProblem(obj: Record<string, unknown>): string | null {
+  const n = obj.filledContracts as number;
+  const p = obj.avgPrice as number;
+  if (!(n > 0)) return "filledContracts must be > 0";
+  if (!(p > 0 && p <= 1)) return "avgPrice must be in (0, 1]";
+  if (!/^[0-9]{1,15}$/.test(obj.sizeAtomicUsdc as string)) return "invalid sizeAtomicUsdc";
+  if (!BASE58_KEY.test(obj.mint as string)) return "invalid mint";
+  if ((obj.flags as string[]).some((f) => !WORLD_FILL_FLAGS.includes(f))) return "unknown flag";
+  const rid = obj.payboxRequestId;
+  const sig = obj.txSignature;
+  if (rid === undefined && sig === undefined) return "needs payboxRequestId or txSignature";
+  if (rid !== undefined && !(typeof rid === "string" && PAYBOX_REQUEST_ID.test(rid))) {
+    return "invalid payboxRequestId";
+  }
+  if (sig !== undefined && !(typeof sig === "string" && TX_SIGNATURE.test(sig))) return "invalid txSignature";
+  return null;
+}
+
+/** The event, or the reason it is not a valid v1 ledger event. Use before appending a line. */
+export function validateLedgerEvent(raw: unknown): LedgerEvent | string {
+  return validate(raw);
 }
 
 /** Returns the event, or the reason it is not a valid v1 ledger event. */
@@ -186,6 +266,10 @@ function validate(raw: unknown): LedgerEvent | string {
   }
   if (type === "calibration-point" && obj.id !== undefined && typeof obj.id !== "string") {
     return "missing or invalid id";
+  }
+  if (type === "world-fill") {
+    const problem = worldFillProblem(obj);
+    if (problem !== null) return problem;
   }
   return obj as unknown as LedgerEvent;
 }

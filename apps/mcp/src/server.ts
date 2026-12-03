@@ -39,6 +39,56 @@ export function createServer(handlers: Handlers = createHandlers()): McpServer {
     (args) => run(() => handlers.evaluateWorldMarket(args)),
   );
 
+  const NEVER_SUBMITS =
+    "Edge Desk never submits or signs, never calls PayBox, and never takes a credential_id.";
+
+  server.registerTool(
+    "prepare_world_order",
+    {
+      description: `Turn an evaluate_world_market result (evaluationId, edge-yes or edge-no, fresh, with a suggested stake) into a World order ticket: exact YES/NO mint, size in atomic USDC, max slippage, max average price, expiry, plus the exact arguments for PayBox world_buy_outcome WITHOUT credential_id. Show the ticket to the user; only after their explicit go-ahead run check_world_order, then the user's own session submits world_buy_outcome once under an approval-gated grant and the user approves in PayBox. Refuses unknown/expired evaluations, non-edge verdicts and withheld stakes. ${NEVER_SUBMITS} ${UNTRUSTED}`,
+      inputSchema: { evaluationId: z.string().min(1).max(64) },
+    },
+    (args) => run(() => handlers.prepareWorldOrder(args)),
+  );
+
+  server.registerTool(
+    "check_world_order",
+    {
+      description: `Re-check a prepared World ticket right before submitting: pass a fresh world_get_markets output (market) and world_orderbook output (orderbook) for the same market, raw and unchanged, with read_at = the ISO time you read them. Edge Desk re-reads Phoenix and re-walks the book. Returns "valid" (with the world_buy_outcome arguments) or "refused" with the reason (expired, stale, price moved, edge gone, wrong mint). Submit only on "valid", once. ${NEVER_SUBMITS} ${UNTRUSTED}`,
+      inputSchema: {
+        ticketId: z.string().min(1).max(64),
+        market: z.record(z.string(), z.unknown()).describe("Fresh raw world_get_markets output"),
+        orderbook: z.record(z.string(), z.unknown()).describe("Fresh raw world_orderbook output"),
+        read_at: z.string().max(64).describe("ISO 8601 time you read the World data"),
+      },
+    },
+    (args) => run(() => handlers.checkWorldOrder(args)),
+  );
+
+  server.registerTool(
+    "record_world_fill",
+    {
+      description: `After PayBox reports the World order's final status, record the fill in the paper ledger, linked to the ticket and evaluation. Pass the PayBox request id and/or the transaction signature, the filled contracts (partial fills at their size) and the average price. Flags "approved-after-expiry" when approval came after the ticket expired. ${NEVER_SUBMITS} ${UNTRUSTED}`,
+      inputSchema: {
+        ticketId: z.string().min(1).max(64),
+        payboxRequestId: z
+          .string()
+          .max(128)
+          .regex(/^[A-Za-z0-9_-]+$/)
+          .optional(),
+        txSignature: z
+          .string()
+          .min(64)
+          .max(88)
+          .regex(/^[1-9A-HJ-NP-Za-km-z]+$/)
+          .optional(),
+        filledContracts: z.number().positive().max(1e9),
+        avgPrice: z.number().gt(0).max(1),
+      },
+    },
+    (args) => run(() => handlers.recordWorldFill(args)),
+  );
+
   server.registerTool(
     "list_ideas",
     {

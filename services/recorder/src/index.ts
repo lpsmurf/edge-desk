@@ -29,4 +29,4 @@ export {
   type SourceError,
   SUPPORTED_SERIES,
 } from "./run-scan.js";
-export { readLedgerText } from "./store.js";
+export { openLedgerWriter, readLedgerText } from "./store.js";

@@ -10,6 +10,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./world-order": {
+      "types": "./dist/world-order.d.ts",
+      "default": "./dist/world-order.js"
     }
   },
   "scripts": {

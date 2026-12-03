@@ -1,0 +1,79 @@
+// Re-check a World order ticket against a fresh order book before the user submits it (spec 012 T003).
+// Pure: no I/O, no clock (the caller passes nowMs). Structural ticket type so core never imports ticket.
+
+import { asksFor, walkBookWhole } from "./depth.js";
+import type { TopOfBookWithTs } from "./evaluate.js";
+
+/** Structural subset of packages/ticket's WorldOrderTicket. */
+export interface WorldCheckTicket {
+  side: "yes" | "no";
+  /** Integer string, atomic USDC (1e-6). */
+  sizeAtomicUsdc: string;
+  maxAvgPrice: number;
+  expiresAtMs: number;
+  minNetEdge: number;
+}
+
+export interface WorldCheckFresh {
+  book: TopOfBookWithTs;
+  /** When the agent read the fresh book. */
+  readAtMs: number;
+  /** Fair probability of the ticket's side, from a fresh reference. */
+  fairSide: number;
+  /** All fees per contract at the fresh price. */
+  feesPerContract: number;
+}
+
+export type WorldCheckResult =
+  | { ok: true; avgPrice: number; contracts: number; netEdgePerContract: number }
+  | { ok: false; reason: string };
+
+/** A re-check book older than this is refused (spec 011 near-close World limit). */
+export const WORLD_CHECK_MAX_BOOK_AGE_MS = 30_000;
+
+/**
+ * Refuses, in order: expired ticket → stale book (older of read time and either side's ts) → no ask on
+ * the ticket side → stake buys no whole contract → average price above the ticket's max → net edge
+ * (fairSide − avgPrice − fees) below the ticket's minimum.
+ */
+export function checkWorldOrder(
+  ticket: WorldCheckTicket,
+  fresh: WorldCheckFresh,
+  nowMs: number,
+): WorldCheckResult {
+  const refuse = (reason: string): WorldCheckResult => ({ ok: false, reason });
+  if (!(nowMs < ticket.expiresAtMs)) return refuse("expired: ticket is past its expiry");
+
+  const ts = [fresh.book.yes?.tsSec, fresh.book.no?.tsSec]
+    .filter((t): t is number => typeof t === "number")
+    .map((t) => t * 1000);
+  const oldestMs = Math.min(fresh.readAtMs, ...ts);
+  const ageMs = nowMs - oldestMs;
+  if (!Number.isFinite(ageMs) || ageMs > WORLD_CHECK_MAX_BOOK_AGE_MS) {
+    return refuse(`stale: fresh book is ${ageMs} ms old, limit ${WORLD_CHECK_MAX_BOOK_AGE_MS} ms`);
+  }
+
+  const asks = asksFor(ticket.side, fresh.book);
+  if (asks.length === 0) return refuse(`no ask on the ${ticket.side.toUpperCase()} side`);
+
+  if (!/^[0-9]{1,15}$/.test(ticket.sizeAtomicUsdc)) return refuse("ticket size is not an integer");
+  // +1 atomic unit: the ticket size was rounded down from the stake, which must not cost a whole contract.
+  const stakeUsd = (Number(ticket.sizeAtomicUsdc) + 1) / 1e6;
+  const fill = walkBookWhole(asks, stakeUsd);
+  if (fill.avgPrice === null || fill.contracts === 0) {
+    return refuse("price moved: the ticket's stake no longer buys one whole contract");
+  }
+  if (fill.avgPrice > ticket.maxAvgPrice) {
+    return refuse(
+      `price moved: average price ${fill.avgPrice.toFixed(4)} above max ${ticket.maxAvgPrice.toFixed(4)}`,
+    );
+  }
+
+  const netEdgePerContract = fresh.fairSide - fill.avgPrice - fresh.feesPerContract;
+  if (!(netEdgePerContract >= ticket.minNetEdge)) {
+    return refuse(
+      `edge gone: net edge ${netEdgePerContract.toFixed(4)} below minimum ${ticket.minNetEdge.toFixed(4)}`,
+    );
+  }
+  return { ok: true, avgPrice: fill.avgPrice, contracts: fill.contracts, netEdgePerContract };
+}

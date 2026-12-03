@@ -32,6 +32,17 @@ Same data from the terminal: `edge ideas [--json] [--min-edge 0.02]`, `edge expl
 - `stale` means re-read World and call again. `unsupported` (e.g. barrier markets) means no price yet.
 Terminal: `edge evaluate --world-json <file|-> --stake <usd>` with `{ market, orderbook, read_at }`.
 
+### Turning an edge into a World order (approved in PayBox)
+Edge Desk prepares the order; it never submits or signs it, never calls PayBox and never takes a `credential_id`.
+1. `prepare_world_order { evaluationId }` (edge-yes/edge-no, under 5 minutes old, stake suggested). Returns a ticket (mint, size in atomic USDC, max slippage, max average price, expiry of about 2 minutes) and `payboxArgs` for `world_buy_outcome`.
+2. Show the ticket to the user and wait for their explicit go-ahead. No go-ahead, no order.
+3. Re-read `world_get_markets` and `world_orderbook`, then `check_world_order { ticketId, market, orderbook, read_at }`. Continue only on `valid`; on `refused` say why (expired, stale, price moved, edge gone, wrong mint) and stop.
+4. Submit `world_buy_outcome` ONCE in the user's own session with `payboxArgs` plus the user's `credential_id`, under an approval-gated grant. The user approves in PayBox.
+5. Poll PayBox `get_request` with the same `request_id` until `success`, `denied` or `error`, and report the status honestly. Never resubmit the ticket; on a region block or denial, stop.
+6. On a fill, `record_world_fill { ticketId, payboxRequestId?, txSignature?, filledContracts, avgPrice }` (partial fills at their size).
+- Autonomous (non-approval-gated) grants are not allowed (constitution v1.1.0, principle V): if the grant is autonomous, do not submit; ask the user to switch to an approval-gated grant.
+- Without `EDGE_WORLD_PROTOCOL_FEE_PER_CONTRACT` set, fees are unverified, no stake is suggested and prepare refuses. Only the user sets it, after confirming World's fee.
+
 ## Safety
 - Prepare-only: no tool signs or submits a transaction. The user signs in their own wallet.
 - Never ask for, accept or store a private key or seed phrase. `authority` is a public key only.
