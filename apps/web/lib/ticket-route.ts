@@ -1,10 +1,14 @@
-import { checkQuoteLimits, DEFAULT_TICKET_LIMITS, isPublicKey, type TicketLimits } from "@edge-desk/ticket";
+import {
+  checkQuoteLimits,
+  DEFAULT_TICKET_LIMITS,
+  isPublicKey,
+  type TicketLimits,
+  TxCheckError,
+} from "@edge-desk/ticket";
 import {
   type BuildMarketOrderInput,
-  type DecodedTx,
   type MarginPreview,
   type MarketOrderSummary,
-  type OrderSide,
   PhoenixOrderError,
   type PhoenixOrderErrorCode,
   PhoenixTimeoutError,
@@ -52,16 +56,14 @@ export interface TicketRouteOk {
 }
 
 export interface TicketRouteDeps {
-  build: (input: BuildMarketOrderInput, options: { timeoutMs: number }) => Promise<UnsignedOrderTx>;
-  margin: (
-    authority: string,
-    symbol: string,
-    side: OrderSide,
-    baseUnits: string,
-    options: { maxSlippageBps: number; timeoutMs: number },
-  ) => Promise<MarginPreview>;
+  /** Order plus margin preview from one set of Phoenix reads (buildOrderTicket). */
+  build: (
+    input: BuildMarketOrderInput,
+    options: { timeoutMs: number },
+  ) => Promise<{ order: UnsignedOrderTx; margin: MarginPreview }>;
   simulate: (txBase64: string) => Promise<SimulationResult>;
-  decode: (txBase64: string) => DecodedTx;
+  /** Throws TxCheckError unless the bytes are exactly the accepted order shape (verifyOrderTx). */
+  verify: (txBase64: string, feePayer: string) => unknown;
   limits: TicketLimits;
   timeoutMs: number;
 }
@@ -130,7 +132,9 @@ function fromError(err: unknown): Reply {
 
 /** Parse `rawBody` (request text) and build, check and simulate the order. */
 export async function handleTicketRequest(rawBody: string, deps: TicketRouteDeps): Promise<Reply> {
-  if (rawBody.length > MAX_BODY_BYTES) return fail(413, "invalid-input", "Request body is too large.");
+  if (new TextEncoder().encode(rawBody).length > MAX_BODY_BYTES) {
+    return fail(413, "invalid-input", "Request body is too large.");
+  }
   let json: unknown;
   try {
     json = JSON.parse(rawBody);
@@ -152,12 +156,7 @@ export async function handleTicketRequest(rawBody: string, deps: TicketRouteDeps
   }
 
   const baseUnits = toDecimalText(input.baseUnits);
-  // Margin never throws; started alongside the build to save a round trip.
-  const marginP = deps.margin(input.authority, input.symbol, input.side, baseUnits, {
-    maxSlippageBps: input.maxSlippageBps,
-    timeoutMs: deps.timeoutMs,
-  });
-  let built: UnsignedOrderTx;
+  let built: { order: UnsignedOrderTx; margin: MarginPreview };
   try {
     built = await deps.build(
       {
@@ -172,7 +171,8 @@ export async function handleTicketRequest(rawBody: string, deps: TicketRouteDeps
   } catch (err) {
     return fromError(err);
   }
-  const { summary, txBase64 } = built;
+  const { margin } = built;
+  const { summary, txBase64 } = built.order;
 
   // Limit on the worst-case notional (size at the adverse price limit), not just at mark.
   const over = checkQuoteLimits(
@@ -186,15 +186,12 @@ export async function handleTicketRequest(rawBody: string, deps: TicketRouteDeps
   );
   if (over) return fail(422, "over-limit", over.message);
 
-  // Defence in depth: what goes to the wallet must be unsigned and paid by the caller's wallet.
-  let decoded: DecodedTx;
+  // The bytes themselves: v0, one empty signature, paid by the caller, ComputeBudget + Phoenix only.
   try {
-    decoded = deps.decode(txBase64);
-  } catch {
-    return fail(500, "unsafe-transaction", "The built transaction could not be checked.");
-  }
-  if (!decoded.unsigned || decoded.feePayer !== input.authority) {
-    return fail(500, "unsafe-transaction", "The built transaction could not be checked.");
+    deps.verify(txBase64, input.authority);
+  } catch (err) {
+    console.warn(`ticket/phoenix: tx check ${err instanceof TxCheckError ? err.code : "error"}`);
+    return fail(500, "unsafe-transaction", "The built transaction failed its safety check.");
   }
 
   let simulation: SimulationResult;
@@ -209,7 +206,6 @@ export async function handleTicketRequest(rawBody: string, deps: TicketRouteDeps
       err: simulation.err,
     });
   }
-  const margin = await marginP;
   return {
     status: 200,
     body: { txBase64, summary, margin, simulation: { ...simulation, logs: [] }, limits: deps.limits },

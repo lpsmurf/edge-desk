@@ -1,7 +1,10 @@
-import { DEFAULT_TICKET_LIMITS } from "@edge-desk/ticket";
+import { DEFAULT_TICKET_LIMITS, verifyOrderTx } from "@edge-desk/ticket";
 import {
+  assembleUnsignedTx,
+  computeUnitLimitIx,
   type MarginPreview,
   type MarketOrderSummary,
+  PHOENIX_PROGRAM_ID,
   PhoenixOrderError,
   PhoenixTimeoutError,
 } from "@edge-desk/venue-phoenix";
@@ -50,17 +53,9 @@ const simOk: SimulationResult = {
 
 function deps(over: Partial<TicketRouteDeps> = {}): TicketRouteDeps {
   return {
-    build: vi.fn(async () => ({ txBase64: "AQAB", summary: summary() })),
-    margin: vi.fn(async () => margin),
+    build: vi.fn(async () => ({ order: { txBase64: "AQAB", summary: summary() }, margin })),
     simulate: vi.fn(async () => simOk),
-    decode: vi.fn(() => ({
-      version: 0 as const,
-      feePayer: AUTHORITY,
-      recentBlockhash: "x",
-      signatureSlots: 1,
-      unsigned: true,
-      programIds: [],
-    })),
+    verify: vi.fn(() => undefined),
     limits: { ...DEFAULT_TICKET_LIMITS },
     timeoutMs: 5000,
     ...over,
@@ -120,6 +115,7 @@ describe("POST /api/ticket/phoenix handler", () => {
     expect(JSON.stringify(r.body)).not.toContain("secret");
     expect((r.body as { fields: string[] }).fields).toEqual(expect.arrayContaining(["side", "baseUnits"]));
     const big = await handleTicketRequest("x".repeat(5000), deps());
+    expect((await handleTicketRequest("é".repeat(2100), deps())).status).toBe(413); // bytes, not chars
     expect(big.status).toBe(413);
   });
 
@@ -133,8 +129,11 @@ describe("POST /api/ticket/phoenix handler", () => {
   it("refuses an over-notional order and does not return its transaction", async () => {
     const d = deps({
       build: vi.fn(async () => ({
-        txBase64: "AQAB",
-        summary: summary({ baseUnits: 2, markPriceUsd: 70, worstPriceUsd: 70.35, notionalUsd: 140 }),
+        order: {
+          txBase64: "AQAB",
+          summary: summary({ baseUnits: 2, markPriceUsd: 70, worstPriceUsd: 70.35, notionalUsd: 140 }),
+        },
+        margin,
       })),
     });
     const r = await handleTicketRequest(body({ baseUnits: "2" }), d);
@@ -146,8 +145,11 @@ describe("POST /api/ticket/phoenix handler", () => {
   it("uses the worst price for the notional limit on a long", async () => {
     const d = deps({
       build: vi.fn(async () => ({
-        txBase64: "AQAB",
-        summary: summary({ side: "long", baseUnits: 1, markPriceUsd: 99.9, worstPriceUsd: 100.4 }),
+        order: {
+          txBase64: "AQAB",
+          summary: summary({ side: "long", baseUnits: 1, markPriceUsd: 99.9, worstPriceUsd: 100.4 }),
+        },
+        margin,
       })),
     });
     expect((await handleTicketRequest(body({ side: "long", baseUnits: "1" }), d)).body).toMatchObject({
@@ -221,23 +223,39 @@ describe("POST /api/ticket/phoenix handler", () => {
     expect(JSON.stringify(r.body)).not.toContain("SECRET");
   });
 
-  it("refuses a transaction that is signed or paid by someone else", async () => {
-    for (const decoded of [
-      { unsigned: false, feePayer: AUTHORITY },
-      { unsigned: true, feePayer: "11111111111111111111111111111111" },
-    ]) {
-      const d = deps({
-        decode: vi.fn(() => ({
-          version: 0 as const,
-          recentBlockhash: "x",
-          signatureSlots: 1,
-          programIds: [],
-          ...decoded,
-        })),
+  it("checks the real bytes and refuses a tampered transaction before simulating", async () => {
+    const phoenixIx = {
+      programAddress: PHOENIX_PROGRAM_ID,
+      accounts: [
+        { address: AUTHORITY, role: 3 },
+        { address: "11111111111111111111111111111112", role: 1 },
+      ],
+      data: new Uint8Array([1]),
+    };
+    const spl = {
+      programAddress: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      accounts: [{ address: AUTHORITY, role: 3 }],
+      data: new Uint8Array([3, 1, 0, 0, 0, 0, 0, 0, 0]),
+    };
+    const make = (extra: unknown[]) =>
+      assembleUnsignedTx({
+        feePayer: AUTHORITY,
+        instructions: [computeUnitLimitIx(800_000), phoenixIx, ...extra] as never,
+        blockhash: "CLPcwsm7PBJrhbNjsuHKZeNw9zC6XCYXSDeTLhCiEjmF",
+        lastValidBlockHeight: 1n,
       });
-      expect((await handleTicketRequest(body(), d)).body).toMatchObject({ code: "unsafe-transaction" });
-      expect(d.simulate).not.toHaveBeenCalled();
-    }
+    const real = (txBase64: string) =>
+      deps({
+        build: vi.fn(async () => ({ order: { txBase64, summary: summary() }, margin })),
+        verify: (tx, feePayer) => verifyOrderTx(tx, { feePayer }),
+      });
+    const ok = real(make([]));
+    expect((await handleTicketRequest(body(), ok)).status).toBe(200);
+    const bad = real(make([spl]));
+    const r = await handleTicketRequest(body(), bad);
+    expect(r).toMatchObject({ status: 500, body: { code: "unsafe-transaction" } });
+    expect(JSON.stringify(r.body)).not.toContain("txBase64");
+    expect(bad.simulate).not.toHaveBeenCalled();
   });
 });
 

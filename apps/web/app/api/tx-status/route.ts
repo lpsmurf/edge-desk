@@ -1,14 +1,19 @@
 import { isSignature } from "@edge-desk/ticket";
 import { DEFAULT_SOLANA_RPC_URL } from "@edge-desk/venue-phoenix";
+import { clientKey, createRateLimiter, rateLimitedResponse } from "@/lib/rate-limit";
 import { getSignatureStatus, RpcError } from "@/lib/solana-rpc";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const headers = { "cache-control": "no-store" };
+/** The drawer polls every 3 s while confirming (20/min); 30 per minute per IP leaves headroom. */
+const limit = createRateLimiter({ capacity: 30, windowMs: 60_000 });
 
 /** GET /api/tx-status?signature=… — read-only confirmation status of a sent transaction. */
 export async function GET(request: Request) {
+  const rate = limit(clientKey(request.headers));
+  if (!rate.ok) return rateLimitedResponse(rate.retryAfterSec);
   const signature = new URL(request.url).searchParams.get("signature");
   if (!isSignature(signature)) {
     return Response.json(
