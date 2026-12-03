@@ -126,13 +126,48 @@ export interface WorldCalibrationEvent extends EventBase {
   reportJson: string;
 }
 
+/**
+ * Result of one `world-mm-sim` run (spec 017): a paper market maker replayed on recorded World quotes.
+ * A simulation, not a live result. One event per fill rule and spread setting; `reportJson` is the full
+ * report with every simulated fill linked to the recorded row (ticker, ts) that triggered it.
+ */
+export interface WorldMmSimEvent extends EventBase {
+  type: "world-mm-sim";
+  /** "simulation, recorded World data, N markets, <dates>" */
+  label: string;
+  fillRule: "cross" | "volume";
+  /** Human label of the fill rule, e.g. "cross only (conservative)". */
+  fillRuleLabel: string;
+  /** JSON text of the quote parameters (size, limit, k, ...). */
+  paramsJson: string;
+  markets: number;
+  /** ISO times of the first and last recorded row. */
+  dataFrom: string;
+  dataTo: string;
+  /** ISO times the recordings were read (min and max read_at). */
+  recordedFrom: string;
+  recordedTo: string;
+  pnlUsd: number;
+  fills: number;
+  contracts: number;
+  maxInventory: number;
+  /** Sum over fills of contracts × (next-row fair − fill price), signed for our side; < 0 = adverse. */
+  markoutUsd: number;
+  avgSpreadOurs: number | null;
+  avgSpreadWorld: number | null;
+  capitalUsd: number;
+  tickers: string;
+  reportJson: string;
+}
+
 export type LedgerEvent =
   | CalibrationPointEvent
   | EntryOpenedEvent
   | EntryClosedEvent
   | BasisObservationEvent
   | WorldFillEvent
-  | WorldCalibrationEvent;
+  | WorldCalibrationEvent
+  | WorldMmSimEvent;
 export type LedgerEventType = LedgerEvent["type"];
 
 export interface SkippedLine {
@@ -222,6 +257,27 @@ const SCHEMAS: Record<LedgerEventType, Record<string, FieldKind>> = {
     smallSample: "boolean",
     brierModel: "number",
     brierWorld: "number",
+    tickers: "string",
+    reportJson: "string",
+  },
+  "world-mm-sim": {
+    label: "string",
+    fillRule: ["cross", "volume"],
+    fillRuleLabel: "string",
+    paramsJson: "string",
+    markets: "number",
+    dataFrom: "iso",
+    dataTo: "iso",
+    recordedFrom: "iso",
+    recordedTo: "iso",
+    pnlUsd: "number",
+    fills: "number",
+    contracts: "number",
+    maxInventory: "number",
+    markoutUsd: "number",
+    avgSpreadOurs: "nullable-number",
+    avgSpreadWorld: "nullable-number",
+    capitalUsd: "number",
     tickers: "string",
     reportJson: "string",
   },

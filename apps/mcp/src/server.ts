@@ -39,6 +39,30 @@ export function createServer(handlers: Handlers = createHandlers()): McpServer {
     (args) => run(() => handlers.evaluateWorldMarket(args)),
   );
 
+  server.registerTool(
+    "suggest_world_quotes",
+    {
+      description: `Advisory only: suggested two-sided quotes (YES bid/ask and the matching NO prices) around Edge Desk's fair value for one World market, next to World's own quotes ("World 42/71, Edge Desk 54/58"). Same inputs as evaluate_world_market (raw world_get_markets and world_orderbook outputs, read_at) plus inventory = signed YES contracts you hold (negative = long NO). Half-spread from the 1-sigma move of fair over the quote interval, widened toward settlement, none inside the TWAP window; skewed against inventory; sizes capped by the inventory limit. Returns capital needed and worst-case loss, with sources and timestamps. Places nothing: World has no public way to post quotes. ${UNTRUSTED}`,
+      inputSchema: {
+        market: z.record(z.string(), z.unknown()).describe("Raw world_get_markets output for one market"),
+        orderbook: z.record(z.string(), z.unknown()).describe("Raw world_orderbook output for that market"),
+        read_at: z.string().max(64).describe("ISO 8601 time you read the World data"),
+        inventory: z.number().min(-1e6).max(1e6).describe("Signed YES contracts held; negative = short YES"),
+        params: z
+          .object({
+            size: z.number().positive().max(1e6).optional(),
+            inventoryLimit: z.number().positive().max(1e6).optional(),
+            k: z.number().min(0).max(10).optional(),
+            floorHalfSpread: z.number().min(0).max(0.5).optional(),
+            quoteIntervalSec: z.number().positive().max(3600).optional(),
+            skewFactor: z.number().min(0).max(10).optional(),
+          })
+          .optional(),
+      },
+    },
+    (args) => run(() => handlers.suggestWorldQuotes(args)),
+  );
+
   const NEVER_SUBMITS =
     "Edge Desk never submits or signs, never calls PayBox, and never takes a credential_id.";
   const PRICE_WARNING = `Returns approveBy (the ticket expiry) and this warning: ${WORLD_PAYBOX_PRICE_WARNING}`;

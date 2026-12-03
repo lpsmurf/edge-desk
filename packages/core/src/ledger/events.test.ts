@@ -193,3 +193,37 @@ describe("world-calibration event", () => {
     expect(r.skipped[0]?.reason).toContain("reportJson");
   });
 });
+
+describe("world-mm-sim event", () => {
+  const ev: LedgerEvent = {
+    v: 1,
+    type: "world-mm-sim",
+    ts: TS,
+    source: "world",
+    label: "simulation, recorded World data, 36 markets, 2026-12-02 to 2026-12-03",
+    fillRule: "cross",
+    fillRuleLabel: "cross only (conservative)",
+    paramsJson: "{}",
+    markets: 36,
+    dataFrom: "2026-12-02T06:04:59.000Z",
+    dataTo: "2026-12-03T17:59:59.000Z",
+    recordedFrom: "2026-12-03T18:46:18Z",
+    recordedTo: "2026-12-03T18:50:19Z",
+    pnlUsd: -1.5,
+    fills: 3,
+    contracts: 30,
+    maxInventory: 20,
+    markoutUsd: -2,
+    avgSpreadOurs: 0.12,
+    avgSpreadWorld: null,
+    capitalUsd: 9,
+    tickers: "A,B",
+    reportJson: "{}",
+  };
+  it("round-trips and rejects an unknown fill rule", () => {
+    expect(parseLedger(`${JSON.stringify(ev)}\n`).events).toEqual([ev]);
+    const r = parseLedger(`${JSON.stringify({ ...ev, fillRule: "guess" })}\n`);
+    expect(r.events).toEqual([]);
+    expect(r.skipped[0]?.reason).toContain("fillRule");
+  });
+});
