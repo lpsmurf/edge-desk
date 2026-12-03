@@ -289,6 +289,20 @@ describe("final review hardening", () => {
     expect(r.evaluation.reasons.join(" ")).not.toContain("not cross-checked against Phoenix");
   });
 
+  it("applies the open-minute basis from the reference's openRefUsd (spec 015)", async () => {
+    const src: ReferenceSource = async () => ({ ...ref, openRefUsd: 54600 });
+    const r = await make({ now: NOW_MS }, src).evaluateWorldMarket(live());
+    if (!r.ok) throw new Error(r.reason);
+    const f = r.evaluation.fair;
+    if (f?.method !== "updown-lognormal-twap") throw new Error("expected up/down fair");
+    // fixture open 54578.34959630552: Phoenix 54600 at the open minute → basis ≈ +21.65
+    expect(f.basis?.usd).toBeCloseTo(54600 - 54578.34959630552, 6);
+    expect(f.basis?.spotAdjustedUsd).toBeCloseTo(54700 - (54600 - 54578.34959630552), 6);
+    const raw = await make().evaluateWorldMarket(live());
+    if (!raw.ok) throw new Error(raw.reason);
+    expect(f.yes).toBeLessThan(raw.evaluation.fair?.yes as number);
+  });
+
   it("withholds the stake when the open price has neither a subtitle nor a Phoenix check", async () => {
     const i = live();
     delete (i.market as { yesSubTitle?: string }).yesSubTitle;

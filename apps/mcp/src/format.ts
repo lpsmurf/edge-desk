@@ -42,6 +42,14 @@ function inputValue(name: string, v: unknown): string {
 export function evaluationText(e: Evaluation): string[] {
   const lines = [`${e.ticker}: ${e.verdict.toUpperCase()}`];
   if (e.fair) lines.push(`fair YES ${e.fair.yes.toFixed(4)}  NO ${e.fair.no.toFixed(4)}  (${e.fair.method})`);
+  if (e.fair?.method === "updown-lognormal-twap") {
+    const b = e.fair.basis;
+    lines.push(
+      b
+        ? `  basis ${b.usd.toFixed(2)} USD (${b.method}); spot ${e.fair.inputs.S} adjusted to ${b.spotAdjustedUsd.toFixed(2)}`
+        : "  basis: none (no open-minute Phoenix reference); spot unadjusted",
+    );
+  }
   if (e.fair?.method === "barrier-touch") {
     const f = e.fair;
     lines.push(

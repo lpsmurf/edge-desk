@@ -338,6 +338,40 @@ describe("worldDataStaleReason", () => {
   });
 });
 
+describe("Up/Down open-minute basis (spec 015)", () => {
+  it("applies basis = Phoenix open-minute close − World open to spot", () => {
+    const e = evaluateWorldMarket(market(), ref({ openRefUsd: OPEN + 76 }), params());
+    if (e.fair?.method !== "updown-lognormal-twap") throw new Error("expected up/down fair");
+    expect(e.fair.basis?.usd).toBeCloseTo(76, 9);
+    expect(e.fair.basis?.method).toBe("open-minute Phoenix − World open");
+    expect(e.fair.basis?.spotAdjustedUsd).toBeCloseTo(54700 - 76, 9);
+    expect(e.fair.inputs.S).toBe(54700);
+    const tau = CLOSE - NOW / 1000;
+    const want = fairYes({ S: 54700 - 76, K: OPEN, tauSec: tau, sigmaAnnual: 0.6, twapSec: 60 }).pYes;
+    expect(e.fair.yes).toBe(want);
+    expect(e.inputs.find((i) => i.name === "basis (Phoenix − World open)")?.value).toBeCloseTo(76, 9);
+    expect(e.inputs.find((i) => i.name === "spot adjusted")?.value).toBeCloseTo(54700 - 76, 9);
+  });
+
+  it("sign: Phoenix above Chainlink lowers fair YES; below raises it", () => {
+    const raw = evaluateWorldMarket(market(), ref(), params()).fair?.yes as number;
+    const above = evaluateWorldMarket(market(), ref({ openRefUsd: OPEN + 76 }), params()).fair?.yes as number;
+    const below = evaluateWorldMarket(market(), ref({ openRefUsd: OPEN - 50 }), params()).fair?.yes as number;
+    expect(above).toBeLessThan(raw);
+    expect(below).toBeGreaterThan(raw);
+  });
+
+  it("no open-minute reference → no basis, raw spot, stated", () => {
+    const e = evaluateWorldMarket(market(), ref(), params());
+    if (e.fair?.method !== "updown-lognormal-twap") throw new Error("expected up/down fair");
+    expect(e.fair.basis).toBeNull();
+    const tau = CLOSE - NOW / 1000;
+    expect(e.fair.yes).toBe(fairYes({ S: 54700, K: OPEN, tauSec: tau, sigmaAnnual: 0.6, twapSec: 60 }).pYes);
+    expect(e.assumptions.some((a) => a.includes("not adjusted"))).toBe(true);
+    expect(e.inputs.some((i) => i.name.startsWith("basis"))).toBe(false);
+  });
+});
+
 // Live fixture WXBTCYR-26LOW-B45K (packages/venue-world/fixtures/mcp), recorded 2026-12-03.
 describe("evaluateWorldMarket on a barrier market (spec 013)", () => {
   const B_TS = 1796313602;
@@ -404,6 +438,7 @@ describe("evaluateWorldMarket on a barrier market (spec 013)", () => {
       ageMs: 60_000,
     });
     expect(e.assumptions.some((a) => a.includes("continuous monitoring"))).toBe(true);
+    expect(e.assumptions.some((a) => a.startsWith("Phoenix spot unadjusted"))).toBe(true);
   });
 
   it("needs a YTD extreme of the right kind, recent and inside the window", () => {

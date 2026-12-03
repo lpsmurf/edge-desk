@@ -116,7 +116,10 @@ export interface UpDownFair {
   yes: number;
   no: number;
   method: "updown-lognormal-twap";
+  /** S is the raw Phoenix spot; the model used basis.spotAdjustedUsd when a basis is present. */
   inputs: { S: number; K: number; tauSec: number; sigmaAnnual: number; twapSec: number };
+  /** Per-market Phoenix − Chainlink basis (spec 015); null when there is no open-minute Phoenix reference. */
+  basis: { usd: number; method: typeof OPEN_BASIS_METHOD; spotAdjustedUsd: number } | null;
 }
 
 export interface BarrierFair {
@@ -223,6 +226,15 @@ function evalSide(
   const netEdgePerContract = fairSide - price - fees.total;
   return { fill, price, fees, netEdgePerContract, netEdgeUsd: netEdgePerContract * fill.contracts };
 }
+
+export const OPEN_BASIS_METHOD = "open-minute Phoenix − World open";
+
+/**
+ * Phoenix minus Chainlink at a market's open (spec 015): the Phoenix 1m close of the minute ending at
+ * open, minus World's open price. Known at open; the same definition as the calibration ledger's.
+ */
+export const upDownOpenBasisUsd = (phoenixCloseAtOpen: number, worldOpenUsd: number): number =>
+  phoenixCloseAtOpen - worldOpenUsd;
 
 /** Max age of a YTD extreme: older readings leave too long an unobserved gap before now. */
 export const YTD_EXTREME_MAX_AGE_MS = 24 * 3600_000;
@@ -391,7 +403,7 @@ export function evaluateWorldMarket(
     assumptions.push(
       `model: ${BARRIER_MODEL_CONTINUOUS} (rule says "at any point"); constant volatility, no jumps`,
       `touch window ends ${new Date((m.barrierWindowEndSec as number) * 1000).toISOString()} (rule year, UTC assumed)`,
-      "Phoenix mark used as the Chainlink BTC/USD price; no basis applied",
+      `Phoenix spot unadjusted: the Phoenix − Chainlink basis is unknown without an open reference; the ${BARRIER_BASIS_MARGIN * 100}% margin on Phoenix extremes covers it`,
       `YTD ${ytd.kind} covers the window up to ${new Date(ytd.observedAtMs).toISOString()}; the gap since then is bridged with Phoenix 1m candles (Phoenix is a proxy for Chainlink, ${BARRIER_BASIS_MARGIN * 100}% basis margin)`,
     );
   }
@@ -415,12 +427,42 @@ export function evaluateWorldMarket(
   let fair: UpDownFair | BarrierFair;
   if (!barrierKind) {
     const K = m.openPriceUsd as number;
-    const yes = fairYes({ S: ref.spotUsd, K, tauSec, sigmaAnnual: ref.sigmaAnnual, twapSec }).pYes;
+    // Phoenix trades above Chainlink by a varying amount (spec 015): measure it at this market's open
+    // minute and take it off spot. No open-minute reference → no basis (never one guessed from elsewhere).
+    let basis: UpDownFair["basis"] = null;
+    const openRef = ref.openRefUsd;
+    if (openRef !== undefined && Number.isFinite(openRef) && openRef > 0) {
+      const usd = upDownOpenBasisUsd(openRef, K);
+      const spotAdjustedUsd = ref.spotUsd - usd;
+      if (!(Number.isFinite(spotAdjustedUsd) && spotAdjustedUsd > 0)) {
+        return result("not-actionable", [`basis ${usd} USD leaves no positive adjusted spot`]);
+      }
+      basis = { usd, method: OPEN_BASIS_METHOD, spotAdjustedUsd };
+      inputs.push({
+        name: "basis (Phoenix − World open)",
+        value: usd,
+        source: `${ref.source}; ${m.source}`,
+        ageMs: nowMs - ref.readAtMs,
+      });
+      inputs.push({
+        name: "spot adjusted",
+        value: spotAdjustedUsd,
+        source: ref.source,
+        ageMs: nowMs - ref.readAtMs,
+      });
+    } else {
+      assumptions.push(
+        "no open-minute Phoenix reference: spot not adjusted for the Phoenix − Chainlink basis",
+      );
+    }
+    const S = basis === null ? ref.spotUsd : basis.spotAdjustedUsd;
+    const yes = fairYes({ S, K, tauSec, sigmaAnnual: ref.sigmaAnnual, twapSec }).pYes;
     fair = {
       yes,
       no: 1 - yes,
       method: "updown-lognormal-twap",
       inputs: { S: ref.spotUsd, K, tauSec, sigmaAnnual: ref.sigmaAnnual, twapSec },
+      basis,
     };
   } else {
     const ytd = p.ytdExtreme as YtdExtreme;
