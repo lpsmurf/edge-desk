@@ -1,4 +1,10 @@
-import { DEFAULT_TICKET_LIMITS, encodeBase58, TxCheckError, verifyOrderTx } from "@edge-desk/ticket";
+import {
+  DEFAULT_TICKET_LIMITS,
+  encodeBase58,
+  PHOENIX_MARKETS,
+  TxCheckError,
+  verifyOrderTx,
+} from "@edge-desk/ticket";
 import {
   assembleUnsignedTx,
   computeUnitLimitIx,
@@ -19,7 +25,9 @@ import { handleTicketRequest, limitsFromEnv, type TicketRouteDeps } from "./tick
 
 const AUTHORITY = "BfM8RnuY8ZfCCnhUf6UR1F4BLU2fTVg5vgx7PirCGyu9";
 const T = Date.parse("2026-12-03T00:00:00Z");
-const MARKET = encodeBase58(new Uint8Array(32).fill(13));
+/** The pinned SOL market (tick 100, 2 lot decimals): the checker uses it, not the summary. */
+const SOL = PHOENIX_MARKETS.SOL as (typeof PHOENIX_MARKETS)[string];
+const MARKET = SOL.marketAccount;
 
 const summary = (over: Partial<MarketOrderSummary> = {}): MarketOrderSummary => ({
   symbol: "SOL",
@@ -29,9 +37,9 @@ const summary = (over: Partial<MarketOrderSummary> = {}): MarketOrderSummary => 
   markPriceUsd: 70,
   markFetchedAt: new Date(T).toISOString(),
   worstPriceUsd: 69.65,
-  priceInTicks: "696500",
-  tickSize: 1,
-  baseLotsDecimals: 2,
+  priceInTicks: "6965",
+  tickSize: SOL.tickSize,
+  baseLotsDecimals: SOL.baseLotsDecimals,
   marketAccount: MARKET,
   maxSlippageBps: 50,
   notionalUsd: 0.7,
@@ -241,8 +249,8 @@ describe("POST /api/ticket/phoenix handler", () => {
       side: "short",
       baseUnits: "0.01",
       priceLimitUsd: 69.65,
-      tickSize: 1,
-      baseLotsDecimals: 2,
+      tickSize: SOL.tickSize,
+      baseLotsDecimals: SOL.baseLotsDecimals,
     });
     const phoenixIx = (traderAccount: string, data: Uint8Array = built.data) => ({
       programAddress: PHOENIX_PROGRAM_ID,
@@ -252,7 +260,7 @@ describe("POST /api/ticket/phoenix handler", () => {
         { address: PHOENIX_GLOBAL_CONFIG_ID, role: 1 },
         { address: AUTHORITY, role: 2 },
         { address: traderAccount, role: 1 },
-        ...[10, 11, 12, 13, 14].map((n) => ({ address: k(n), role: 1 })),
+        ...[k(10), k(11), k(12), MARKET, k(14)].map((address) => ({ address, role: 1 })),
       ],
       data,
     });
@@ -293,6 +301,10 @@ describe("POST /api/ticket/phoenix handler", () => {
       real(make([phoenixIx(trader, flippedSide)])),
       real(make([phoenixIx(trader)]), trader, { marketAccount: k(30) }),
       real(make([phoenixIx(trader)]), trader, { recentBlockhash: k(31) }),
+      // Coordinated tampering: 100× the lots, shown as the same size with 2 more lot decimals.
+      real(make([phoenixIx(trader)]), trader, { baseLots: "100", baseLotsDecimals: 4 }),
+      real(make([phoenixIx(trader)]), trader, { tickSize: 1, priceInTicks: "696500" }),
+      real(make([phoenixIx(trader)]), trader, { recentBlockhash: "" }),
       // A summary that differs from the request (long asked, short summarised) never reaches verify.
       real(make([phoenixIx(trader)]), trader, { side: "long" }),
     ]) {

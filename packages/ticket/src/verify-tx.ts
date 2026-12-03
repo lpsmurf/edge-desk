@@ -19,7 +19,7 @@ import { encodeBase58 } from "./base58.js";
  *   limit in ticks and the market (orderbook) account must equal the ticket's, the order must fill
  *   in full or not at all, and every other field must be the SDK's default (no expiry slot, no
  *   client id, no flags, no quote-lot cap), so nothing the user did not see can ride in the packet;
- * - the recent blockhash (the transaction's on-chain expiry) equals the ticket's, when given.
+ * - the recent blockhash (the transaction's on-chain expiry) equals the ticket's (required).
  * - no writable account except the fee payer and the order's own writable accounts.
  * Flight-routed orders are not accepted here yet (the route builds direct Phoenix orders only).
  */
@@ -54,6 +54,7 @@ export type TxCheckCode =
   | "trader-account"
   | "order-params"
   | "blockhash"
+  | "unknown-market"
   | "writable-accounts";
 
 const MESSAGES: Record<TxCheckCode, string> = {
@@ -68,7 +69,8 @@ const MESSAGES: Record<TxCheckCode, string> = {
   "order-instruction": "The Phoenix instruction is not a plain market order.",
   "trader-account": "The order does not trade from your own Phoenix trader account.",
   "order-params": "The order in the transaction differs from the ticket (market, side, size or price limit).",
-  blockhash: "The transaction's blockhash differs from the ticket's.",
+  blockhash: "The transaction's blockhash is missing or differs from the ticket's.",
+  "unknown-market": "Edge Desk has no pinned Phoenix market for this symbol.",
   "writable-accounts": "The transaction writes to accounts the Phoenix order does not use.",
 };
 
@@ -101,8 +103,8 @@ export interface OrderTxExpectation {
   phoenixProgramId?: string;
   /** The order the packet must encode. */
   order: ExpectedMarketOrder;
-  /** The ticket's blockhash; checked when given. */
-  recentBlockhash?: string;
+  /** The ticket's blockhash; required, and the transaction's must equal it. */
+  recentBlockhash: string;
 }
 
 export interface VerifiedOrderTx {
@@ -331,7 +333,11 @@ export function verifyOrderTx(txBase64: string, expected: OrderTxExpectation): V
     throw new TxCheckError("compute-budget");
   }
 
-  if (expected.recentBlockhash !== undefined && recentBlockhash !== expected.recentBlockhash) {
+  if (
+    typeof expected.recentBlockhash !== "string" ||
+    expected.recentBlockhash.length === 0 ||
+    recentBlockhash !== expected.recentBlockhash
+  ) {
     throw new TxCheckError("blockhash");
   }
 

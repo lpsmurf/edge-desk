@@ -35,6 +35,7 @@ import {
 } from "@solana/kit";
 import { DEFAULT_TIMEOUT_MS, normaliseMarketStats, withDeadline } from "./client.js";
 import { assertMarkFresh, PhoenixOrderError, TICKET_TTL_MS } from "./fresh.js";
+import { matchesPinnedMarket } from "./markets.js";
 import { invalidateSharedClient, sharedPhoenixClient, type TicketReads, ticketReads } from "./session.js";
 
 /**
@@ -460,6 +461,18 @@ export async function buildOrderWith(
     const market = client.exchange.market(input.symbol);
     if (!market) throw new PhoenixOrderError("unknown-symbol");
     if (market.marketStatus !== "active") throw new PhoenixOrderError("market-inactive");
+    // The checkers use the pinned table, not the summary: refuse when the live market differs.
+    if (
+      !matchesPinnedMarket(input.symbol, {
+        marketAccount: String(market.marketPubkey),
+        baseLotsDecimals: market.baseLotsDecimals,
+        tickSize: Number(market.tickSize),
+      })
+    ) {
+      throw new PhoenixOrderError("unknown-symbol", {
+        message: "This Phoenix market differs from Edge Desk's pinned market metadata.",
+      });
+    }
     const unitParams = { tickSize: market.tickSize, baseLotsDecimals: market.baseLotsDecimals };
 
     let baseLots: bigint;

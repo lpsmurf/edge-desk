@@ -24,7 +24,6 @@ import { fmtAge } from "@/lib/format";
 import { hedgePlanForIdea } from "@/lib/hedge-from-idea";
 import {
   blocksNewOrder,
-  canDismiss,
   isResolved,
   type PendingOrder,
   type PendingSummary,
@@ -34,7 +33,13 @@ import {
 import { fetchTxStatus, quoteFromResponse, requestTicket, solscanTx } from "@/lib/ticket-client";
 import type { TicketRouteError, TicketRouteOk } from "@/lib/ticket-route";
 import { deriveTraderAccount } from "@/lib/trader-pda";
-import { readPendingOrder, usePendingOrder, writePendingOrder } from "@/lib/use-pending-order";
+import {
+  acquirePendingSlot,
+  readPendingOrder,
+  usePendingOrder,
+  withWalletOrderLock,
+  writePendingOrder,
+} from "@/lib/use-pending-order";
 import { shortAddress, WalletError } from "@/lib/wallet";
 import { useWallet } from "./wallet";
 
@@ -120,7 +125,13 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
   // it or reloading keeps the hold on a sent or unknown order.
   const { pending, dismiss } = usePendingOrder(account?.address ?? null);
   /** The ticket this drawer sent to the wallet, for mirroring its state into the pending store. */
-  const tracked = useRef<{ ticketId: string; wallet: string; summary: PendingSummary } | null>(null);
+  const tracked = useRef<{
+    ticketId: string;
+    wallet: string;
+    summary: PendingSummary;
+    lastValidBlockHeight: number | null;
+  } | null>(null);
+  const [dismissMsg, setDismissMsg] = useState<string | null>(null);
 
   const commit = useCallback((t: Ticket) => {
     ticketRef.current = t;
@@ -128,7 +139,14 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
     // Keeps writing after the drawer closed: the wallet may answer later.
     const tr = tracked.current;
     if (tr && tr.ticketId === t.id) {
-      const next = pendingFromTicket(readPendingOrder(tr.wallet), t, tr.wallet, tr.summary, Date.now());
+      const next = pendingFromTicket(
+        readPendingOrder(tr.wallet),
+        t,
+        tr.wallet,
+        tr.summary,
+        Date.now(),
+        tr.lastValidBlockHeight,
+      );
       if (next !== undefined) writePendingOrder(next, tr.wallet);
     }
   }, []);
@@ -332,15 +350,11 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
         });
         return;
       }
-      // One order per wallet at a time: re-read the store, not the last render.
-      if (blocksNewOrder(readPendingOrder(account.address))) {
-        setError({ code: "pending-order", message: "An earlier order for this wallet is still pending." });
-        return;
-      }
       // Throws ticket-expired past the client deadline: no prompt opens after it.
-      t = step(t, { type: "request-signature" });
-      tracked.current = {
-        ticketId: t.id,
+      const asking = step(t, { type: "request-signature" });
+      const lvbh = Number(data.summary.lastValidBlockHeight);
+      const track = {
+        ticketId: asking.id,
         wallet: account.address,
         summary: {
           symbol: data.summary.symbol,
@@ -349,38 +363,87 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
           worstPriceUsd: data.summary.worstPriceUsd,
           maxSlippageBps: data.summary.maxSlippageBps,
         },
+        lastValidBlockHeight: Number.isSafeInteger(lvbh) && lvbh >= 0 ? lvbh : null,
       };
-      commit(t);
-      let signature: string;
-      try {
-        signature = await signAndSend(data.txBase64, account.address);
-      } catch (err) {
-        if (err instanceof WalletError && err.code === "rejected") {
-          t = step(step(t, { type: "reject" }), { type: "reopen" });
-          commit(t);
-          setError({ code: "rejected", message: err.message });
-        } else if (err instanceof WalletError && err.code !== "wallet-error") {
-          // Refused before the wallet was asked (mismatch, network, support): nothing was sent.
-          fail(t, { code: err.code, message: err.message });
-        } else {
-          // Not a rejection: the wallet may have sent it anyway.
-          t = step(t, { type: "unknown", reason: err instanceof Error ? err.message : "wallet error" });
-          commit(t);
+      // One order per wallet at a time, across tabs: an exclusive Web Lock around re-reading the
+      // store, writing the pending record (read back), the wallet prompt and storing the signature.
+      // No Web Locks or a record that cannot be stored: refuse before the wallet is asked.
+      const locked = await withWalletOrderLock(account.address, async () => {
+        const record = pendingFromTicket(
+          readPendingOrder(account.address),
+          asking,
+          track.wallet,
+          track.summary,
+          Date.now(),
+          track.lastValidBlockHeight,
+        );
+        if (!record) return { kind: "storage" as const };
+        const slot = acquirePendingSlot(record);
+        if (slot !== "ok") return { kind: slot };
+        t = asking;
+        tracked.current = track;
+        commit(t);
+        let signature: string;
+        try {
+          signature = await signAndSend(data.txBase64, account.address);
+        } catch (err) {
+          if (err instanceof WalletError && err.code === "rejected") {
+            t = step(step(t, { type: "reject" }), { type: "reopen" });
+            commit(t);
+            setError({ code: "rejected", message: err.message });
+          } else if (err instanceof WalletError && err.code !== "wallet-error") {
+            // Refused before the wallet was asked (mismatch, network, support): nothing was sent.
+            fail(t, { code: err.code, message: err.message });
+          } else {
+            // Not a rejection: the wallet may have sent it anyway.
+            t = step(t, { type: "unknown", reason: err instanceof Error ? err.message : "wallet error" });
+            commit(t);
+            setWarning(
+              "The wallet reported an error, but the order may have been sent — check your wallet and " +
+                "Solscan before retrying. New quotes are blocked for 90 s.",
+            );
+          }
+          return { kind: "done" as const };
+        }
+        if (t.quote && lateBySec(t.quote, Date.now()) > 0) {
           setWarning(
-            "The wallet reported an error, but the order may have been sent — check your wallet and " +
-              "Solscan before retrying. New quotes are blocked for 90 s.",
+            `The wallet answered ${lateBySec(t.quote, Date.now())}s after the ticket expired. The order was ` +
+              "sent with its original price limit; check the fill.",
           );
         }
+        t = step(t, { type: "sent", signature });
+        commit(t);
+        return { kind: "sent" as const, signature };
+      });
+      if (locked.kind === "no-locks") {
+        setError({
+          code: "no-web-locks",
+          message:
+            "This browser cannot lock orders across tabs (Web Locks API), so Edge Desk will not open the " +
+            "wallet. Use a current Chrome, Firefox, Safari or Edge.",
+        });
         return;
       }
-      if (t.quote && lateBySec(t.quote, Date.now()) > 0) {
-        setWarning(
-          `The wallet answered ${lateBySec(t.quote, Date.now())}s after the ticket expired. The order was ` +
-            "sent with its original price limit; check the fill.",
-        );
+      if (locked.kind === "busy") {
+        setError({ code: "pending-order", message: "Another tab is placing an order for this wallet." });
+        return;
       }
-      t = step(t, { type: "sent", signature });
-      commit(t);
+      const r = locked.value;
+      if (r.kind === "pending") {
+        setError({ code: "pending-order", message: "An earlier order for this wallet is still pending." });
+        return;
+      }
+      if (r.kind === "storage") {
+        setError({
+          code: "storage-unavailable",
+          message:
+            "The pending order could not be saved in this browser (storage full or blocked), so the wallet " +
+            "was not asked to sign. Allow site storage and try again.",
+        });
+        return;
+      }
+      if (r.kind !== "sent") return;
+      const signature = r.signature;
       await confirm(t, signature);
     } catch {
       // TicketError already surfaced by step().
@@ -489,14 +552,20 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
             {pendingBlocks && (
               <p className="mt-1">New orders for this wallet are blocked until it resolves.</p>
             )}
+            {!pending.signature && !isResolved(pending) && (
+              <p className="mt-1">
+                No signature was returned: check your wallet's activity or the explorer for this wallet before
+                trading again.
+              </p>
+            )}
             <button
               type="button"
-              disabled={!canDismiss(pending, now)}
-              onClick={() => dismiss(Date.now())}
-              className="mt-2 rounded border border-line px-2 py-0.5 text-dim hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+              onClick={async () => setDismissMsg(await dismiss())}
+              className="mt-2 rounded border border-line px-2 py-0.5 text-dim hover:text-ink"
             >
-              {canDismiss(pending, now) ? "Dismiss" : "Dismiss (after it resolves or expires)"}
+              {isResolved(pending) ? "Dismiss" : "Dismiss (checks it can no longer land)"}
             </button>
+            {dismissMsg && <p className="mt-1">Not dismissed: {dismissMsg}</p>}
           </div>
         )}
 

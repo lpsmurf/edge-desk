@@ -186,6 +186,10 @@ describe("verifyOrderTx", () => {
     );
     // Changed blockhash (expiry).
     expect(code(() => verifyOrderTx(good(), { ...E, recentBlockhash: key(30) }))).toBe("blockhash");
+    // Missing or empty: refused, never skipped.
+    const { recentBlockhash: _, ...noHash } = E;
+    expect(code(() => verifyOrderTx(good(), noHash as typeof E))).toBe("blockhash");
+    expect(code(() => verifyOrderTx(good(), { ...E, recentBlockhash: "" }))).toBe("blockhash");
   });
 
   it("refuses non-default packet fields the ticket does not show", () => {

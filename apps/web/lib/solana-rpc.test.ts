@@ -1,5 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-import { getSignatureStatus, MAX_LOG_LINES, RpcError, simulateTransaction, trimLogs } from "./solana-rpc";
+import {
+  getFinalizedBlockHeight,
+  getSignatureStatus,
+  lookupSignature,
+  MAX_LOG_LINES,
+  RpcError,
+  simulateTransaction,
+  trimLogs,
+} from "./solana-rpc";
 
 const reply = (body: unknown, status = 200) =>
   vi.fn(async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
@@ -63,5 +71,31 @@ describe("getSignatureStatus", () => {
         opts(reply({ result: { value: [{ err: { x: 1 }, confirmationStatus: "processed" }] } })),
       ),
     ).toBe("failed");
+  });
+});
+
+describe("lookupSignature and getFinalizedBlockHeight", () => {
+  it("tells not-found apart from found", async () => {
+    expect(await lookupSignature("s", opts(reply({ result: { value: [null] } })))).toEqual({
+      found: false,
+      status: "pending",
+    });
+    expect(
+      await lookupSignature(
+        "s",
+        opts(reply({ result: { value: [{ err: null, confirmationStatus: null }] } })),
+      ),
+    ).toEqual({ found: true, status: "finalized" });
+    expect(
+      await lookupSignature(
+        "s",
+        opts(reply({ result: { value: [{ err: { x: 1 }, confirmationStatus: null }] } })),
+      ),
+    ).toEqual({ found: true, status: "failed" });
+  });
+
+  it("reads a finalized block height and rejects junk", async () => {
+    expect(await getFinalizedBlockHeight(opts(reply({ result: 123 })))).toBe(123);
+    await expect(getFinalizedBlockHeight(opts(reply({ result: "x" })))).rejects.toBeInstanceOf(RpcError);
   });
 });
