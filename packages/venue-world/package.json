@@ -17,6 +17,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@edge-desk/core": "workspace:*"
+    "@edge-desk/core": "workspace:*",
+    "zod": "^4.6.7"
   }
 }

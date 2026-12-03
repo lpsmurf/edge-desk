@@ -1,0 +1,278 @@
+import { z } from "zod";
+
+/**
+ * Parse agent-supplied World MCP output (`world_get_markets` for one market + `world_orderbook`) into a
+ * validated snapshot. Input is untrusted: fails closed with a reason, never throws, never copies unknown fields.
+ */
+
+export interface WorldBookSide {
+  bid: number | null;
+  ask: number | null;
+  bidQty: number | null;
+  askQty: number | null;
+  tsSec: number;
+  slotId: number;
+}
+
+export type WorldMarketKind = "updown" | "barrier-low" | "barrier-high" | "unsupported";
+
+export interface WorldMarketSnapshot {
+  ticker: string;
+  eventTicker: string;
+  title: string;
+  status: string;
+  marketType: string;
+  kind: WorldMarketKind;
+  unsupportedReason?: string;
+  yesMint: string;
+  noMint: string;
+  openPriceUsd?: number;
+  barrierUsd?: number;
+  settlementSource: string | null;
+  twapSeconds?: number;
+  openTimeSec: number;
+  closeTimeSec: number;
+  book: { yes: WorldBookSide | null; no: WorldBookSide | null };
+  readAtMs: number;
+  source: "World MCP (via PayBox), passed by agent";
+}
+
+export type WorldMcpParseResult = { ok: true; snapshot: WorldMarketSnapshot } | { ok: false; reason: string };
+
+const MAX_INPUT_CHARS = 200_000;
+const MAX_FUTURE_SKEW_MS = 60_000;
+const MAX_STR = 200;
+
+const str = z.string().max(2000);
+const numLike = z.union([z.number(), z.string().max(64)]);
+
+const tokenSchema = z.object({ value: z.unknown().optional() }).passthrough();
+const rulesSchema = z
+  .object({ template: str.optional(), tokens: z.record(z.string(), tokenSchema).optional() })
+  .passthrough();
+
+const marketSchema = z
+  .object({
+    ticker: str.min(1),
+    eventTicker: str.min(1),
+    title: str.optional(),
+    status: str.min(1),
+    marketType: str.optional(),
+    openTime: numLike,
+    closeTime: numLike,
+    yesSubTitle: str.optional(),
+    accounts: z.record(z.string(), z.object({ yesMint: str.min(1), noMint: str.min(1) }).passthrough()),
+    metadata: z.record(z.string(), z.unknown()).nullish(),
+    rulesPrimary: rulesSchema.nullish(),
+    rulesSecondary: rulesSchema.nullish(),
+  })
+  .passthrough();
+
+const sideSchema = z
+  .object({
+    ts: numLike,
+    slotId: numLike,
+    bid: numLike.nullish(),
+    ask: numLike.nullish(),
+    bidQty: numLike.nullish(),
+    askQty: numLike.nullish(),
+  })
+  .passthrough();
+
+const orderbookSchema = z
+  .object({ yesMint: str.min(1), noMint: str.min(1), yes: sideSchema.nullish(), no: sideSchema.nullish() })
+  .passthrough();
+
+const inputSchema = z
+  .object({ market: z.unknown(), orderbook: z.unknown(), read_at: z.string().max(64) })
+  .passthrough();
+
+class Reject extends Error {}
+const fail = (reason: string): never => {
+  throw new Reject(reason);
+};
+
+/** Solana base58 public key: 32–44 chars, no 0/O/I/l. */
+const BASE58_KEY = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+/** Unix seconds sanity bound (year 2100). Rejects millisecond timestamps passed by mistake. */
+const MAX_UNIX_SEC = 4_102_444_800;
+
+const trunc = (s: string): string => (s.length > MAX_STR ? s.slice(0, MAX_STR) : s);
+
+function toNum(v: unknown, what: string): number {
+  const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : Number.NaN;
+  if (!Number.isFinite(n)) return fail(`${what} is not a finite number`);
+  return n;
+}
+
+function toInt(v: unknown, what: string): number {
+  const n = toNum(v, what);
+  if (!Number.isInteger(n) || n < 0) return fail(`${what} must be a non-negative integer`);
+  return n;
+}
+
+/** metadata.open_price (u64, 1e-11 USD) -> USD using exact integer math. */
+function openPriceToUsd(v: unknown): number {
+  let big: bigint;
+  if (typeof v === "number") {
+    if (!Number.isSafeInteger(v) || v <= 0)
+      return fail("metadata.open_price must be a positive safe integer");
+    big = BigInt(v);
+  } else if (typeof v === "string" && /^[0-9]{1,30}$/.test(v)) {
+    big = BigInt(v);
+  } else return fail("metadata.open_price is not a numeric value");
+  if (big <= 0n) return fail("metadata.open_price must be positive");
+  const scale = 100_000_000_000n;
+  const usd = Number(`${big / scale}.${(big % scale).toString().padStart(11, "0")}`);
+  if (!Number.isFinite(usd)) return fail("metadata.open_price out of range");
+  return usd;
+}
+
+function parseSide(raw: z.infer<typeof sideSchema> | null | undefined, label: string): WorldBookSide | null {
+  if (!raw) return null;
+  const price = (v: unknown, n: string): number | null => {
+    if (v === null || v === undefined) return null;
+    const p = toNum(v, `${label}.${n}`);
+    if (!(p > 0 && p <= 1)) return fail(`${label}.${n} must be in (0, 1]`);
+    return p;
+  };
+  const qty = (v: unknown, n: string): number | null => {
+    if (v === null || v === undefined) return null;
+    const q = toNum(v, `${label}.${n}`);
+    if (q < 0) return fail(`${label}.${n} must be >= 0`);
+    return q;
+  };
+  return {
+    bid: price(raw.bid, "bid"),
+    ask: price(raw.ask, "ask"),
+    bidQty: qty(raw.bidQty, "bidQty"),
+    askQty: qty(raw.askQty, "askQty"),
+    tsSec: boundedTs(raw.ts, `${label}.ts`),
+    slotId: toInt(raw.slotId, `${label}.slotId`),
+  };
+}
+
+function boundedTs(v: unknown, what: string): number {
+  const n = toInt(v, what);
+  if (n > MAX_UNIX_SEC) return fail(`${what} is not a Unix-seconds timestamp`);
+  return n;
+}
+
+function tokenString(rules: z.infer<typeof rulesSchema> | null | undefined, name: string): string | null {
+  const v = rules?.tokens?.[name]?.value;
+  return typeof v === "string" || typeof v === "number" ? String(v) : null;
+}
+
+function classify(m: z.infer<typeof marketSchema>): {
+  kind: WorldMarketKind;
+  unsupportedReason?: string;
+  barrierUsd?: number;
+  openPriceUsd?: number;
+} {
+  const template = m.rulesPrimary?.template ?? "";
+  const open = m.metadata?.open_price;
+  if (/at least the .*price at \{openTime\}/.test(template) && /\{closeTime\}/.test(template)) {
+    if (open === undefined || open === null)
+      return { kind: "unsupported", unsupportedReason: "up/down market without metadata.open_price" };
+    const openPriceUsd = openPriceToUsd(open);
+    const sub = /Price to beat: \$([0-9,]+(?:\.[0-9]+)?)/.exec(m.yesSubTitle ?? "");
+    if (sub?.[1]) {
+      const beat = Number(sub[1].replace(/,/g, ""));
+      if (!Number.isFinite(beat) || Math.abs(beat - openPriceUsd) > 0.01) {
+        return fail("open price disagrees with 'Price to beat' subtitle");
+      }
+    }
+    return { kind: "updown", openPriceUsd };
+  }
+  if (template.includes("at any point")) {
+    const th = tokenString(m.rulesPrimary, "threshold");
+    const hit = th ? /^(below|above) \$([0-9,]+(?:\.[0-9]+)?)$/.exec(th.trim()) : null;
+    if (hit?.[1] && hit[2]) {
+      const barrierUsd = Number(hit[2].replace(/,/g, ""));
+      if (Number.isFinite(barrierUsd) && barrierUsd > 0) {
+        return { kind: hit[1] === "below" ? "barrier-low" : "barrier-high", barrierUsd };
+      }
+    }
+    return { kind: "unsupported", unsupportedReason: "barrier threshold not parseable" };
+  }
+  return { kind: "unsupported", unsupportedReason: "rules template not recognised" };
+}
+
+function build(input: unknown, nowMs: number): WorldMarketSnapshot {
+  const top = inputSchema.safeParse(input);
+  if (!top.success) return fail("input must be { market, orderbook, read_at }");
+  const mk = marketSchema.safeParse(top.data.market);
+  if (!mk.success) return fail(`market invalid: ${mk.error.issues[0]?.path.join(".") || "root"}`);
+  const ob = orderbookSchema.safeParse(top.data.orderbook);
+  if (!ob.success) return fail(`orderbook invalid: ${ob.error.issues[0]?.path.join(".") || "root"}`);
+  const m = mk.data;
+  const o = ob.data;
+
+  const pairs = new Set(Object.values(m.accounts).map((a) => `${a.yesMint}|${a.noMint}`));
+  if (pairs.size !== 1) return fail(`market must have exactly one account mint pair (found ${pairs.size})`);
+  const acct = Object.values(m.accounts)[0];
+  if (!acct) return fail("market has no accounts");
+  if (!BASE58_KEY.test(acct.yesMint) || !BASE58_KEY.test(acct.noMint))
+    return fail("market mints are not valid Solana addresses");
+  if (acct.yesMint === acct.noMint) return fail("YES and NO mints must differ");
+  if (acct.yesMint !== o.yesMint || acct.noMint !== o.noMint)
+    return fail("orderbook is for a different market");
+
+  const openTimeSec = toInt(m.openTime, "openTime");
+  const closeTimeSec = toInt(m.closeTime, "closeTime");
+  if (closeTimeSec <= openTimeSec) return fail("closeTime must be after openTime");
+  if (closeTimeSec > MAX_UNIX_SEC) return fail("closeTime is not a Unix-seconds timestamp");
+
+  const readAtMs = Date.parse(top.data.read_at);
+  if (!Number.isFinite(readAtMs)) return fail("read_at is not a valid ISO 8601 timestamp");
+  if (readAtMs > nowMs + MAX_FUTURE_SKEW_MS) return fail("read_at is in the future");
+
+  const cls = classify(m);
+  const twap = tokenString(m.rulesSecondary, "window");
+  const twapNum = twap !== null && /^[0-9]{1,6}$/.test(twap) ? Number(twap) : undefined;
+  const source =
+    tokenString(m.rulesPrimary, "source") ??
+    tokenString(m.rulesSecondary, "source") ??
+    m.rulesSecondary?.template ??
+    null;
+
+  const snap: WorldMarketSnapshot = {
+    ticker: trunc(m.ticker),
+    eventTicker: trunc(m.eventTicker),
+    title: trunc(m.title ?? ""),
+    status: trunc(m.status),
+    marketType: trunc(m.marketType ?? ""),
+    kind: cls.kind,
+    yesMint: acct.yesMint,
+    noMint: acct.noMint,
+    settlementSource: source === null ? null : trunc(source),
+    openTimeSec,
+    closeTimeSec,
+    book: { yes: parseSide(o.yes, "yes"), no: parseSide(o.no, "no") },
+    readAtMs,
+    source: "World MCP (via PayBox), passed by agent",
+  };
+  if (cls.unsupportedReason !== undefined) snap.unsupportedReason = cls.unsupportedReason;
+  if (cls.openPriceUsd !== undefined) snap.openPriceUsd = cls.openPriceUsd;
+  if (cls.barrierUsd !== undefined) snap.barrierUsd = cls.barrierUsd;
+  if (twapNum !== undefined) snap.twapSeconds = twapNum;
+  return snap;
+}
+
+export function parseWorldMcpSnapshot(input: unknown, opts?: { nowMs?: number }): WorldMcpParseResult {
+  try {
+    let size: number;
+    try {
+      size = JSON.stringify(input)?.length ?? 0;
+    } catch {
+      return { ok: false, reason: "input is not JSON-serialisable" };
+    }
+    if (size > MAX_INPUT_CHARS) return { ok: false, reason: "input too large" };
+    if (typeof input !== "object" || input === null || Array.isArray(input)) {
+      return { ok: false, reason: "input must be an object" };
+    }
+    return { ok: true, snapshot: build(input, opts?.nowMs ?? Date.now()) };
+  } catch (e) {
+    return { ok: false, reason: e instanceof Reject ? e.message : "unexpected parse failure" };
+  }
+}

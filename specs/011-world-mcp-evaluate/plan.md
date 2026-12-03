@@ -37,6 +37,14 @@ fees, and returns an evaluation with sources and ages.
 7. **Skill text**: `skills/edge-desk/SKILL.md` gets a "With World's MCP" section: which World tools to call,
    in what order, and to pass `read_at`.
 
+## Verified shapes (2026-12-03 recordings)
+- `world_orderbook` returns **top of book only** per side: `{ bid, ask, bidQty, askQty, slotId, ts }` or
+  `null`, plus `yesMint`/`noMint`/`status`. Quantities are contracts (≈ $10 notional per side observed).
+  So the "depth walk" fills at most `askQty` at `ask`; anything beyond is reported unfillable.
+- `world_get_markets` returns `metadata.open_price` (1e-11 USD) for Up/Down, `rulesPrimary`/`rulesSecondary`
+  templates with tokens (source, threshold, open/close time), and `yesSubTitle` "Price to beat: $X".
+- Barrier markets state the rule: "trades below $45,000 at any point during 2026", Chainlink on-chain BTC/USD.
+
 ## Fixtures
 `packages/venue-world/fixtures/mcp/` gets the 2026-12-03 recordings: `WXBTC60M-26DEC031300-60` market,
 order book and prices; `WXBTCYR-26LOW-B45K` market (used by 013). Recorded by hand from read-only calls.

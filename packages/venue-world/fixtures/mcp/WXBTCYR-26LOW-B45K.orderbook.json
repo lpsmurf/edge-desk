@@ -1,0 +1,21 @@
+{
+  "no": {
+    "ask": 0.76250075,
+    "askQty": 13.116391,
+    "bid": 0.74742191,
+    "bidQty": 13.116391,
+    "slotId": 477030072,
+    "ts": 1796313602
+  },
+  "noMint": "8oFmBag6qzn7PbbL8qjzPr3qn57v9HT1MZTATVrYRADk",
+  "status": "active",
+  "yes": {
+    "ask": 0.25265148,
+    "askQty": 39.585194,
+    "bid": 0.23741221,
+    "bidQty": 39.585194,
+    "slotId": 477030072,
+    "ts": 1796313602
+  },
+  "yesMint": "8Mdc49VoBihKXDbSgk81FBWKSLQ7UTteUum9SGh3T2Py"
+}

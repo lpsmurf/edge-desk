@@ -1,0 +1,64 @@
+{
+  "accounts": {
+    "CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH": {
+      "isInitialized": true,
+      "marketLedger": "GE6zp1P4tkpGwttZsURW3o6s7RSKWJ5xAi7qtPFfzAM8",
+      "noMint": "58ocuAhz2QRcFHDiF2R7hs8nrPFM24a2xCpCR77LFqud",
+      "redemptionStatus": null,
+      "yesMint": "7i9abh4u1EZfzoQLUrEfB52mtP82EybDAdaS2yVhUpuw"
+    }
+  },
+  "canCloseEarly": false,
+  "closeTime": 1796313600,
+  "closedAt": null,
+  "disputeWindowSeconds": 0,
+  "earlyCloseCondition": null,
+  "eventTicker": "WXBTC60M-26DEC031500",
+  "expirationTime": 1796313600,
+  "fractionalTradingEnabled": false,
+  "imageUrl": "https://m.world.xyz/img/BTC.png",
+  "kind": "world_markets",
+  "marketType": "binary",
+  "metadata": {
+    "_v": 1,
+    "close_price": null,
+    "feed_id_hex": "0002ee6757e8822c00d273bc340fc24c9cafe123a4ff2ea1dbdb31944bc7d95f",
+    "open_price": 5276787892795354
+  },
+  "noAsk": "0.02926675",
+  "noBid": "0.0001",
+  "noSubTitle": "Price to beat: $52,767.88",
+  "openInterest": 697403088,
+  "openInterestFp": "697403088",
+  "openTime": 1796310000,
+  "result": "",
+  "rulesPrimary": {
+    "template": "If the {source} price at {closeTime} is at least the {source} price at {openTime}, then the market resolves to Yes.",
+    "tokens": {
+      "closeTime": { "type": "timestamp", "value": 1796313600 },
+      "openTime": { "type": "timestamp", "value": 1796310000 },
+      "source": { "type": "string", "value": "Chainlink BTC/USD 60-second time-weighted average" }
+    }
+  },
+  "rulesSecondary": {
+    "template": "This market is settled using the {source} price feed. The open price is the {source} price at market open time, and the close price is the {source} price at market close time. Each price is a time-weighted average: over the {window}-second window ending at that time, the {source} price is continuously averaged, and that average is the value used to settle.",
+    "tokens": {
+      "source": { "type": "string", "value": "Chainlink BTC/USD 60-second time-weighted average" },
+      "window": { "type": "string", "value": "60" }
+    }
+  },
+  "status": "active",
+  "subtitle": "On Dec 3, 2026 at 3:00PM UTC",
+  "ticker": "WXBTC60M-26DEC031500-60",
+  "title": "BTC price up in next 60 mins?",
+  "trades24h": 8,
+  "tradesTotal": 8,
+  "uniqueTraders": 9,
+  "updatedAt": 1796310002,
+  "volume": 149857194,
+  "volume24hFp": "149857194",
+  "volumeFp": "149857194",
+  "yesAsk": "0.99990002",
+  "yesBid": "0.9586919",
+  "yesSubTitle": "Price to beat: $52,767.88"
+}

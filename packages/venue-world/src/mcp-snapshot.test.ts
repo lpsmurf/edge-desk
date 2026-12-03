@@ -1,0 +1,190 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { parseWorldMcpSnapshot } from "./mcp-snapshot.js";
+
+const fx = (name: string): any =>
+  JSON.parse(readFileSync(new URL(`../fixtures/mcp/${name}.json`, import.meta.url), "utf8"));
+
+const NOW = Date.parse("2026-12-03T15:00:10Z");
+const READ_AT = "2026-12-03T15:00:05Z";
+
+const hourly = () => ({
+  market: fx("WXBTC60M-26DEC031500-60.market"),
+  orderbook: fx("WXBTC60M-26DEC031500-60.orderbook-after-close"),
+  read_at: READ_AT,
+});
+const barrier = () => ({
+  market: fx("WXBTCYR-26LOW-B45K.market"),
+  orderbook: fx("WXBTCYR-26LOW-B45K.orderbook"),
+  read_at: READ_AT,
+});
+
+const reason = (input: unknown): string => {
+  const r = parseWorldMcpSnapshot(input, { nowMs: NOW });
+  if (r.ok) throw new Error("expected rejection");
+  return r.reason;
+};
+
+describe("parseWorldMcpSnapshot", () => {
+  it("parses the hourly up/down fixture with a null book", () => {
+    const r = parseWorldMcpSnapshot(hourly(), { nowMs: NOW });
+    if (!r.ok) throw new Error(r.reason);
+    const s = r.snapshot;
+    expect(s.kind).toBe("updown");
+    expect(s.openPriceUsd).toBeCloseTo(52767.87892795354, 8);
+    expect(s.twapSeconds).toBe(60);
+    expect(s.settlementSource).toContain("Chainlink");
+    expect(s.book).toEqual({ yes: null, no: null });
+    expect(s.closeTimeSec).toBe(1796313600);
+    expect(s.source).toBe("World MCP (via PayBox), passed by agent");
+  });
+
+  it("parses the barrier-low fixture", () => {
+    const r = parseWorldMcpSnapshot(barrier(), { nowMs: NOW });
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.snapshot.kind).toBe("barrier-low");
+    expect(r.snapshot.barrierUsd).toBe(45000);
+    expect(r.snapshot.book.yes).toMatchObject({ bid: 0.23741221, ask: 0.25265148, askQty: 39.585194 });
+    expect(r.snapshot.book.no?.ask).toBe(0.76250075);
+  });
+
+  it("detects barrier-high, accepts numeric strings, marks other rules unsupported", () => {
+    const b = barrier();
+    b.market.rulesPrimary.tokens.threshold.value = "above $100,000";
+    b.orderbook.yes.ask = "0.5";
+    const r = parseWorldMcpSnapshot(b, { nowMs: NOW });
+    expect(r.ok && r.snapshot.kind).toBe("barrier-high");
+    expect(r.ok && r.snapshot.book.yes?.ask).toBe(0.5);
+    const u = barrier();
+    u.market.rulesPrimary.template = "Something else entirely";
+    const ur = parseWorldMcpSnapshot(u, { nowMs: NOW });
+    expect(ur.ok && ur.snapshot.kind).toBe("unsupported");
+    expect(ur.ok && ur.snapshot.unsupportedReason).toBeTruthy();
+  });
+
+  it("truncates long titles and never copies unknown fields", () => {
+    const b = barrier();
+    b.market.title = "x".repeat(1500);
+    (b.market as any).__proto__evil = "nope";
+    const r = parseWorldMcpSnapshot(b, { nowMs: NOW });
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.snapshot.title).toHaveLength(200);
+    expect(JSON.stringify(r.snapshot)).not.toContain("evil");
+  });
+
+  it("rejects mint mismatch", () => {
+    const b = barrier();
+    b.orderbook.yesMint = "other";
+    expect(reason(b)).toBe("orderbook is for a different market");
+  });
+  it("rejects two different accounts", () => {
+    const b = barrier();
+    b.market.accounts.second = { ...Object.values<any>(b.market.accounts)[0], yesMint: "zzz" };
+    expect(reason(b)).toMatch(/exactly one account/);
+  });
+  it("rejects no accounts", () => {
+    const b = barrier();
+    b.market.accounts = {};
+    expect(reason(b)).toMatch(/exactly one account/);
+  });
+  it("rejects price above 1", () => {
+    const b = barrier();
+    b.orderbook.yes.ask = 1.2;
+    expect(reason(b)).toMatch(/\(0, 1\]/);
+  });
+  it("rejects negative quantity", () => {
+    const b = barrier();
+    b.orderbook.no.bidQty = -1;
+    expect(reason(b)).toMatch(/>= 0/);
+  });
+  it("rejects unparseable read_at", () => {
+    const b = barrier();
+    b.read_at = "yesterday-ish";
+    expect(reason(b)).toMatch(/read_at/);
+  });
+  it("rejects future read_at", () => {
+    const b = barrier();
+    b.read_at = "2026-12-03T15:05:00Z";
+    expect(reason(b)).toMatch(/future/);
+  });
+  it("rejects open price disagreeing with subtitle", () => {
+    const h = hourly();
+    h.market.yesSubTitle = "Price to beat: $52,800.00";
+    expect(reason(h)).toMatch(/Price to beat/);
+  });
+  it("rejects closeTime <= openTime", () => {
+    const b = barrier();
+    b.market.closeTime = b.market.openTime;
+    expect(reason(b)).toMatch(/closeTime/);
+  });
+  it("rejects oversized input", () => {
+    const b = barrier();
+    (b as any).junk = "x".repeat(200_001);
+    expect(reason(b)).toBe("input too large");
+  });
+  it("rejects non-object input", () => {
+    expect(reason("hello")).toMatch(/object/);
+    expect(reason(null)).toMatch(/object/);
+    expect(reason([1])).toMatch(/object/);
+  });
+  it("rejects missing market and never throws on circular input", () => {
+    expect(reason({ orderbook: {}, read_at: READ_AT })).toMatch(/market/);
+    const c: any = {};
+    c.self = c;
+    expect(parseWorldMcpSnapshot(c).ok).toBe(false);
+  });
+  it("parses the live hourly book recorded 108 s after open", () => {
+    const r = parseWorldMcpSnapshot(
+      {
+        market: fx("WXBTC60M-26DEC031600-60.market"),
+        orderbook: fx("WXBTC60M-26DEC031600-60.orderbook"),
+        read_at: "2026-12-03T15:01:50Z",
+      },
+      { nowMs: Date.parse("2026-12-03T15:02:00Z") },
+    );
+    if (!r.ok) throw new Error(r.reason);
+    const s = r.snapshot;
+    expect(s.kind).toBe("updown");
+    expect(s.openPriceUsd).toBeCloseTo(54578.34959630552, 8);
+    expect(s.book.yes).toEqual({
+      bid: 0.4231729,
+      ask: 0.71495507,
+      bidQty: 13.988665,
+      askQty: 13.988665,
+      tsSec: 1796313708,
+      slotId: 477030574,
+    });
+    expect(s.book.no?.ask).toBe(0.57681542);
+  });
+
+  it("falls back to the secondary rules text for the barrier settlement source", () => {
+    const r = parseWorldMcpSnapshot(barrier(), { nowMs: NOW });
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.snapshot.settlementSource).toContain("Chainlink");
+  });
+
+  it("rejects mints that are not Solana addresses", () => {
+    const i = barrier();
+    const acct = Object.values(i.market.accounts)[0] as { yesMint: string };
+    acct.yesMint = "not-a-mint";
+    i.orderbook.yesMint = "not-a-mint";
+    expect(reason(i)).toMatch(/not valid Solana addresses/);
+  });
+
+  it("rejects identical YES and NO mints", () => {
+    const i = barrier();
+    const acct = Object.values(i.market.accounts)[0] as { yesMint: string; noMint: string };
+    acct.noMint = acct.yesMint;
+    i.orderbook.noMint = acct.yesMint;
+    expect(reason(i)).toMatch(/must differ/);
+  });
+
+  it("rejects millisecond timestamps", () => {
+    const i = barrier();
+    i.orderbook.yes.ts = 1796313602000;
+    expect(reason(i)).toMatch(/Unix-seconds/);
+    const j = barrier();
+    j.market.closeTime = 1798750800000;
+    expect(reason(j)).toMatch(/Unix-seconds/);
+  });
+});
