@@ -3,15 +3,13 @@ import { useCallback, useSyncExternalStore } from "react";
 import {
   acquireOrderSlot,
   type ChainCheck,
-  clearPending,
-  dismissBlocker,
+  dismissWithLock,
   type KeyValueStorage,
   type LockManagerLike,
   loadPending,
   type PendingOrder,
   pendingKey,
-  resolveWithStatus,
-  savePending,
+  updatePendingLocked,
   withOrderLock,
 } from "./pending-orders";
 
@@ -79,13 +77,31 @@ function snapshot(wallet: string | null): PendingOrder | null {
 /** Read the current record (outside React, e.g. inside an async sign flow). */
 export const readPendingOrder = (wallet: string): PendingOrder | null => loadPending(storage(), wallet);
 
-/** Mirror a record (or clear it); returns false when storage refused the write. */
-export function writePendingOrder(p: PendingOrder | null, wallet: string): boolean {
-  let ok = true;
-  if (p) ok = savePending(storage(), p);
-  else clearPending(storage(), wallet);
+const locks = () =>
+  typeof navigator !== "undefined" ? (navigator.locks as unknown as LockManagerLike | undefined) : undefined;
+
+/** Wallets whose order lock this tab holds right now (inside {@link withWalletOrderLock}). */
+const heldHere = new Set<string>();
+
+/**
+ * Change the wallet's record only if it is still record `recordId`, inside the wallet's order lock
+ * (see updatePendingLocked). Returns false when nothing was written (changed, no locks, storage).
+ */
+export async function updatePendingOrder(
+  wallet: string,
+  recordId: string,
+  fn: (cur: PendingOrder) => PendingOrder | null | undefined,
+): Promise<boolean> {
+  const r = await updatePendingLocked(
+    locks(),
+    storage(),
+    wallet,
+    recordId,
+    (cur) => ({ next: fn(cur), result: null }),
+    heldHere.has(wallet),
+  );
   emit();
-  return ok;
+  return r.kind === "ok" && r.saved;
 }
 
 /** Take the wallet's pending slot (see acquireOrderSlot); call inside {@link withWalletOrderLock}. */
@@ -97,25 +113,37 @@ export function acquirePendingSlot(next: PendingOrder): "ok" | "pending" | "stor
 
 /** Hold the wallet's exclusive cross-tab order lock (navigator.locks) while `fn` runs. */
 export function withWalletOrderLock<T>(wallet: string, fn: () => Promise<T>) {
-  const locks =
-    typeof navigator !== "undefined"
-      ? (navigator.locks as unknown as LockManagerLike | undefined)
-      : undefined;
-  return withOrderLock(locks, wallet, fn);
+  return withOrderLock(locks(), wallet, async () => {
+    heldHere.add(wallet);
+    try {
+      return await fn();
+    } finally {
+      heldHere.delete(wallet);
+    }
+  });
 }
 
-/** /api/tx-status for a pending order: block height, and the signature's status when it has one. */
-export async function fetchChainCheck(signature: string | null): Promise<ChainCheck | null> {
+/**
+ * /api/tx-status for a pending order: block height, whether its blockhash is still valid, and the
+ * signature's status when it has one. Anything malformed reads as "not answered" (null fields).
+ */
+export async function fetchChainCheck(
+  p: Pick<PendingOrder, "signature" | "blockhash">,
+): Promise<ChainCheck | null> {
   try {
-    const q = signature ? `?signature=${encodeURIComponent(signature)}` : "";
-    const res = await fetch(`/api/tx-status${q}`, { cache: "no-store" });
+    const q = new URLSearchParams();
+    if (p.signature) q.set("signature", p.signature);
+    if (p.blockhash) q.set("blockhash", p.blockhash);
+    const qs = q.toString();
+    const res = await fetch(`/api/tx-status${qs ? `?${qs}` : ""}`, { cache: "no-store" });
     if (!res.ok) return null;
     const b = (await res.json()) as Partial<ChainCheck>;
-    if (typeof b.blockHeight !== "number") return null;
+    if (typeof b.blockHeight !== "number" || !Number.isSafeInteger(b.blockHeight)) return null;
     return {
       status: b.status ?? null,
       found: typeof b.found === "boolean" ? b.found : null,
       blockHeight: b.blockHeight,
+      blockhashValid: typeof b.blockhashValid === "boolean" ? b.blockhashValid : null,
     };
   } catch {
     return null;
@@ -134,27 +162,17 @@ export function usePendingOrder(wallet: string | null): {
   );
   const dismiss = useCallback(async () => {
     if (!wallet) return null;
-    const first = loadPending(storage(), wallet);
-    if (!first) return null;
-    const chain =
-      first.state === "confirmed" || first.state === "failed" ? null : await fetchChainCheck(first.signature);
-    // Re-read after the network call: another tab may have changed it.
-    let cur = loadPending(storage(), wallet);
-    if (!cur) return null;
-    if (cur.ticketId !== first.ticketId || cur.signature !== first.signature) {
-      return "The pending order changed; try again.";
-    }
-    if (chain && cur.signature) {
-      const next = resolveWithStatus(cur, chain.status, Date.now());
-      if (next !== cur) {
-        savePending(storage(), next);
-        cur = next;
-      }
-    }
-    const blocker = dismissBlocker(cur, chain);
-    if (blocker === null) clearPending(storage(), wallet);
+    // Re-read, identity check and clear all happen inside the wallet's order lock.
+    const r = await dismissWithLock({
+      locks: locks(),
+      storage: storage(),
+      wallet,
+      check: fetchChainCheck,
+      now: Date.now,
+      heldHere: () => heldHere.has(wallet),
+    });
     emit();
-    return blocker;
+    return r;
   }, [wallet]);
   return { pending, dismiss };
 }

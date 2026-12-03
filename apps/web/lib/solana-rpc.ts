@@ -135,3 +135,17 @@ export async function getFinalizedBlockHeight(opts: RpcOptions): Promise<number>
   if (typeof h !== "number" || !Number.isSafeInteger(h) || h < 0) throw new RpcError("rpc-error");
   return h;
 }
+
+/**
+ * isBlockhashValid at "finalized" commitment. Note: false also for a blockhash too new to be in the
+ * finalized bank, so callers pair it with finalized height > lastValidBlockHeight.
+ */
+export async function isBlockhashValid(blockhash: string, opts: RpcOptions): Promise<boolean> {
+  const r = await rpcCall<{ value?: unknown }>(
+    "isBlockhashValid",
+    [blockhash, { commitment: "finalized" }],
+    opts,
+  );
+  if (typeof r?.value !== "boolean") throw new RpcError("rpc-error");
+  return r.value;
+}
