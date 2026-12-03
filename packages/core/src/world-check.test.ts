@@ -76,6 +76,24 @@ describe("checkWorldOrder", () => {
     expect(checkWorldOrder(ticket(), fresh({ feesPerContract: 0.11 }), NOW).ok).toBe(false);
   });
 
+  it("counts contracts from the exact ticket size, not one atomic unit more", () => {
+    const at = (askPrice: number, sizeAtomicUsdc: string) => {
+      const b = book();
+      if (b.no) b.no = { ...b.no, ask: askPrice, askQty: 100 };
+      return checkWorldOrder(
+        ticket({ sizeAtomicUsdc, maxAvgPrice: 1 }),
+        fresh({ book: b, fairSide: 0.99, feesPerContract: 0 }),
+        NOW,
+      );
+    };
+    // 1.000001 / 0.500001 = 1.999998…: one contract (size + 1 unit would have afforded two).
+    const boundary = at(0.500001, "1000001");
+    expect(boundary.ok && boundary.contracts).toBe(1);
+    // Float noise below one atomic unit still counts: 0.3 / 0.1 = 2.9999… -> 3.
+    const noisy = at(0.1, "300000");
+    expect(noisy.ok && noisy.contracts).toBe(3);
+  });
+
   it("refuses a malformed size", () => {
     expect(checkWorldOrder(ticket({ sizeAtomicUsdc: "5e6" }), fresh(), NOW).ok).toBe(false);
   });

@@ -199,8 +199,12 @@ export function buildWorldOrderTicket(
   if (input.mint !== (input.side === "yes" ? input.yesMint : input.noMint)) {
     refuse("mint-side-mismatch", `mint is not the ${input.side.toUpperCase()} mint of this market`);
   }
-  // Round down; the tiny epsilon only absorbs float noise such as 10.03 × 1e6 = 10029999.999…
-  const atomic = Math.floor(input.stakeUsd * 1e6 + 1e-6);
+  // The stake is the cost of whole contracts (contracts × price). Round UP to the smallest atomic USDC
+  // amount that covers it, so PayBox's exact-in size buys every evaluated contract (rounding down
+  // lost a whole contract: 2 × 0.57681542 = 1.15363084 → 1153630 atomic buys only 1). The extra is
+  // under one atomic unit ($0.000001); the epsilon absorbs float noise such as 1153630.8400000001.
+  const atomic = Math.ceil(input.stakeUsd * 1e6 - 1e-6);
+  if (atomic > Math.floor(limits.maxUsd * 1e6)) refuse("over-cap", "size rounds above the ticket cap");
   if (atomic < MIN_SIZE_ATOMIC) refuse("size-too-small", "size is below one USDC cent");
 
   const body = {
@@ -221,7 +225,12 @@ export function buildWorldOrderTicket(
   return { id, ...body };
 }
 
-/** Exactly { market_mint, size, slippage_bps } from the ticket. No credential_id, ever. */
+/**
+ * Exactly { market_mint, size, slippage_bps } from the ticket. No credential_id, ever.
+ * value_cents is deliberately NOT passed: its semantics in PayBox's schema are unverified, so it
+ * cannot be used as a price cap. PayBox's slippage_bps is relative to PayBox's own quote at approval
+ * time, so maxAvgPrice / expiry / minNetEdge are enforced only by check_world_order before submit.
+ */
 export function worldBuyOutcomeArgs(ticket: WorldOrderTicket): WorldBuyOutcomeArgs {
   return { market_mint: ticket.mint, size: ticket.sizeAtomicUsdc, slippage_bps: ticket.slippageBps };
 }

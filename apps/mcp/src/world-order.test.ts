@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +10,8 @@ import {
   createHandlers,
   type ReferenceSource,
   WORLD_ORDER_INSTRUCTION,
+  WORLD_PAYBOX_PRICE_WARNING,
+  WORLD_TICKET_MAX_ENTRIES,
   WORLD_TICKET_RETAIN_AFTER_EXPIRY_MS,
   worldProtocolFeeFromEnv,
 } from "./handlers.js";
@@ -110,12 +112,61 @@ describe("prepareWorldOrder", () => {
     expect(p.ticket.inputHash).toBe(r.inputHash);
     expect(p.ticket.side).toBe("no");
     expect(p.ticket.mint).toBe(NO);
-    expect(p.ticket.sizeAtomicUsdc).toBe(String(Math.floor(r.evaluation.suggestedStakeUsd * 1e6 + 1e-6)));
+    expect(p.ticket.sizeAtomicUsdc).toBe(String(Math.ceil(r.evaluation.suggestedStakeUsd * 1e6 - 1e-6)));
     expect(p.ticket.expiresAtMs - p.ticket.createdAtMs).toBe(120_000);
     expect(p.payboxTool).toBe("world_buy_outcome");
     expect(p.payboxArgs).toEqual({ market_mint: NO, size: p.ticket.sizeAtomicUsdc, slippage_bps: 200 });
     expect(p.instruction).toBe(WORLD_ORDER_INSTRUCTION);
+    expect(p.approveBy).toBe(new Date(p.ticket.expiresAtMs).toISOString());
+    expect(p.warning).toBe(WORLD_PAYBOX_PRICE_WARNING);
+    expect(p.payboxArgs).not.toHaveProperty("value_cents");
     expect(JSON.stringify(p)).not.toMatch(/credential_id"\s*:/);
+  });
+
+  it("keeps one ticket per evaluation: same live ticket again, refused once it expired", async () => {
+    const m = await prepared();
+    if (m.p.status !== "prepared") throw new Error("unreachable");
+    m.clock.now += 3_000;
+    const again = await m.h.prepareWorldOrder({ evaluationId: m.r.evaluationId });
+    expect(again.status === "prepared" && again.ticket).toEqual(m.p.ticket);
+    m.clock.now = m.p.ticket.expiresAtMs;
+    const late = await m.h.prepareWorldOrder({ evaluationId: m.r.evaluationId });
+    expect(late.status === "refused" && late.reason).toMatch(/evaluation already used/);
+  });
+
+  it("re-prepare never resets a recorded ticket", async () => {
+    const m = await prepared();
+    if (m.p.status !== "prepared") throw new Error("unreachable");
+    const fill = { ticketId: m.p.ticket.id, filledContracts: 1, avgPrice: 0.58 };
+    expect((await m.h.recordWorldFill({ ...fill, payboxRequestId: "req_a" })).status).toBe("recorded");
+    const again = await m.h.prepareWorldOrder({ evaluationId: m.r.evaluationId });
+    expect(again.status === "refused" && again.reason).toMatch(/evaluation already used/);
+    const twice = await m.h.recordWorldFill({ ...fill, payboxRequestId: "req_b" });
+    expect(twice.status === "refused" && twice.reason).toMatch(/already recorded/);
+  });
+
+  it("refuses new tickets when the store is full of live ones, evicts only expired ones", async () => {
+    const m = make({ env: { ...FEE_ENV, EDGE_WORLD_EXPIRY_SEC: "10" } });
+    let first: string | undefined;
+    for (let i = 0; i < WORLD_TICKET_MAX_ENTRIES; i++) {
+      const r = await m.h.evaluateWorldMarket({ ...world(m.clock.now - 1000 - i), stakeUsd: 10 });
+      if (!r.ok) throw new Error(r.reason);
+      const p = await m.h.prepareWorldOrder({ evaluationId: r.evaluationId });
+      if (p.status !== "prepared") throw new Error(p.reason);
+      first ??= p.ticket.id;
+    }
+    const extra = await m.h.evaluateWorldMarket({ ...world(m.clock.now - 1000 - 999), stakeUsd: 10 });
+    if (!extra.ok) throw new Error(extra.reason);
+    const full = await m.h.prepareWorldOrder({ evaluationId: extra.evaluationId });
+    expect(full.status === "refused" && full.reason).toMatch(/too many open tickets/);
+    // The first ticket is still there (not evicted).
+    const ok = await m.h.checkWorldOrder({ ticketId: first ?? "", ...world(m.clock.now - 500) });
+    expect(ok.status).toBe("valid");
+    // Once they expire, a new ticket evicts an expired one.
+    m.clock.now += 11_000;
+    const r = await m.h.evaluateWorldMarket({ ...world(m.clock.now - 1000), stakeUsd: 10 });
+    if (!r.ok) throw new Error(r.reason);
+    expect((await m.h.prepareWorldOrder({ evaluationId: r.evaluationId })).status).toBe("prepared");
   });
 
   it("refuses an unknown or expired evaluation", async () => {
@@ -158,8 +209,23 @@ describe("checkWorldOrder", () => {
     m.clock.now += 5_000;
     const c = await m.h.checkWorldOrder({ ticketId: m.p.ticket.id, ...world(m.clock.now - 500) });
     if (c.status !== "valid") throw new Error(c.reason);
+    // The evaluation sized two contracts (2 x 0.57681542 = 1.15363084 USDC); the size rounds up to
+    // 1153631 atomic USDC so the re-check still buys both.
+    expect(m.p.ticket.sizeAtomicUsdc).toBe("1153631");
     expect(c.contracts).toBe(2);
     expect(c.payboxArgs).toEqual(m.p.payboxArgs);
+    expect(c.approveBy).toBe(new Date(m.p.ticket.expiresAtMs).toISOString());
+    expect(c.warning).toBe(WORLD_PAYBOX_PRICE_WARNING);
+  });
+
+  it("fails closed when the ticket side has no fee figure", async () => {
+    const m = await prepared();
+    if (m.p.status !== "prepared") throw new Error("unreachable");
+    const w = world();
+    w.orderbook = { ...w.orderbook, no: { ...(w.orderbook.no as object), ask: null, askQty: null } };
+    const c = await m.h.checkWorldOrder({ ticketId: m.p.ticket.id, ...w });
+    expect(c.status === "refused" && c.reason).toMatch(/^fees unknown/);
+    expect(c.status).toBe("refused");
   });
 
   it("refuses an unknown ticket and an expired one", async () => {
@@ -254,6 +320,82 @@ describe("recordWorldFill", () => {
     expect(r.event.flags).toEqual(["approved-after-expiry", "above-max-avg-price"]);
   });
 
+  it("refuses a fill costing more than the ticket size, or non-finite numbers", async () => {
+    const m = await prepared();
+    if (m.p.status !== "prepared") throw new Error("unreachable");
+    const usd = Number(m.p.ticket.sizeAtomicUsdc) / 1e6;
+    const base = { ticketId: m.p.ticket.id, payboxRequestId: "req_x" };
+    const over = await m.h.recordWorldFill({
+      ...base,
+      filledContracts: Math.ceil(usd / 0.5) + 1,
+      avgPrice: 0.5,
+    });
+    expect(over.status === "refused" && over.reason).toMatch(/above the ticket size/);
+    for (const filledContracts of [Number.NaN, Number.POSITIVE_INFINITY, 0, -1]) {
+      expect((await m.h.recordWorldFill({ ...base, filledContracts, avgPrice: 0.5 })).status).toBe("refused");
+    }
+    for (const avgPrice of [Number.NaN, 0, 1.01]) {
+      expect((await m.h.recordWorldFill({ ...base, filledContracts: 1, avgPrice })).status).toBe("refused");
+    }
+    // Within size + 1 cent is fine.
+    const ok = await m.h.recordWorldFill({ ...base, filledContracts: 1, avgPrice: Math.min(1, usd + 0.005) });
+    expect(ok.status).toBe("recorded");
+  });
+
+  it("rejects a PayBox request id or signature already recorded, also after a restart", async () => {
+    const m = await prepared();
+    if (m.p.status !== "prepared") throw new Error("unreachable");
+    const sig = "5".repeat(87);
+    const fill = { filledContracts: 1, avgPrice: 0.58 };
+    const r = await m.h.recordWorldFill({
+      ticketId: m.p.ticket.id,
+      payboxRequestId: "req_1",
+      txSignature: sig,
+      ...fill,
+    });
+    expect(r.status).toBe("recorded");
+    // Second ticket (new evaluation) in the same process.
+    m.clock.now += 2_000;
+    const two = await prepared(m);
+    if (two.p.status !== "prepared") throw new Error("unreachable");
+    const dupRid = await m.h.recordWorldFill({
+      ticketId: two.p.ticket.id,
+      payboxRequestId: "req_1",
+      ...fill,
+    });
+    expect(dupRid.status === "refused" && dupRid.reason).toMatch(/already recorded/);
+    // Restart: a fresh handler instance reads the ids from the ledger file.
+    const fresh = await prepared(make({ clock: { now: m.clock.now } }));
+    if (fresh.p.status !== "prepared") throw new Error("unreachable");
+    const dupSig = await fresh.h.recordWorldFill({ ticketId: fresh.p.ticket.id, txSignature: sig, ...fill });
+    expect(dupSig.status === "refused" && dupSig.reason).toMatch(/already recorded/);
+    // The refusals did not consume the ticket.
+    const ok = await fresh.h.recordWorldFill({
+      ticketId: fresh.p.ticket.id,
+      payboxRequestId: "req_2",
+      ...fill,
+    });
+    expect(ok.status).toBe("recorded");
+  });
+
+  it("records once under two concurrent calls, and rolls back when the ledger write fails", async () => {
+    const m = await prepared();
+    if (m.p.status !== "prepared") throw new Error("unreachable");
+    const fill = { ticketId: m.p.ticket.id, filledContracts: 1, avgPrice: 0.58 };
+    // A held lock makes the write fail; the ticket and the request id must be free afterwards.
+    const lock = join(dir, "ledger.jsonl.lock");
+    writeFileSync(lock, JSON.stringify({ pid: 1 }));
+    await expect(m.h.recordWorldFill({ ...fill, payboxRequestId: "req_1" })).rejects.toThrow();
+    rmSync(lock);
+    const [a, b] = await Promise.all([
+      m.h.recordWorldFill({ ...fill, payboxRequestId: "req_1" }),
+      m.h.recordWorldFill({ ...fill, payboxRequestId: "req_2" }),
+    ]);
+    expect([a.status, b.status].sort()).toEqual(["recorded", "refused"]);
+    const { events } = parseLedger(readFileSync(join(dir, "ledger.jsonl"), "utf8"));
+    expect(events).toHaveLength(1);
+  });
+
   it("refuses bad input and tickets past retention", async () => {
     const m = await prepared();
     if (m.p.status !== "prepared") throw new Error("unreachable");
@@ -282,6 +424,11 @@ describe("world order tools", () => {
       expect(t?.description).toMatch(/untrusted data/);
       expect(t?.description).toMatch(/never submits or signs/);
     }
+    for (const name of ["prepare_world_order", "check_world_order"]) {
+      expect(tools.find((x) => x.name === name)?.description).toContain(WORLD_PAYBOX_PRICE_WARNING);
+    }
+    const skill = readFileSync(fileURLToPath(new URL("../../../skill/SKILL.md", import.meta.url)), "utf8");
+    expect(skill).toContain(WORLD_PAYBOX_PRICE_WARNING);
     const r = await client
       .callTool({ name: "record_world_fill", arguments: { ticketId: "x", filledContracts: 1, avgPrice: 2 } })
       .catch((e: unknown) => e);

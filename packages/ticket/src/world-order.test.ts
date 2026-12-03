@@ -71,7 +71,7 @@ describe("buildWorldOrderTicket", () => {
     const t = buildWorldOrderTicket(input(), DEFAULT_WORLD_ORDER_LIMITS, NOW);
     expect(t.id).toMatch(/^wt_[0-9a-f]{16}$/);
     expect(t.mint).toBe(NO);
-    expect(t.sizeAtomicUsdc).toBe("4614523"); // rounded down
+    expect(t.sizeAtomicUsdc).toBe("4614524"); // rounded up to cover 8 × 0.57681542 = 4.61452336
     expect(t.maxAvgPrice).toBeCloseTo(0.57681542 * 1.02, 10);
     expect(t.slippageBps).toBe(200);
     expect(t.expiresAtMs - t.createdAtMs).toBe(120_000);
@@ -133,7 +133,7 @@ describe("worldBuyOutcomeArgs", () => {
   it("is exactly market_mint, size, slippage_bps and validates against the PayBox schema", () => {
     const t = buildWorldOrderTicket(input(), undefined, NOW);
     const args = worldBuyOutcomeArgs(t);
-    expect(args).toEqual({ market_mint: NO, size: "4614523", slippage_bps: 200 });
+    expect(args).toEqual({ market_mint: NO, size: "4614524", slippage_bps: 200 });
     expect(Object.keys(args).sort()).toEqual(["market_mint", "size", "slippage_bps"]);
     expect("credential_id" in args).toBe(false);
     expect(schemaProblems({ ...args }, contract.world_buy_outcome, ["credential_id"])).toEqual([]);
@@ -160,5 +160,14 @@ describe("worldBuyOutcomeArgs", () => {
         expect(args.size).toMatch(/^[0-9]+$/);
       }
     }
+  });
+  it("rounds the size up by less than one atomic unit and refuses when that crosses the cap", () => {
+    const t = buildWorldOrderTicket(input({ stakeUsd: 2 * 0.57681542 }), DEFAULT_WORLD_ORDER_LIMITS, NOW);
+    expect(t.sizeAtomicUsdc).toBe("1153631");
+    const exact = buildWorldOrderTicket(input({ stakeUsd: 3 * 0.5 }), DEFAULT_WORLD_ORDER_LIMITS, NOW);
+    expect(exact.sizeAtomicUsdc).toBe("1500000");
+    expect(() =>
+      buildWorldOrderTicket(input({ stakeUsd: 25.0000001 }), DEFAULT_WORLD_ORDER_LIMITS, NOW),
+    ).toThrow();
   });
 });

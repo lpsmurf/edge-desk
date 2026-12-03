@@ -265,6 +265,11 @@ export const WORLD_ORDER_INSTRUCTION =
   "Show this ticket to the user. Only after their explicit go-ahead, call check_world_order with a fresh world_orderbook read, then submit world_buy_outcome ONCE with these arguments plus the user's credential_id, under an approval-gated grant; the user approves in PayBox. Never resubmit this ticket.";
 const WORLD_CHECK_INSTRUCTION =
   "Still valid. If the user has given their explicit go-ahead, submit world_buy_outcome ONCE with payboxArgs plus the user's credential_id, under an approval-gated grant, then poll PayBox get_request and call record_world_fill. Never resubmit this ticket.";
+/** PayBox only gets { market_mint, size, slippage_bps }; Edge Desk's price limits stop at approveBy. */
+export const WORLD_PAYBOX_PRICE_WARNING =
+  "PayBox fills at its price when you approve, within slippage_bps of PayBox's quote, not at this ticket's price. Approve in PayBox before approveBy or deny it; after that, Edge Desk's price check no longer applies.";
+/** Evaluations that produced a ticket stay marked "used" this long (beyond any evaluation freshness). */
+const WORLD_EVALUATION_USED_MS = 60 * 60_000;
 
 const PAYBOX_REQUEST_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -339,6 +344,9 @@ export type PrepareWorldOrderResult =
       payboxTool: "world_buy_outcome";
       /** Arguments for that tool; the user's session adds its own credential_id. */
       payboxArgs: WorldBuyOutcomeArgs;
+      /** ISO time = ticket expiry; after it, Edge Desk's price check no longer applies. */
+      approveBy: string;
+      warning: typeof WORLD_PAYBOX_PRICE_WARNING;
       instruction: string;
       notes: string[];
     }
@@ -363,6 +371,9 @@ export type CheckWorldOrderResult =
       payboxTool: "world_buy_outcome";
       payboxArgs: WorldBuyOutcomeArgs;
       expiresAt: string;
+      /** ISO time = ticket expiry; after it, Edge Desk's price check no longer applies. */
+      approveBy: string;
+      warning: typeof WORLD_PAYBOX_PRICE_WARNING;
       instruction: string;
     }
   | { status: "refused"; reason: string };
@@ -539,20 +550,76 @@ export function createHandlers(
   env: Record<string, string | undefined> = process.env,
 ): Handlers {
   const feeConfig = worldProtocolFeeFromEnv(env);
-  const tickets = new Map<
-    string,
-    { ticket: WorldOrderTicket; yesMint: string; noMint: string; recorded: boolean }
-  >();
+  /** "pending" = a record_world_fill call holds the ticket while it writes the ledger. */
+  type TicketEntry = {
+    ticket: WorldOrderTicket;
+    yesMint: string;
+    noMint: string;
+    recorded: "no" | "pending" | "yes";
+  };
+  const tickets = new Map<string, TicketEntry>();
+  /** evaluationId -> { ticketId, usedAtMs }: one ticket per evaluation. */
+  const usedEvaluations = new Map<string, { ticketId: string; usedAtMs: number }>();
+  /** Drops tickets past retention (never one mid-record) and stale "used evaluation" marks. */
   const pruneTickets = (nowMs: number) => {
     for (const [id, t] of tickets) {
-      if (nowMs - t.ticket.expiresAtMs > WORLD_TICKET_RETAIN_AFTER_EXPIRY_MS) tickets.delete(id);
+      if (t.recorded !== "pending" && nowMs - t.ticket.expiresAtMs > WORLD_TICKET_RETAIN_AFTER_EXPIRY_MS) {
+        tickets.delete(id);
+      }
     }
-    while (tickets.size > WORLD_TICKET_MAX_ENTRIES) {
-      const oldest = tickets.keys().next().value;
-      if (oldest === undefined) break;
-      tickets.delete(oldest);
+    for (const [id, u] of usedEvaluations) {
+      if (nowMs - u.usedAtMs > WORLD_EVALUATION_USED_MS) usedEvaluations.delete(id);
     }
   };
+  /**
+   * Makes room for one more ticket by evicting only expired, not mid-record tickets (oldest first).
+   * False when the store is full of live tickets: the caller refuses rather than evicting them.
+   */
+  const makeRoomForTicket = (nowMs: number): boolean => {
+    for (const [id, t] of tickets) {
+      if (tickets.size < WORLD_TICKET_MAX_ENTRIES) break;
+      if (t.recorded !== "pending" && nowMs >= t.ticket.expiresAtMs) tickets.delete(id);
+    }
+    return tickets.size < WORLD_TICKET_MAX_ENTRIES;
+  };
+  /** payboxRequestId / txSignature already in the ledger, keyed "rid:" / "sig:"; loaded once per path. */
+  let fillIds: { path: string; ids: Promise<Set<string>> } | undefined;
+  const loadFillIds = (path: string): Promise<Set<string>> => {
+    if (fillIds?.path !== path) {
+      const ids = readLedgerText(path).then((text) => {
+        const set = new Set<string>();
+        for (const e of parseLedger(text).events) {
+          if (e.type !== "world-fill") continue;
+          if (e.payboxRequestId !== undefined) set.add(`rid:${e.payboxRequestId}`);
+          if (e.txSignature !== undefined) set.add(`sig:${e.txSignature}`);
+        }
+        return set;
+      });
+      // A failed read is not cached: the next call retries (and refuses until it succeeds).
+      ids.catch(() => {
+        if (fillIds?.ids === ids) fillIds = undefined;
+      });
+      fillIds = { path, ids };
+    }
+    return fillIds.ids;
+  };
+  const preparedResult = (
+    entry: TicketEntry,
+    notes: string[],
+  ): Extract<PrepareWorldOrderResult, { status: "prepared" }> => ({
+    status: "prepared",
+    ticket: entry.ticket,
+    payboxTool: "world_buy_outcome",
+    payboxArgs: worldBuyOutcomeArgs(entry.ticket),
+    approveBy: new Date(entry.ticket.expiresAtMs).toISOString(),
+    warning: WORLD_PAYBOX_PRICE_WARNING,
+    instruction: WORLD_ORDER_INSTRUCTION,
+    notes: [
+      "Edge Desk never submits or signs, and never takes a PayBox credential_id.",
+      `Expires ${new Date(entry.ticket.expiresAtMs).toISOString()}; size is atomic USDC (1e-6).`,
+      ...notes,
+    ],
+  });
 
   type FreshEvaluation =
     | { ok: true; evaluation: Evaluation; reference: PhoenixReference; params: object; evalNowMs: number }
@@ -697,6 +764,20 @@ export function createHandlers(
           "unknown or expired evaluation: run evaluate_world_market again (evaluations last 5 minutes)",
         );
       }
+      pruneTickets(nowMs);
+      // One ticket per evaluation: a live one is returned as is; after it, a new evaluation is needed.
+      const used = usedEvaluations.get(evaluationId);
+      if (used) {
+        const existing = tickets.get(used.ticketId);
+        if (existing && existing.recorded === "no" && nowMs < existing.ticket.expiresAtMs) {
+          return preparedResult(existing, [
+            "Same ticket as before for this evaluation (one per evaluation).",
+          ]);
+        }
+        return refuse(
+          "evaluation already used: its ticket expired or was recorded; run evaluate_world_market again with a fresh World read",
+        );
+      }
       const { evaluation: ev, snapshot } = stored;
       if (ev.verdict !== "edge-yes" && ev.verdict !== "edge-no") {
         return refuse(`verdict is ${ev.verdict}, not an edge: ${ev.reasons.join("; ")}`);
@@ -732,21 +813,17 @@ export function createHandlers(
         if (err instanceof WorldOrderError) return refuse(`${err.reason}: ${err.message}`);
         throw err;
       }
-      tickets.delete(ticket.id);
-      tickets.set(ticket.id, { ticket, yesMint: snapshot.yesMint, noMint: snapshot.noMint, recorded: false });
-      pruneTickets(nowMs);
-      return {
-        status: "prepared",
-        ticket,
-        payboxTool: "world_buy_outcome",
-        payboxArgs: worldBuyOutcomeArgs(ticket),
-        instruction: WORLD_ORDER_INSTRUCTION,
-        notes: [
-          "Edge Desk never submits or signs, and never takes a PayBox credential_id.",
-          `Expires ${new Date(ticket.expiresAtMs).toISOString()}; size is atomic USDC (1e-6).`,
-          ...notes,
-        ],
-      };
+      // Same id = same body: keep the existing entry so its recorded state is never reset.
+      let entry = tickets.get(ticket.id);
+      if (!entry) {
+        if (!makeRoomForTicket(nowMs)) {
+          return refuse("too many open tickets: wait for some to expire, then prepare again");
+        }
+        entry = { ticket, yesMint: snapshot.yesMint, noMint: snapshot.noMint, recorded: "no" };
+        tickets.set(ticket.id, entry);
+      }
+      usedEvaluations.set(evaluationId, { ticketId: ticket.id, usedAtMs: nowMs });
+      return preparedResult(entry, notes);
     },
 
     async checkWorldOrder({ ticketId, market, orderbook, read_at }) {
@@ -773,7 +850,11 @@ export function createHandlers(
       if (ev.fair === null) return refuse(`no fresh fair value (${ev.verdict}): ${ev.reasons.join("; ")}`);
       if (ev.verdict === "stale") return refuse(`stale: ${ev.reasons.join("; ")}`);
       const sideEval = ev.sides[ticket.side];
-      if (sideEval && sideEval.fees.unverified.length > 0) {
+      // Fail closed: no fee figure for the side means no check, never "fees = 0".
+      if (!sideEval || !Number.isFinite(sideEval.fees.total)) {
+        return refuse(`fees unknown: no fresh fee figure for the ${ticket.side.toUpperCase()} side`);
+      }
+      if (sideEval.fees.unverified.length > 0) {
         return refuse(`fees unverified: ${sideEval.fees.unverified.join(", ")}`);
       }
       const r = coreCheckWorldOrder(
@@ -782,7 +863,7 @@ export function createHandlers(
           book: snapshot.book,
           readAtMs: snapshot.readAtMs,
           fairSide: ev.fair[ticket.side],
-          feesPerContract: sideEval?.fees.total ?? 0,
+          feesPerContract: sideEval.fees.total,
         },
         fresh.evalNowMs,
       );
@@ -796,6 +877,8 @@ export function createHandlers(
         payboxTool: "world_buy_outcome",
         payboxArgs: worldBuyOutcomeArgs(ticket),
         expiresAt: new Date(ticket.expiresAtMs).toISOString(),
+        approveBy: new Date(ticket.expiresAtMs).toISOString(),
+        warning: WORLD_PAYBOX_PRICE_WARNING,
         instruction: WORLD_CHECK_INSTRUCTION,
       };
     },
@@ -806,7 +889,7 @@ export function createHandlers(
       pruneTickets(nowMs);
       const entry = tickets.get(ticketId);
       if (!entry) return refuse("unknown ticket (or retained window passed)");
-      if (entry.recorded) return refuse("this ticket's fill is already recorded");
+      if (entry.recorded !== "no") return refuse("this ticket's fill is already recorded");
       if (payboxRequestId === undefined && txSignature === undefined) {
         return refuse("pass the PayBox request id or the transaction signature");
       }
@@ -819,8 +902,17 @@ export function createHandlers(
       if (!(Number.isFinite(filledContracts) && filledContracts > 0 && filledContracts <= 1e9)) {
         return refuse("filledContracts must be a positive number");
       }
-      if (!(avgPrice > 0 && avgPrice <= 1)) return refuse("avgPrice must be in (0, 1]");
+      if (!(Number.isFinite(avgPrice) && avgPrice > 0 && avgPrice <= 1)) {
+        return refuse("avgPrice must be in (0, 1]");
+      }
       const { ticket } = entry;
+      // The fill cannot cost more than the ticket's size (plus one cent for rounding).
+      const ticketUsd = Number(ticket.sizeAtomicUsdc) / 1e6;
+      if (filledContracts * avgPrice > ticketUsd + 0.01) {
+        return refuse(
+          `fill cost ${(filledContracts * avgPrice).toFixed(6)} USDC is above the ticket size ${ticketUsd.toFixed(6)} USDC`,
+        );
+      }
       const flags: WorldFillFlag[] = [];
       if (nowMs > ticket.expiresAtMs) flags.push("approved-after-expiry");
       if (avgPrice > ticket.maxAvgPrice) flags.push("above-max-avg-price");
@@ -844,13 +936,45 @@ export function createHandlers(
       const valid = validateLedgerEvent(event);
       if (typeof valid === "string") return refuse(`invalid ledger event: ${valid}`);
       const path = ledgerPaths().paper;
-      const writer = await openLedgerWriter(path);
+      // Hold the ticket synchronously, before the first await, so a concurrent call is refused.
+      entry.recorded = "pending";
+      const keys = [
+        ...(payboxRequestId === undefined ? [] : [`rid:${payboxRequestId}`]),
+        ...(txSignature === undefined ? [] : [`sig:${txSignature}`]),
+      ];
+      let seen: Set<string>;
       try {
-        await writer.append(event);
-      } finally {
-        await writer.close();
+        seen = await loadFillIds(path);
+      } catch (err) {
+        entry.recorded = "no";
+        return refuse(
+          `cannot read the ledger to check for duplicates: ${err instanceof Error ? err.message : String(err)}`,
+        );
       }
-      entry.recorded = true;
+      // Check and reserve with no await in between, so two calls cannot both pass.
+      if (keys.some((k) => seen.has(k))) {
+        entry.recorded = "no";
+        return refuse("this PayBox request id or transaction signature is already recorded");
+      }
+      for (const k of keys) seen.add(k);
+      let appended = false;
+      try {
+        const writer = await openLedgerWriter(path);
+        try {
+          await writer.append(event);
+          appended = true;
+        } finally {
+          await writer.close();
+        }
+      } catch (err) {
+        // Roll back only if the line was not written; a failed close after the append keeps the mark.
+        if (!appended) {
+          entry.recorded = "no";
+          for (const k of keys) seen.delete(k);
+          throw err;
+        }
+      }
+      entry.recorded = "yes";
       return { status: "recorded", event, ledger: displayPath(path) };
     },
 

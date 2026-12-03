@@ -57,8 +57,10 @@ export function checkWorldOrder(
   if (asks.length === 0) return refuse(`no ask on the ${ticket.side.toUpperCase()} side`);
 
   if (!/^[0-9]{1,15}$/.test(ticket.sizeAtomicUsdc)) return refuse("ticket size is not an integer");
-  // +1 atomic unit: the ticket size was rounded down from the stake, which must not cost a whole contract.
-  const stakeUsd = (Number(ticket.sizeAtomicUsdc) + 1) / 1e6;
+  // The exact ticket size: that is what PayBox spends. No +1 atomic unit, which could buy one more
+  // contract than the size affords at an exact boundary. walkBookWhole's relative tolerance (1e-9 of
+  // the stake, far below one atomic unit) absorbs float noise such as 0.3 / 0.1 = 2.9999….
+  const stakeUsd = Number(ticket.sizeAtomicUsdc) / 1e6;
   const fill = walkBookWhole(asks, stakeUsd);
   if (fill.avgPrice === null || fill.contracts === 0) {
     return refuse("price moved: the ticket's stake no longer buys one whole contract");
