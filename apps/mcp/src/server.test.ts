@@ -26,10 +26,16 @@ const source = async () =>
 async function connect(src: typeof source) {
   const [a, b] = InMemoryTransport.createLinkedPair();
   await createServer(
-    createHandlers(src, () => ({
-      calibration: "/nonexistent/calibration.jsonl",
-      paper: "/nonexistent/ledger.jsonl",
-    })),
+    createHandlers(
+      src,
+      () => ({
+        calibration: "/nonexistent/calibration.jsonl",
+        paper: "/nonexistent/ledger.jsonl",
+      }),
+      async () => {
+        throw new Error("offline");
+      },
+    ),
   ).connect(a);
   const client = new Client({ name: "test", version: "0" });
   await client.connect(b);
@@ -100,5 +106,6 @@ describe("mcp server", () => {
       },
     });
     expect(ok.isError).toBeFalsy();
+    expect(JSON.parse(text(ok)).status).toBe("unavailable");
   });
 });

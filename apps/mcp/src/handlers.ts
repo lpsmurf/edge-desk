@@ -7,16 +7,42 @@ import {
   type Envelope,
   formatReport,
   paperLedgerPath,
+  protocolFeeFromEnv,
   readLedgerText,
   runScan,
   type SourceError,
 } from "@edge-desk/recorder";
+import {
+  checkQuoteLimits,
+  DEFAULT_TICKET_LIMITS,
+  isPublicKey,
+  type TicketLimits,
+  TxCheckError,
+  verifyOrderTx,
+} from "@edge-desk/ticket";
+import {
+  type BuildMarketOrderInput,
+  buildOrderTicket,
+  DEFAULT_SOLANA_RPC_URL,
+  type MarginPreview,
+  PHOENIX_PROGRAM_ID,
+  PhoenixOrderError,
+  PhoenixTimeoutError,
+  traderAccountFor,
+  type UnsignedOrderTx,
+} from "@edge-desk/venue-phoenix";
 
 /** Where ideas come from; injected so tests need no network. */
 export type ScanSource = () => Promise<Envelope>;
 
 /** Fixtures unless WORLD_API_KEY is set (live mode). */
-export const defaultSource: ScanSource = () => runScan({ fixtures: !process.env.WORLD_API_KEY });
+export const defaultSource: ScanSource = () => {
+  const fee = protocolFeeFromEnv();
+  return runScan({
+    fixtures: !process.env.WORLD_API_KEY,
+    ...(fee === undefined ? {} : { protocolFeePerContract: fee }),
+  });
+};
 
 export interface Meta {
   dataMode: DataMode;
@@ -62,6 +88,8 @@ export interface PhoenixOrderInput {
   side: "buy" | "sell";
   baseUnits: number;
   authority: string;
+  /** Same bounds as the web route: integer 1..5000, default 50. */
+  maxSlippageBps?: number | undefined;
 }
 
 export interface PrepareTicketInput {
@@ -70,6 +98,16 @@ export interface PrepareTicketInput {
 }
 
 export type PrepareTicketResult =
+  | {
+      status: "prepared";
+      /** UNSIGNED v0 transaction, base64. */
+      txBase64: string;
+      summary: UnsignedOrderTx["summary"];
+      margin: MarginPreview;
+      limits: TicketLimits;
+      description: string;
+      note: string;
+    }
   | { status: "unavailable"; reason: string }
   | { status: "refused"; reason: string; dataMode?: DataMode };
 
@@ -108,10 +146,131 @@ export interface Handlers {
 }
 
 const ORDER_BUILDER_PENDING = "order builder lands in spec 003";
+const SIGN_NOTE = "Sign in your wallet; this server never signs, holds keys or submits transactions.";
+export const DEFAULT_MAX_SLIPPAGE_BPS = 50;
+const PHOENIX_TIMEOUT_MS = 5_000;
+const SYMBOL = /^[A-Z0-9]{1,16}$/;
+
+/** Order plus margin preview from one set of Phoenix reads; injected so tests need no network. */
+export type PhoenixBuilder = (
+  input: BuildMarketOrderInput,
+  options: { timeoutMs: number },
+) => Promise<{ order: UnsignedOrderTx; margin: MarginPreview }>;
+
+export const defaultPhoenixBuilder: PhoenixBuilder = (input, { timeoutMs }) =>
+  buildOrderTicket(input, { rpcUrl: process.env.SOLANA_RPC_URL || DEFAULT_SOLANA_RPC_URL, timeoutMs });
+
+/** Ticket limits from env, mirroring apps/web/lib/ticket-route.ts limitsFromEnv. */
+export function ticketLimitsFromEnv(env: Record<string, string | undefined>): TicketLimits {
+  const num = (v: string | undefined, ok: (n: number) => boolean, dflt: number) => {
+    const n = v === undefined || v === "" ? Number.NaN : Number(v);
+    return Number.isFinite(n) && ok(n) ? n : dflt;
+  };
+  return {
+    maxNotionalUsd: num(env.TICKET_MAX_NOTIONAL_USD, (n) => n > 0, DEFAULT_TICKET_LIMITS.maxNotionalUsd),
+    maxSlippageBps: num(
+      env.TICKET_MAX_SLIPPAGE_BPS,
+      (n) => Number.isInteger(n) && n >= 1 && n <= 5000,
+      DEFAULT_TICKET_LIMITS.maxSlippageBps,
+    ),
+    ttlMs: DEFAULT_TICKET_LIMITS.ttlMs,
+  };
+}
+
+/** Exact decimal text for the SDK (no float noise). */
+const toDecimalText = (v: number): string =>
+  v.toLocaleString("en-US", { useGrouping: false, maximumFractionDigits: 12 });
+
+async function preparePhoenix(
+  p: PhoenixOrderInput,
+  build: PhoenixBuilder,
+  limits: TicketLimits,
+): Promise<PrepareTicketResult> {
+  const refuse = (reason: string): PrepareTicketResult => ({ status: "refused", reason });
+  if (!SYMBOL.test(p.symbol)) return refuse("symbol must be 1-16 characters A-Z or 0-9");
+  if (p.side !== "buy" && p.side !== "sell") return refuse("side must be buy or sell");
+  if (!Number.isFinite(p.baseUnits) || p.baseUnits <= 0 || p.baseUnits > 1e12) {
+    return refuse("baseUnits must be a positive number up to 1e12");
+  }
+  if (!isPublicKey(p.authority)) return refuse("authority must be a base58 32-byte Solana public key");
+  const maxSlippageBps = p.maxSlippageBps ?? Math.min(DEFAULT_MAX_SLIPPAGE_BPS, limits.maxSlippageBps);
+  if (!Number.isInteger(maxSlippageBps) || maxSlippageBps < 1 || maxSlippageBps > 5000) {
+    return refuse("maxSlippageBps must be an integer from 1 to 5000");
+  }
+  if (maxSlippageBps > limits.maxSlippageBps) {
+    return refuse(`slippage is above the ${limits.maxSlippageBps} bps limit`);
+  }
+
+  let built: Awaited<ReturnType<PhoenixBuilder>>;
+  try {
+    built = await build(
+      {
+        authority: p.authority,
+        symbol: p.symbol,
+        side: p.side === "buy" ? "long" : "short",
+        baseUnits: toDecimalText(p.baseUnits),
+        maxSlippageBps,
+      },
+      { timeoutMs: PHOENIX_TIMEOUT_MS },
+    );
+  } catch (err) {
+    const timeout =
+      err instanceof PhoenixTimeoutError ||
+      (err instanceof PhoenixOrderError && (err as { cause?: unknown }).cause instanceof PhoenixTimeoutError);
+    if (timeout) return { status: "unavailable", reason: "Phoenix or the Solana RPC did not answer in time" };
+    if (err instanceof PhoenixOrderError) {
+      if (err.code === "invalid-input" || err.code === "unknown-symbol") {
+        return refuse(err.message);
+      }
+      return {
+        status: "unavailable",
+        reason: `${err.code}: ${err.message}${err.onboarding ? ` (${err.onboarding})` : ""}`,
+      };
+    }
+    return { status: "unavailable", reason: "could not reach Phoenix to build the order" };
+  }
+
+  const { order, margin } = built;
+  const { summary, txBase64 } = order;
+  const over = checkQuoteLimits(
+    {
+      notionalUsd: summary.baseUnits * Math.max(summary.markPriceUsd, summary.worstPriceUsd),
+      maxSlippageBps: summary.maxSlippageBps,
+      builtAtMs: Date.parse(summary.builtAt),
+      expiresAtMs: Date.parse(summary.expiresAt),
+    },
+    limits,
+  );
+  if (over) return refuse(over.message);
+
+  // The bytes themselves: one empty signature, paid by the caller, ComputeBudget + Phoenix only.
+  try {
+    const traderAccount = await traderAccountFor(p.authority);
+    if (summary.traderAccount !== traderAccount) throw new TxCheckError("trader-account");
+    verifyOrderTx(txBase64, { feePayer: p.authority, traderAccount, phoenixProgramId: PHOENIX_PROGRAM_ID });
+  } catch {
+    return {
+      status: "unavailable",
+      reason: "the built transaction failed its safety check; nothing returned",
+    };
+  }
+
+  return {
+    status: "prepared",
+    txBase64,
+    summary,
+    margin,
+    limits,
+    description: `${p.side} ${p.baseUnits} ${p.symbol} on Phoenix, max slippage ${maxSlippageBps} bps, built ${summary.builtAt}, expires ${summary.expiresAt}. Unsigned; not simulated by this server.`,
+    note: SIGN_NOTE,
+  };
+}
 
 export function createHandlers(
   source: ScanSource = defaultSource,
   ledgerPaths: () => LedgerPaths = defaultLedgerPaths,
+  phoenixBuilder: PhoenixBuilder = defaultPhoenixBuilder,
+  ticketLimits: () => TicketLimits = () => ticketLimitsFromEnv(process.env),
 ): Handlers {
   const find = async (id: string) => {
     const env = await source();
@@ -148,7 +307,7 @@ export function createHandlers(
       if (id !== undefined && phoenix !== undefined) {
         return { status: "refused", reason: "pass either id or phoenix, not both" };
       }
-      if (phoenix) return { status: "unavailable", reason: ORDER_BUILDER_PENDING };
+      if (phoenix) return preparePhoenix(phoenix, phoenixBuilder, ticketLimits());
       if (id === undefined) return { status: "refused", reason: "pass an idea id or a phoenix order" };
       const { env, idea } = await find(id);
       if (env.dataMode === "fixture" || idea.dataMode === "fixture") {

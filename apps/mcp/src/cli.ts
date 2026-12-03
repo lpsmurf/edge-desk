@@ -60,7 +60,7 @@ async function main(argv: string[]): Promise<number> {
     case "ticket": {
       if (!arg) throw new Error("usage: edge ticket <id>");
       const r = await h.prepareTicket({ id: arg });
-      out(r, () => console.log(`${r.status}: ${r.reason}`));
+      out(r, () => console.log(`${r.status}: ${"reason" in r ? r.reason : r.description}`));
       return r.status === "refused" ? 1 : 3;
     }
     case "calibration": {

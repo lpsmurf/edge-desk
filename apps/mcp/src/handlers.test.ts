@@ -2,8 +2,9 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Idea } from "@edge-desk/core";
+import { PhoenixTimeoutError } from "@edge-desk/venue-phoenix";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createHandlers, isSolanaAddress } from "./handlers.js";
+import { createHandlers, isSolanaAddress, type PhoenixBuilder } from "./handlers.js";
 
 const idea = (over: Partial<Idea>): Idea =>
   ({
@@ -69,12 +70,99 @@ describe("handlers", () => {
     });
   });
 
-  it("prepareTicket phoenix stub and bad input", async () => {
+  it("prepareTicket phoenix bad input", async () => {
     const h = createHandlers(env("live"));
     const p = { symbol: "SOL", side: "buy" as const, baseUnits: 1, authority: "x" };
-    expect(await h.prepareTicket({ phoenix: p })).toMatchObject({ status: "unavailable" });
+    expect(await h.prepareTicket({ phoenix: p })).toMatchObject({ status: "refused" });
     expect(await h.prepareTicket({})).toMatchObject({ status: "refused" });
     expect(await h.prepareTicket({ id: "A", phoenix: p })).toMatchObject({ status: "refused" });
+  });
+
+  describe("prepareTicket phoenix", () => {
+    const authority = "11111111111111111111111111111111";
+    const p = { symbol: "SOL", side: "sell" as const, baseUnits: 2, authority };
+    const limits = { maxNotionalUsd: 1_000_000, maxSlippageBps: 100, ttlMs: 60_000 };
+    const mk = (build: PhoenixBuilder) => createHandlers(env("live"), undefined, build, () => limits);
+
+    it("rejects bad symbol, size and slippage before building", async () => {
+      let calls = 0;
+      const h = mk(async () => {
+        calls++;
+        throw new Error("no");
+      });
+      for (const bad of [
+        { ...p, symbol: "sol" },
+        { ...p, baseUnits: 0 },
+        { ...p, baseUnits: Number.NaN },
+        { ...p, maxSlippageBps: 0 },
+        { ...p, maxSlippageBps: 101 },
+        { ...p, maxSlippageBps: 1.5 },
+      ]) {
+        expect(await h.prepareTicket({ phoenix: bad })).toMatchObject({ status: "refused" });
+      }
+      expect(calls).toBe(0);
+    });
+
+    it("maps sell to short and passes decimal text", async () => {
+      let seen: unknown;
+      const h = mk(async (input) => {
+        seen = input;
+        throw new PhoenixTimeoutError("t", 1);
+      });
+      const r = await h.prepareTicket({ phoenix: { ...p, maxSlippageBps: 30 } });
+      expect(seen).toEqual({ authority, symbol: "SOL", side: "short", baseUnits: "2", maxSlippageBps: 30 });
+      expect(r).toMatchObject({ status: "unavailable" });
+    });
+
+    it("network failures are structured unavailable", async () => {
+      const h = mk(async () => {
+        throw new TypeError("fetch failed");
+      });
+      expect(await h.prepareTicket({ phoenix: p })).toMatchObject({ status: "unavailable" });
+    });
+
+    it("returns unavailable when the built bytes fail the safety check", async () => {
+      const h = mk(async () => ({
+        order: {
+          txBase64: "AAAA",
+          summary: {
+            baseUnits: 2,
+            markPriceUsd: 100,
+            worstPriceUsd: 101,
+            maxSlippageBps: 50,
+            builtAt: new Date().toISOString(),
+            expiresAt: new Date(Date.now() + 30_000).toISOString(),
+            traderAccount: "nope",
+          },
+        } as never,
+        margin: {} as never,
+      }));
+      expect(await h.prepareTicket({ phoenix: p })).toMatchObject({ status: "unavailable" });
+    });
+
+    it("refuses an order over the notional limit", async () => {
+      const h = createHandlers(
+        env("live"),
+        undefined,
+        async () => ({
+          order: {
+            txBase64: "AAAA",
+            summary: {
+              baseUnits: 2,
+              markPriceUsd: 1e9,
+              worstPriceUsd: 1e9,
+              maxSlippageBps: 50,
+              builtAt: new Date().toISOString(),
+              expiresAt: new Date(Date.now() + 30_000).toISOString(),
+              traderAccount: "x",
+            },
+          } as never,
+          margin: {} as never,
+        }),
+        () => limits,
+      );
+      expect(await h.prepareTicket({ phoenix: p })).toMatchObject({ status: "refused" });
+    });
   });
 
   describe("ledgerSummary", () => {

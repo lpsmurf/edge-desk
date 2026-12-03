@@ -22,6 +22,7 @@ import {
 } from "@edge-desk/core";
 import { createPhoenixReader } from "@edge-desk/venue-phoenix";
 import { createWorldClient } from "@edge-desk/venue-world";
+import { checkProtocolFee } from "./config.js";
 import { paperLedgerPath } from "./paths.js";
 import { runScan, type ScanResult } from "./record-scan.js";
 import { SUPPORTED_SERIES } from "./run-scan.js";
@@ -203,9 +204,7 @@ export function parseProtocolFee(raw: string | undefined): number | string {
       "Without it every idea is flagged unverified-fees and no paper entry would open."
     );
   }
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n < 0) return `--protocol-fee must be a non-negative number, got "${raw}"`;
-  return n;
+  return checkProtocolFee(raw, "--protocol-fee");
 }
 
 async function main(): Promise<void> {
