@@ -50,8 +50,7 @@ Cut line: 011 and 012 are the demo. 013 is the strongest "new edge" story. 014â€
 ## Decisions (2026-12-03)
 
 1. **Constitution V**: amendment approved by the user; ratified as v1.1.0 (approval-gated submit only).
-2. **Odds for 016**: no free open-source live sharp-odds feed exists. The Odds API free tier, cached, after
-   written retention terms (Gate VI); Polymarket/Kalshi as a cross-check.
+2. **Prices for 016**: Polymarket and Kalshi public data as the main free reference (no key); The Odds API free tier optional, after a written retention check (Gate VI).
 3. **Barrier rules for 013**: World's MCP returns them. Continuous touch on Chainlink BTC/USD during 2026.
 
 ## Fixed limits
