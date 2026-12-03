@@ -291,3 +291,15 @@ describe("Codex review fixes", () => {
     expect(Math.abs(contracts - Math.round(contracts))).toBeLessThan(1e-9);
   });
 });
+
+describe("not yet open", () => {
+  it("is not actionable before the open time", () => {
+    const e = evaluateWorldMarket(
+      market({ openTimeSec: BOOK_TS + 10 }),
+      ref({ spotUsd: 55200 }),
+      params({ protocolFeePerContract: 0 }),
+    );
+    expect(e.verdict).toBe("not-actionable");
+    expect(e.reasons.join(" ")).toContain("has not opened");
+  });
+});

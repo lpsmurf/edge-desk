@@ -184,7 +184,14 @@ export interface StoredEvaluation {
 }
 
 /** Live reference for one asset (spot + realized vol); injected so tests need no network. */
-export type ReferenceSource = (asset: string, nowMs: number) => Promise<PhoenixReference>;
+export type ReferenceSource = (
+  asset: string,
+  nowMs: number,
+  opts?: { openTimeMs?: number },
+) => Promise<PhoenixReference>;
+
+/** Max relative gap between World's open price and Phoenix's close at the open minute. */
+const OPEN_PRICE_TOLERANCE = 0.01;
 
 const CANDLE_MS = 60_000;
 const MAX_CANDLE_AGE_MS = 120_000;
@@ -197,7 +204,7 @@ export const EVALUATION_MAX_ENTRIES = 500;
  * Live Phoenix mark plus realized vol from the last 120 closed 1m candles, the same inputs and
  * checks as the scan (core fairValueUpDown): at least 3 final candles, no gap, newest ended <= 120 s ago.
  */
-export const defaultReferenceSource: ReferenceSource = async (asset, nowMs) => {
+export const defaultReferenceSource: ReferenceSource = async (asset, nowMs, refOpts) => {
   const reader = createPhoenixReader();
   const signal = AbortSignal.timeout(REFERENCE_TIMEOUT_MS);
   const opts = { signal, deadlineAt: Date.now() + REFERENCE_TIMEOUT_MS };
@@ -229,9 +236,23 @@ export const defaultReferenceSource: ReferenceSource = async (asset, nowMs) => {
       1,
     ),
     readAtMs: markAtMs,
+    ...openRef(used, refOpts?.openTimeMs),
     source: `Phoenix ${asset} mark + realized vol (last ${used.length} closed 1m candles)`,
   };
 };
+
+/** Close of the final 1m candle that ends exactly at the open time, if it is in the lookback. */
+function openRef(candles: readonly { t: number; c: number }[], openTimeMs?: number): { openRefUsd?: number } {
+  if (openTimeMs === undefined) return {};
+  const c = candles.find((k) => k.t + CANDLE_MS === openTimeMs);
+  return c && Number.isFinite(c.c) && c.c > 0 ? { openRefUsd: c.c } : {};
+}
+
+/** Exactly one "<ASSET>/USD" pair named in the settlement source, and it is this asset (rejects WBTC/USD, lists). */
+export function settlementNamesOnly(source: string, asset: string): boolean {
+  const pairs = source.match(/[A-Za-z0-9]+\/USD\b/g) ?? [];
+  return pairs.length > 0 && pairs.every((pair) => pair === `${asset}/USD`);
+}
 
 /** Tolerated clock difference between this machine and data timestamps. */
 const CLOCK_SKEW_MS = 5_000;
@@ -451,13 +472,13 @@ export function createHandlers(
       if (assetFromTicker(snapshot.eventTicker) !== asset) {
         return { ok: false, reason: `event ticker ${snapshot.eventTicker} disagrees with asset ${asset}` };
       }
-      if (!snapshot.settlementSource?.includes(`${asset}/USD`)) {
+      if (!snapshot.settlementSource || !settlementNamesOnly(snapshot.settlementSource, asset)) {
         return { ok: false, reason: `settlement source does not name ${asset}/USD` };
       }
 
       let reference: PhoenixReference;
       try {
-        reference = await referenceSource(asset, nowMs);
+        reference = await referenceSource(asset, nowMs, { openTimeMs: snapshot.openTimeSec * 1000 });
       } catch (err) {
         return {
           ok: false,
@@ -477,7 +498,28 @@ export function createHandlers(
         return { ok: false, reason: `Phoenix reference for ${asset} is timestamped in the future` };
       }
       const evaluation = coreEvaluateWorldMarket(snapshot, reference, { ...params, nowMs: evalNowMs });
-      if (snapshot.openPriceVerified === false) evaluation.reasons.push("open price not cross-checked");
+      // Open price: cross-check against Phoenix at the open minute when available. A large gap means the
+      // payload is for another hour or wrong; with no check at all, no stake is suggested.
+      let phoenixOpenChecked = false;
+      if (snapshot.openPriceUsd !== undefined && reference.openRefUsd !== undefined) {
+        const gap = Math.abs(snapshot.openPriceUsd / reference.openRefUsd - 1);
+        if (gap > OPEN_PRICE_TOLERANCE) {
+          return {
+            ok: false,
+            reason: `open price ${snapshot.openPriceUsd} is ${(gap * 100).toFixed(2)}% from Phoenix ${asset} at the open minute (${reference.openRefUsd})`,
+          };
+        }
+        phoenixOpenChecked = true;
+      }
+      if (snapshot.kind === "updown" && !phoenixOpenChecked) {
+        evaluation.reasons.push(
+          "open price not cross-checked against Phoenix (open minute outside candle window)",
+        );
+        if (snapshot.openPriceVerified !== true) {
+          evaluation.suggestedStakeUsd = 0;
+          evaluation.reasons.push("stake withheld: open price unverified");
+        }
+      }
 
       const inputHash = createHash("sha256")
         .update(canonicalJson({ snapshot, reference, params }))
