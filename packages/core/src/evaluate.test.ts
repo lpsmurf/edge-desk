@@ -469,6 +469,87 @@ describe("evaluateWorldMarket on a barrier market (spec 013)", () => {
     expect(s.verdict).toBe("stale");
   });
 
+  // Codex review case: YTD low 46k read 23 h ago, YES ask 0.30 / NO ask 0.60 → edge-no on the model alone.
+  const codexCase = (bridgeLow: number | null, complete = true) => {
+    const observedAtMs = B_NOW - 23 * 3600_000;
+    const book = {
+      yes: { bid: 0.29, ask: 0.3, bidQty: 1000, askQty: 1000, tsSec: B_TS },
+      no: { bid: 0.59, ask: 0.6, bidQty: 1000, askQty: 1000, tsSec: B_TS },
+    };
+    const bridge = {
+      fromMs: observedAtMs,
+      toMs: B_NOW - 1000,
+      coveredToMs: B_NOW,
+      complete,
+      ...(complete ? {} : { reason: "hole in the candles at 2026-12-03T00:00:00.000Z" }),
+      low: bridgeLow,
+      high: 53_000,
+      bars: 1380,
+      source: "Phoenix BTC 1m candles",
+    };
+    return evaluateWorldMarket(
+      bMarket({ book }),
+      bRef({ bridge }),
+      bParams({
+        stakeUsd: 100,
+        protocolFeePerContract: 0,
+        ytdExtreme: { kind: "low", valueUsd: 46_000, source: "user-confirmed", observedAtMs },
+      }),
+    );
+  };
+
+  it("bridged: a clean gap gives the edge and a stake", () => {
+    const e = codexCase(50_100);
+    expect(e.verdict).toBe("edge-no");
+    expect(e.suggestedStakeUsd).toBeGreaterThan(0);
+    expect(e.stakeWithheld).toBeUndefined();
+    if (e.fair?.method !== "barrier-touch") throw new Error("expected barrier fair");
+    expect(e.fair.inputs.bridgedExtremeUsd).toBe(50_100);
+    expect(e.fair.inputs.effectiveExtremeUsd).toBe(46_000);
+  });
+
+  it("regression: a touch-and-rebound inside the gap is caught (probably touched, no stake)", () => {
+    const e = codexCase(44_000);
+    expect(e.verdict).toBe("not-actionable");
+    expect(e.reasons[0]).toBe("probably touched on Phoenix; check settlement");
+    expect(e.reasons[1]).toContain("44000");
+    expect(e.fair).toBeNull();
+    expect(e.suggestedStakeUsd).toBe(0);
+    expect(e.stakeWithheld).toEqual(["probably touched on Phoenix"]);
+    // even a partial bridge that shows the crossing is enough
+    expect(codexCase(44_000, false).reasons[0]).toBe("probably touched on Phoenix; check settlement");
+  });
+
+  it("withholds the stake when the bridge has holes, is missing, or comes within 1% of the barrier", () => {
+    const holed = codexCase(50_100, false);
+    expect(holed.verdict).toBe("edge-no");
+    expect(holed.fair?.yes).toBeGreaterThan(0);
+    expect(holed.suggestedStakeUsd).toBe(0);
+    expect(holed.stakeWithheld?.[0]).toContain("incomplete");
+    const near = codexCase(45_300);
+    expect(near.suggestedStakeUsd).toBe(0);
+    expect(near.stakeWithheld?.[0]).toContain("within 1%");
+    if (near.fair?.method !== "barrier-touch") throw new Error("expected barrier fair");
+    expect(near.fair.inputs.effectiveExtremeUsd).toBe(45_300);
+    const none = codexCase(null);
+    expect(none.stakeWithheld).toBeUndefined();
+    const missing = evaluateWorldMarket(bMarket(), bRef({ bridge: undefined }), bParams());
+    expect(missing.stakeWithheld?.[0]).toContain("no Phoenix candles");
+  });
+
+  it("Phoenix spot through the barrier is probably touched, not a 0/1 fair", () => {
+    const e = evaluateWorldMarket(bMarket(), bRef({ spotUsd: 44_900 }), bParams());
+    expect(e.verdict).toBe("not-actionable");
+    expect(e.reasons[0]).toBe("probably touched on Phoenix; check settlement");
+    expect(e.fair).toBeNull();
+  });
+
+  it("worldDataStaleReason needs no TWAP for barrier markets", () => {
+    expect(worldDataStaleReason(bMarket(), B_NOW)).toBeNull();
+    expect(worldDataStaleReason(bMarket(), B_NOW + 300_001)).toMatch(/limit 300000 ms/);
+    expect(worldDataStaleReason(bMarket({ kind: "unsupported" }), B_NOW)).toMatch(/unsupported/);
+  });
+
   it("unsupported when the barrier window was not parsed", () => {
     const e = evaluateWorldMarket(bMarket({ barrierWindowEndSec: undefined }), bRef(), bParams());
     expect(e.verdict).toBe("unsupported");

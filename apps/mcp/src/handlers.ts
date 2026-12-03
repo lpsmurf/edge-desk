@@ -1,6 +1,8 @@
 // Tool handlers shared by the MCP server and the `edge` CLI. Read-only: nothing here signs or submits.
 import { createHash } from "node:crypto";
 import {
+  bridgeExtremes,
+  type CandleBridge,
   checkWorldOrder as coreCheckWorldOrder,
   evaluateWorldMarket as coreEvaluateWorldMarket,
   type DataMode,
@@ -211,13 +213,17 @@ export interface StoredEvaluation {
   createdAtMs: number;
   /** When the Phoenix reference behind this evaluation was read. */
   referenceReadAtMs: number;
+  /** Barrier markets: the YTD extreme used, carried into the ticket so check_world_order re-uses it. */
+  ytdExtreme?: YtdExtreme;
+  /** Barrier markets: the Phoenix 1m bridge from the YTD reading to the evaluation. */
+  bridge?: CandleBridge;
 }
 
 /** Live reference for one asset (spot + realized vol); injected so tests need no network. */
 export type ReferenceSource = (
   asset: string,
   nowMs: number,
-  opts?: { openTimeMs?: number; longVol?: boolean },
+  opts?: { openTimeMs?: number; longVol?: boolean; bridgeFromMs?: number },
 ) => Promise<PhoenixReference>;
 
 /** Max relative gap between World's open price and Phoenix's close at the open minute. */
@@ -235,7 +241,7 @@ export const EVALUATION_MAX_ENTRIES = 500;
  * checks as the scan (core fairValueUpDown): at least 3 final candles, no gap, newest ended <= 120 s ago.
  */
 export const defaultReferenceSource: ReferenceSource = async (asset, nowMs, refOpts) => {
-  if (refOpts?.longVol) return longVolReference(asset, nowMs);
+  if (refOpts?.longVol) return longVolReference(asset, nowMs, refOpts.bridgeFromMs);
   const reader = createPhoenixReader();
   const signal = AbortSignal.timeout(REFERENCE_TIMEOUT_MS);
   const opts = { signal, deadlineAt: Date.now() + REFERENCE_TIMEOUT_MS };
@@ -280,7 +286,11 @@ const MAX_HOURLY_CANDLE_AGE_MS = 2 * HOUR_MS;
  * Live Phoenix mark plus long-window realized vol (spec 013 FR-002): the last 14 days of closed 1h
  * candles (337 closes), gap-free, newest ended <= 2 h ago. For barrier markets over days to months.
  */
-async function longVolReference(asset: string, nowMs: number): Promise<PhoenixReference> {
+async function longVolReference(
+  asset: string,
+  nowMs: number,
+  bridgeFromMs?: number,
+): Promise<PhoenixReference> {
   const reader = createPhoenixReader();
   const signal = AbortSignal.timeout(REFERENCE_TIMEOUT_MS);
   const opts = { signal, deadlineAt: Date.now() + REFERENCE_TIMEOUT_MS };
@@ -309,13 +319,49 @@ async function longVolReference(asset: string, nowMs: number): Promise<PhoenixRe
     }
   }
   const vol = longWindowVolAnnualized(used.map((c) => c.c));
+  const bridge =
+    bridgeFromMs === undefined ? undefined : await phoenixBridge(reader, asset, bridgeFromMs, nowMs, opts);
   return {
     spotUsd: snapshot.markPrice,
     sigmaAnnual: vol.sigmaAnnual,
     readAtMs: markAtMs,
     volWindow: vol.window,
+    ...(bridge === undefined ? {} : { bridge }),
     source: `Phoenix ${asset} mark + realized vol (${vol.window}, ending ${new Date(newest.t + HOUR_MS).toISOString()})`,
   };
+}
+
+/**
+ * Phoenix 1m candles (paged, forming minute included) from the YTD observation time to now, folded by
+ * core bridgeExtremes. A failed fetch is an incomplete bridge (stake withheld), never a silent pass.
+ */
+async function phoenixBridge(
+  reader: ReturnType<typeof createPhoenixReader>,
+  asset: string,
+  fromMs: number,
+  nowMs: number,
+  opts: { signal: AbortSignal; deadlineAt: number },
+): Promise<CandleBridge> {
+  const source = `Phoenix ${asset} 1m candles`;
+  const incomplete = (reason: string): CandleBridge => ({
+    fromMs,
+    toMs: nowMs,
+    coveredToMs: null,
+    complete: false,
+    reason,
+    low: null,
+    high: null,
+    bars: 0,
+    source,
+  });
+  try {
+    const startMs = Math.floor(fromMs / CANDLE_MS) * CANDLE_MS;
+    const candles = await reader.getCandlesRange(asset, "1m", startMs, nowMs + CANDLE_MS, opts);
+    if (candles.some((c) => c.t > nowMs + CLOCK_SKEW_MS)) return incomplete("1m candles start in the future");
+    return bridgeExtremes(candles, fromMs, nowMs, source);
+  } catch (err) {
+    return incomplete(`Phoenix 1m candles unavailable: ${err instanceof Error ? err.message : String(err)}`);
+  }
 }
 
 /** Validates the agent-passed YTD extreme; returns it in core's shape or a refusal reason. */
@@ -652,6 +698,8 @@ export function createHandlers(
     yesMint: string;
     noMint: string;
     recorded: "no" | "pending" | "yes";
+    /** Barrier markets: the YTD extreme from the evaluation, re-used by check_world_order. */
+    ytdExtreme?: YtdExtreme;
   };
   const tickets = new Map<string, TicketEntry>();
   /** evaluationId -> { ticketId, usedAtMs }: one ticket per evaluation. */
@@ -731,9 +779,11 @@ export function createHandlers(
     let reference: PhoenixReference;
     try {
       const longVol = snapshot.kind === "barrier-low" || snapshot.kind === "barrier-high";
+      const bridgeFromMs = longVol ? params.ytdExtreme?.observedAtMs : undefined;
       reference = await referenceSource(asset, nowMs, {
         openTimeMs: snapshot.openTimeSec * 1000,
         ...(longVol ? { longVol } : {}),
+        ...(bridgeFromMs === undefined ? {} : { bridgeFromMs }),
       });
     } catch (err) {
       return {
@@ -844,6 +894,8 @@ export function createHandlers(
         snapshot,
         createdAtMs: evalNowMs,
         referenceReadAtMs: reference.readAtMs,
+        ...(ytd.value === undefined ? {} : { ytdExtreme: ytd.value }),
+        ...(reference.bridge === undefined ? {} : { bridge: reference.bridge }),
       });
       for (const [id, e] of evaluations) {
         if (evaluations.size <= EVALUATION_MAX_ENTRIES && evalNowMs - e.createdAtMs <= EVALUATION_TTL_MS)
@@ -908,6 +960,16 @@ export function createHandlers(
       if (!(ev.suggestedStakeUsd > 0)) {
         return refuse(`no stake suggested (stake withheld): ${ev.reasons.join("; ")}`);
       }
+      if (ev.stakeWithheld !== undefined && ev.stakeWithheld.length > 0) {
+        return refuse(`stake withheld: ${ev.stakeWithheld.join("; ")}`);
+      }
+      const barrierKind = snapshot.kind === "barrier-low" || snapshot.kind === "barrier-high";
+      // Fail closed: a barrier ticket must carry the YTD extreme and a complete bridge for its re-check.
+      if (barrierKind && (stored.ytdExtreme === undefined || stored.bridge?.complete !== true)) {
+        return refuse(
+          "barrier evaluation is missing its YTD extreme or a complete Phoenix bridge: evaluate again",
+        );
+      }
       const { limits, notes } = worldOrderLimitsFromEnv(env);
       let ticket: WorldOrderTicket;
       try {
@@ -939,7 +1001,13 @@ export function createHandlers(
         if (!makeRoomForTicket(nowMs)) {
           return refuse("too many open tickets: wait for some to expire, then prepare again");
         }
-        entry = { ticket, yesMint: snapshot.yesMint, noMint: snapshot.noMint, recorded: "no" };
+        entry = {
+          ticket,
+          yesMint: snapshot.yesMint,
+          noMint: snapshot.noMint,
+          recorded: "no",
+          ...(stored.ytdExtreme === undefined ? {} : { ytdExtreme: stored.ytdExtreme }),
+        };
         tickets.set(ticket.id, entry);
       }
       usedEvaluations.set(evaluationId, { ticketId: ticket.id, usedAtMs: nowMs });
@@ -967,13 +1035,28 @@ export function createHandlers(
         return refuse("wrong mint: ticket mint is not this side's mint");
       }
       const stakeUsd = Number(ticket.sizeAtomicUsdc) / 1e6;
-      const fresh = await evaluateSnapshot(snapshot, { stakeUsd }, nowMs);
+      const barrierKind = snapshot.kind === "barrier-low" || snapshot.kind === "barrier-high";
+      if (barrierKind && entry.ytdExtreme === undefined) {
+        return refuse("barrier ticket has no YTD extreme to re-check against: evaluate again");
+      }
+      // Barrier re-check re-runs the Phoenix bridge from the same YTD reading up to now.
+      const fresh = await evaluateSnapshot(
+        snapshot,
+        { stakeUsd, ...(barrierKind && entry.ytdExtreme ? { ytdExtreme: entry.ytdExtreme } : {}) },
+        nowMs,
+      );
       // A record_world_fill may have run during the Phoenix fetch.
       if (entry.recorded !== "no") return refuse(recordedReason);
       if (!fresh.ok) return refuse(fresh.reason);
       const ev = fresh.evaluation;
       if (ev.fair === null) return refuse(`no fresh fair value (${ev.verdict}): ${ev.reasons.join("; ")}`);
       if (ev.verdict === "stale") return refuse(`stale: ${ev.reasons.join("; ")}`);
+      if (ev.verdict === "not-actionable" || ev.verdict === "unsupported") {
+        return refuse(`${ev.verdict}: ${ev.reasons.join("; ")}`);
+      }
+      if (ev.stakeWithheld !== undefined && ev.stakeWithheld.length > 0) {
+        return refuse(`stake withheld: ${ev.stakeWithheld.join("; ")}`);
+      }
       const sideEval = ev.sides[ticket.side];
       // Fail closed: no fee figure for the side means no check, never "fees = 0".
       if (!sideEval || !Number.isFinite(sideEval.fees.total)) {

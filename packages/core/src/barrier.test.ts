@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BARRIER_MODEL_CONTINUOUS, barrierTouch, terminalProbability } from "./barrier.js";
+import { BARRIER_MODEL_CONTINUOUS, barrierTouch, bridgeExtremes, terminalProbability } from "./barrier.js";
 import { SECONDS_PER_YEAR } from "./updown.js";
 
 const DAY = 86_400;
@@ -148,6 +148,62 @@ describe("barrierTouch vs seeded Monte Carlo (SC-001)", () => {
   });
 });
 
+describe("barrierTouch under periodic monitoring (between-observation crossings)", () => {
+  const base = { direction: "low" as const, B: 100, sigmaAnnual: 0.6, monitoringIntervalSec: DAY };
+
+  it("spot past the barrier between observations is not a touch", () => {
+    const r = barrierTouch({ ...base, S: 99, tauSec: DAY, observationsRemaining: 1 });
+    if (!r.ok) throw new Error(r.error);
+    expect(r.alreadyTouched).toBe(false);
+    expect(r.pYes).toBeLessThan(1);
+    // one observation left: exactly the terminal probability P(S_T < B)
+    const t = terminalProbability(99, 100, DAY, 0.6);
+    expect(t.ok && r.pYes).toBe(t.ok && t.pBelow);
+  });
+
+  it("one observation left matches a one-step MC of the observation", () => {
+    const r = barrierTouch({ ...base, S: 99, tauSec: DAY, observationsRemaining: 1 });
+    const mc = mcTouch("low", 99, 100, DAY, 0.6, 1, true, 100_000, 4242);
+    expect(Math.abs(pYes(r) - mc)).toBeLessThan(0.005);
+    // A path that dips below B and rebounds before the observation is a NO: MC from just above B agrees.
+    const above = barrierTouch({ ...base, S: 100.5, tauSec: DAY, observationsRemaining: 1 });
+    const mcAbove = mcTouch("low", 100.5, 100, DAY, 0.6, 1, true, 100_000, 4243);
+    expect(Math.abs(pYes(above) - mcAbove)).toBeLessThan(0.005);
+    const cont = barrierTouch({ direction: "low", S: 100.5, B: 100, tauSec: DAY, sigmaAnnual: 0.6 });
+    expect(pYes(above)).toBeLessThan(pYes(cont));
+  });
+
+  it("spot past the shifted barrier with more observations left is a typed error", () => {
+    const r = barrierTouch({ ...base, S: 95, tauSec: 10 * DAY, observationsRemaining: 10 });
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.error).toContain("between periodic observations");
+    expect(barrierTouch({ ...base, S: 95, tauSec: 10 * DAY }).ok).toBe(false);
+  });
+
+  it("an observed settlement extreme through the barrier is a touch", () => {
+    expect(barrierTouch({ ...base, S: 105, tauSec: 10 * DAY, extremeSoFar: 99.9 })).toMatchObject({
+      ok: true,
+      pYes: 1,
+      alreadyTouched: true,
+    });
+  });
+
+  it("observationsRemaining is validated", () => {
+    expect(
+      barrierTouch({
+        direction: "low",
+        S: 105,
+        B: 100,
+        tauSec: DAY,
+        sigmaAnnual: 0.5,
+        observationsRemaining: 1,
+      }).ok,
+    ).toBe(false);
+    expect(barrierTouch({ ...base, S: 105, tauSec: DAY, observationsRemaining: 0 }).ok).toBe(false);
+    expect(barrierTouch({ ...base, S: 105, tauSec: DAY, observationsRemaining: 1.5 }).ok).toBe(false);
+  });
+});
+
 describe("barrierTouch properties", () => {
   it("drift factor kept: differs from the driftless-Brownian 2·Φ form", () => {
     const S = 100;
@@ -277,3 +333,40 @@ function erf(x: number): number {
       Math.exp(-x * x);
   return x >= 0 ? y : -y;
 }
+
+describe("bridgeExtremes", () => {
+  const M = 60_000;
+  const t0 = Date.UTC(2026, 11, 3, 0, 0);
+  const bars = (n: number, f: (i: number) => [number, number] = () => [100, 101]) =>
+    Array.from({ length: n }, (_, i) => ({ t: t0 + i * M, l: f(i)[0], h: f(i)[1] }));
+
+  it("folds lows and highs over a gap-free range", () => {
+    const b = bridgeExtremes(
+      bars(60, (i) => (i === 30 ? [90, 102] : [100, 101])),
+      t0 + 10_000,
+      t0 + 60 * M,
+      "x",
+    );
+    expect(b).toMatchObject({ complete: true, low: 90, high: 102, bars: 60, coveredToMs: t0 + 60 * M });
+  });
+  it("incomplete on a hole, a late start or an early end, but keeps the extremes seen", () => {
+    const holed = bars(60, (i) => (i === 5 ? [80, 101] : [100, 101])).filter((_, i) => i !== 30);
+    const h = bridgeExtremes(holed, t0, t0 + 60 * M, "x");
+    expect(h.complete).toBe(false);
+    expect(h.reason).toContain("hole");
+    expect(h.low).toBe(80);
+    expect(bridgeExtremes(bars(60), t0 - M, t0 + 60 * M, "x").reason).toContain("after the YTD reading");
+    expect(bridgeExtremes(bars(50), t0, t0 + 60 * M, "x").reason).toContain("before the read time");
+    expect(bridgeExtremes([], t0, t0 + 60 * M, "x")).toMatchObject({ complete: false, low: null });
+  });
+  it("ignores candles outside the gap and rejects invalid ones", () => {
+    const b = bridgeExtremes(
+      bars(120, (i) => (i < 30 ? [50, 101] : [100, 101])),
+      t0 + 30 * M,
+      t0 + 120 * M,
+      "x",
+    );
+    expect(b.low).toBe(100);
+    expect(bridgeExtremes([{ t: t0, l: 0, h: 1 }], t0, t0 + M, "x").complete).toBe(false);
+  });
+});

@@ -24,13 +24,21 @@ export interface BarrierTouchInput {
   extremeSoFar?: number;
   /** Seconds between monitoring points; omitted = continuous monitoring. */
   monitoringIntervalSec?: number;
+  /**
+   * Periodic monitoring only: settlement observations left in the window. With exactly 1 the answer is
+   * the terminal probability at that observation (tauSec = time to it).
+   */
+  observationsRemaining?: number;
 }
 
 export type BarrierResult =
   | {
       ok: true;
       pYes: number;
-      /** The barrier was already crossed (extreme so far or spot): YES is decided, pYes = 1. */
+      /**
+       * The barrier was already crossed, pYes = 1. Continuous monitoring: the extreme so far or spot.
+       * Periodic monitoring: only the observed settlement extreme (spot between observations never counts).
+       */
       alreadyTouched: boolean;
       /** pYes < NEAR_ZERO_FAIR: show as ≈0, claim no edge. */
       nearZero: boolean;
@@ -64,8 +72,11 @@ function validate(S: number, B: number, tauSec: number, sigma: number): string |
  *   high: Φ((−x − s²/2)/s) + (S/B) Φ((−x + s²/2)/s)
  * Discrete monitoring every Δt: barrier moved away from spot to B·e^{∓0.5826 σ√Δt}
  * (Broadie, Glasserman & Kou 1997), − for low, + for high.
- * Already touched (extreme so far or spot at/through the barrier) → exactly 1. τ ≤ 0 or σ = 0 → 0
- * unless touched. Invalid inputs return { ok: false } instead of throwing.
+ * Already touched → exactly 1: continuous monitoring counts the extreme so far or spot at/through the
+ * barrier; periodic monitoring counts only the observed settlement extreme. τ ≤ 0 → 0 unless touched.
+ * Periodic monitoring with spot already past the shifted barrier is outside the approximation: an error,
+ * unless exactly one observation remains (then the terminal probability, which is exact).
+ * Invalid inputs return { ok: false } instead of throwing.
  */
 export function barrierTouch(input: BarrierTouchInput): BarrierResult {
   const { direction, S, B, tauSec, sigmaAnnual: sigma, extremeSoFar, monitoringIntervalSec } = input;
@@ -81,14 +92,23 @@ export function barrierTouch(input: BarrierTouchInput): BarrierResult {
   ) {
     return bad("monitoringIntervalSec must be finite and > 0");
   }
+  const periodic = monitoringIntervalSec !== undefined;
+  const obsLeft = input.observationsRemaining;
+  if (obsLeft !== undefined) {
+    if (!periodic) return bad("observationsRemaining needs monitoringIntervalSec (periodic monitoring)");
+    if (!(Number.isInteger(obsLeft) && obsLeft >= 1))
+      return bad("observationsRemaining must be an integer >= 1");
+  }
   const model =
     monitoringIntervalSec === undefined
       ? BARRIER_MODEL_CONTINUOUS
       : `touch, zero drift, discrete monitoring every ${monitoringIntervalSec} s (barrier shift 0.5826·σ·√Δt)`;
   const low = direction === "low";
-  // "trades below B" / "above B": strictly through for the recorded extreme; spot at B is a touch.
+  // "trades below B" / "above B": strictly through for the recorded extreme; spot at B is a touch, but
+  // only under continuous monitoring: between periodic observations a crossing is not settled.
   const touched =
-    (extremeSoFar !== undefined && (low ? extremeSoFar < B : extremeSoFar > B)) || (low ? S <= B : S >= B);
+    (extremeSoFar !== undefined && (low ? extremeSoFar < B : extremeSoFar > B)) ||
+    (!periodic && (low ? S <= B : S >= B));
   const done = (pYes: number, effectiveBarrier: number): BarrierResult => ({
     ok: true,
     pYes,
@@ -98,12 +118,23 @@ export function barrierTouch(input: BarrierTouchInput): BarrierResult {
     model,
   });
   if (touched) return done(1, B);
-  if (tauSec <= 0 || sigma === 0) return done(0, B);
+  if (tauSec <= 0) return done(0, B);
+  if (periodic && obsLeft === 1) {
+    const t = terminalProbability(S, B, tauSec, sigma);
+    if (!t.ok) return bad(t.error);
+    return done(low ? t.pBelow : t.pAbove, B);
+  }
+  if (sigma === 0) return done(periodic && (low ? S < B : S > B) ? 1 : 0, B);
 
   const effB =
     monitoringIntervalSec === undefined
       ? B
       : B * Math.exp((low ? -1 : 1) * BG_BETA * sigma * Math.sqrt(monitoringIntervalSec / SECONDS_PER_YEAR));
+  if (low ? S <= effB : S >= effB) {
+    return bad(
+      "spot is past the barrier between periodic observations: not priced unless exactly one observation remains",
+    );
+  }
   const s = sigma * Math.sqrt(tauSec / SECONDS_PER_YEAR);
   if (!(s > 0 && Number.isFinite(s))) return bad("volatility/time too extreme to price");
   const x = Math.log(effB) - Math.log(S);
@@ -136,4 +167,96 @@ export function terminalProbability(
   if (!(s > 0 && Number.isFinite(s))) return bad("volatility/time too extreme to price");
   const pAbove = normCdf((Math.log(S) - Math.log(K) - (s * s) / 2) / s);
   return { ok: true, pAbove, pBelow: 1 - pAbove };
+}
+
+/** One Phoenix candle as far as the bridge needs it (start time ms, low, high). */
+export interface BridgeCandle {
+  t: number;
+  l: number;
+  h: number;
+}
+
+/**
+ * Phoenix extremes over the gap between a YTD reading and now (spec 013): the YTD extreme only covers
+ * the window up to its observation time, so a touch-and-rebound after it must be caught from candles.
+ */
+export interface CandleBridge {
+  /** Gap requested: from the YTD observation time to the read time (ms). */
+  fromMs: number;
+  toMs: number;
+  /** End of the last candle used, or null when none. */
+  coveredToMs: number | null;
+  /** True only when gap-free candles cover [fromMs, toMs − endSlackMs]. */
+  complete: boolean;
+  /** Why it is not complete. */
+  reason?: string;
+  /** Lowest low / highest high over the candles used (null when none). */
+  low: number | null;
+  high: number | null;
+  bars: number;
+  source: string;
+}
+
+/** The last candle may end this long before toMs (the still-forming minute plus fetch latency). */
+export const BRIDGE_END_SLACK_MS = 120_000;
+
+/**
+ * Pure fold of candles over [fromMs, toMs]: lowest low, highest high, and whether the candles cover
+ * the whole gap without holes (first starts at or before fromMs, consecutive starts exactly barMs
+ * apart, last ends no earlier than toMs − endSlackMs). Forming candles count: their low/high so far is
+ * real. Extremes are returned even when incomplete, so a partial bridge can still show a crossing.
+ */
+export function bridgeExtremes(
+  candles: readonly BridgeCandle[],
+  fromMs: number,
+  toMs: number,
+  source: string,
+  barMs = 60_000,
+  endSlackMs = BRIDGE_END_SLACK_MS,
+): CandleBridge {
+  const base = { fromMs, toMs, source };
+  const fail = (reason: string, extra: Partial<CandleBridge> = {}): CandleBridge => ({
+    ...base,
+    coveredToMs: null,
+    complete: false,
+    reason,
+    low: null,
+    high: null,
+    bars: 0,
+    ...extra,
+  });
+  if (!(Number.isFinite(fromMs) && Number.isFinite(toMs) && barMs > 0)) return fail("invalid bridge range");
+  const used = candles
+    .filter((c) => c.t + barMs > fromMs && c.t <= toMs)
+    .slice()
+    .sort((a, b) => a.t - b.t);
+  let low: number | null = null;
+  let high: number | null = null;
+  for (const c of used) {
+    if (!(Number.isFinite(c.l) && Number.isFinite(c.h) && c.l > 0 && c.h >= c.l)) {
+      return fail("candle with an invalid low/high");
+    }
+    low = low === null ? c.l : Math.min(low, c.l);
+    high = high === null ? c.h : Math.max(high, c.h);
+  }
+  const first = used[0];
+  const last = used[used.length - 1];
+  if (toMs - fromMs <= endSlackMs && used.length === 0) {
+    return { ...base, coveredToMs: null, complete: true, low: null, high: null, bars: 0 };
+  }
+  if (!first || !last) return fail("no candles in the gap");
+  const partial = { low, high, bars: used.length, coveredToMs: last.t + barMs };
+  if (first.t > fromMs) return fail(`candles start ${first.t - fromMs} ms after the YTD reading`, partial);
+  for (let i = 1; i < used.length; i++) {
+    const d = (used[i] as BridgeCandle).t - (used[i - 1] as BridgeCandle).t;
+    if (d !== barMs)
+      return fail(
+        `hole in the candles at ${new Date((used[i - 1] as BridgeCandle).t + barMs).toISOString()}`,
+        partial,
+      );
+  }
+  if (last.t + barMs < toMs - endSlackMs) {
+    return fail(`candles end ${toMs - (last.t + barMs)} ms before the read time`, partial);
+  }
+  return { ...base, ...partial, complete: true };
 }
