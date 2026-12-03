@@ -94,6 +94,26 @@ describe("checkWorldOrder", () => {
     expect(noisy.ok && noisy.contracts).toBe(3);
   });
 
+  it("refuses when the book cannot fill the ticket size (depth-limited walk)", () => {
+    // Codex repro: $25 ticket, ask 0.50 qty 1 -> one contract fills while PayBox spends $25.
+    const b = book();
+    if (b.no) b.no = { ...b.no, ask: 0.5, askQty: 1 };
+    const r = checkWorldOrder(
+      ticket({ sizeAtomicUsdc: "25000000", maxAvgPrice: 0.51 }),
+      fresh({ book: b, fairSide: 0.8, feesPerContract: 0.01 }),
+      NOW,
+    );
+    expect(r.ok === false && r.reason).toMatch(/^book too thin for ticket size/);
+    // Exactly enough depth: the leftover is below one contract's cost.
+    if (b.no) b.no.askQty = 50;
+    const full = checkWorldOrder(
+      ticket({ sizeAtomicUsdc: "25000000", maxAvgPrice: 0.51 }),
+      fresh({ book: b, fairSide: 0.8, feesPerContract: 0.01 }),
+      NOW,
+    );
+    expect(full.ok && full.contracts).toBe(50);
+  });
+
   it("refuses a malformed size", () => {
     expect(checkWorldOrder(ticket({ sizeAtomicUsdc: "5e6" }), fresh(), NOW).ok).toBe(false);
   });

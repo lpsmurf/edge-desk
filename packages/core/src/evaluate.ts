@@ -119,6 +119,31 @@ function bookTsMs(book: TopOfBookWithTs): number | null {
   return ts.length > 0 ? Math.min(...ts) * 1000 : null;
 }
 
+/**
+ * Re-check, at a later time, that World data already evaluated is still usable (spec 012 prepare):
+ * market active and not past close, outside the settlement TWAP window, and World data (older of
+ * read_at and either side's book ts) within the same limit as evaluateWorldMarket's freshness step.
+ * Returns the refusal reason, or null when still fresh.
+ */
+export function worldDataStaleReason(
+  m: Pick<WorldEvalMarket, "status" | "closeTimeSec" | "twapSeconds" | "book" | "readAtMs">,
+  nowMs: number,
+): string | null {
+  const closeMs = m.closeTimeSec * 1000;
+  if (m.status !== "active") return `market status is "${m.status}", not active`;
+  if (!(nowMs < closeMs)) return "market is past its close time";
+  const tauSec = (closeMs - nowMs) / 1000;
+  const twapSec = m.twapSeconds ?? Number.NaN;
+  if (!(Number.isInteger(twapSec) && twapSec > 0)) return "missing input: settlement TWAP window";
+  if (tauSec <= twapSec) return `inside settlement window: ${tauSec} s left, TWAP ${twapSec} s`;
+  const bookTs = bookTsMs(m.book);
+  const worldTsMs = bookTs === null ? m.readAtMs : Math.min(m.readAtMs, bookTs);
+  const worldLimit = tauSec <= NEAR_CLOSE_SEC ? WORLD_LIMIT_NEAR_MS : WORLD_LIMIT_FAR_MS;
+  const worldAge = nowMs - worldTsMs;
+  if (!(worldAge <= worldLimit)) return `World data is ${worldAge} ms old, limit ${worldLimit} ms`;
+  return null;
+}
+
 function evalSide(
   side: "yes" | "no",
   m: WorldEvalMarket,

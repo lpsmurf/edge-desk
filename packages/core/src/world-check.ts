@@ -33,7 +33,7 @@ export const WORLD_CHECK_MAX_BOOK_AGE_MS = 30_000;
 
 /**
  * Refuses, in order: expired ticket → stale book (older of read time and either side's ts) → no ask on
- * the ticket side → stake buys no whole contract → average price above the ticket's max → net edge
+ * the ticket side → stake buys no whole contract → book too thin for the ticket size → average price above the ticket's max → net edge
  * (fairSide − avgPrice − fees) below the ticket's minimum.
  */
 export function checkWorldOrder(
@@ -64,6 +64,14 @@ export function checkWorldOrder(
   const fill = walkBookWhole(asks, stakeUsd);
   if (fill.avgPrice === null || fill.contracts === 0) {
     return refuse("price moved: the ticket's stake no longer buys one whole contract");
+  }
+  // PayBox spends the whole ticket size, so the book must absorb it: leftover of one contract's cost
+  // (or more) at the dearest ask means the walk stopped at the book, not the size.
+  const dearest = Math.max(...asks.filter((l) => l.qty > 0).map((l) => l.price));
+  if (fill.unfilledUsd >= dearest - 1e-9 * Math.max(1, stakeUsd)) {
+    return refuse(
+      `book too thin for ticket size: fills ${fill.filledUsd.toFixed(6)} of ${stakeUsd.toFixed(6)} USDC`,
+    );
   }
   if (fill.avgPrice > ticket.maxAvgPrice) {
     return refuse(

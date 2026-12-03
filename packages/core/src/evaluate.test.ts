@@ -4,6 +4,7 @@ import {
   evaluateWorldMarket,
   type PhoenixReference,
   type WorldEvalMarket,
+  worldDataStaleReason,
 } from "./evaluate.js";
 import { fairYes } from "./updown.js";
 
@@ -315,5 +316,23 @@ describe("unfillable side", () => {
     );
     expect(e.verdict).toBe("no-liquidity");
     expect(e.suggestedStakeUsd).toBe(0);
+  });
+});
+
+describe("worldDataStaleReason", () => {
+  it("applies the evaluate limits: 30 s near close, 300 s far, closed, TWAP window", () => {
+    expect(worldDataStaleReason(market(), NOW)).toBeNull();
+    // 3490 s to close (near): book ts + 30 s is fine, + 30.001 s is stale.
+    expect(worldDataStaleReason(market(), BOOK_TS * 1000 + 30_000)).toBeNull();
+    expect(worldDataStaleReason(market(), BOOK_TS * 1000 + 30_001)).toMatch(/ms old, limit 30000 ms/);
+    // Far from close: 300 s limit.
+    const far = market({ closeTimeSec: CLOSE + 7200 });
+    expect(worldDataStaleReason(far, BOOK_TS * 1000 + 299_000)).toBeNull();
+    expect(worldDataStaleReason(far, BOOK_TS * 1000 + 300_001)).toMatch(/limit 300000 ms/);
+    // The read time counts too.
+    expect(worldDataStaleReason(market({ readAtMs: NOW - 40_000 }), NOW)).toMatch(/ms old/);
+    expect(worldDataStaleReason(market(), CLOSE * 1000)).toMatch(/past its close/);
+    expect(worldDataStaleReason(market(), CLOSE * 1000 - 60_000)).toMatch(/inside settlement window/);
+    expect(worldDataStaleReason(market({ status: "closed" }), NOW)).toMatch(/not active/);
   });
 });

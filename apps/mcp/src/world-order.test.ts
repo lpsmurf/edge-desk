@@ -178,6 +178,15 @@ describe("prepareWorldOrder", () => {
     expect(p.status === "refused" && p.reason).toMatch(/unknown or expired evaluation/);
   });
 
+  it("refuses an evaluation whose World data went stale before prepare (near close: 30 s)", async () => {
+    const m = make();
+    const { r } = await evaluated(m);
+    expect(r.evaluation.verdict).toBe("edge-no");
+    m.clock.now += 60_000; // well inside the 5-minute evaluation TTL
+    const p = await m.h.prepareWorldOrder({ evaluationId: r.evaluationId });
+    expect(p.status === "refused" && p.reason).toMatch(/^evaluation is stale: evaluate again/);
+  });
+
   it("refuses a verdict that is not an edge", async () => {
     const m = make({ spot: { usd: 54700 } });
     const { r } = await evaluated(m);
@@ -260,6 +269,22 @@ describe("checkWorldOrder", () => {
     (w.orderbook.no as { ask: number }).ask = 0.6;
     const c = await m.h.checkWorldOrder({ ticketId: m.p.ticket.id, ...w });
     expect(c.status === "refused" && c.reason).toMatch(/^price moved/);
+  });
+
+  it("refuses a recorded ticket, and one recorded while the fresh fetch was in flight", async () => {
+    const m = await prepared();
+    if (m.p.status !== "prepared") throw new Error("unreachable");
+    const fill = { ticketId: m.p.ticket.id, filledContracts: 1, avgPrice: 0.58 };
+    // check starts first and awaits Phoenix; record marks the ticket pending meanwhile.
+    const [c, rec] = await Promise.all([
+      m.h.checkWorldOrder({ ticketId: m.p.ticket.id, ...world(m.clock.now - 500) }),
+      m.h.recordWorldFill({ ...fill, payboxRequestId: "req_1" }),
+    ]);
+    expect(rec.status).toBe("recorded");
+    expect(c.status === "refused" && c.reason).toMatch(/already recorded/);
+    expect(c).not.toHaveProperty("payboxArgs");
+    const after = await m.h.checkWorldOrder({ ticketId: m.p.ticket.id, ...world(m.clock.now - 500) });
+    expect(after.status === "refused" && after.reason).toMatch(/already recorded/);
   });
 
   it("refuses a different market or different mints", async () => {
@@ -375,6 +400,31 @@ describe("recordWorldFill", () => {
       payboxRequestId: "req_2",
       ...fill,
     });
+    expect(ok.status).toBe("recorded");
+  });
+
+  it("rejects an id another handler instance recorded after this one loaded its cache", async () => {
+    const clock = { now: NOW_MS };
+    const a = await prepared(make({ clock }));
+    const b1 = await prepared(make({ clock }));
+    if (a.p.status !== "prepared" || b1.p.status !== "prepared") throw new Error("unreachable");
+    clock.now += 2_000;
+    const b2 = await prepared(b1);
+    if (b2.p.status !== "prepared") throw new Error("unreachable");
+    const fill = { filledContracts: 1, avgPrice: 0.58 };
+    // b loads its id cache now, before a records req_1.
+    expect(
+      (await b1.h.recordWorldFill({ ticketId: b1.p.ticket.id, payboxRequestId: "req_0", ...fill })).status,
+    ).toBe("recorded");
+    expect(
+      (await a.h.recordWorldFill({ ticketId: a.p.ticket.id, payboxRequestId: "req_1", ...fill })).status,
+    ).toBe("recorded");
+    const dup = await b2.h.recordWorldFill({ ticketId: b2.p.ticket.id, payboxRequestId: "req_1", ...fill });
+    expect(dup.status === "refused" && dup.reason).toMatch(/already recorded/);
+    const { events } = parseLedger(readFileSync(join(dir, "ledger.jsonl"), "utf8"));
+    expect(events).toHaveLength(2);
+    // The refusal did not consume b2's ticket.
+    const ok = await b2.h.recordWorldFill({ ticketId: b2.p.ticket.id, payboxRequestId: "req_2", ...fill });
     expect(ok.status).toBe("recorded");
   });
 

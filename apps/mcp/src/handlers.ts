@@ -14,6 +14,7 @@ import {
   validateLedgerEvent,
   type WorldFillEvent,
   type WorldFillFlag,
+  worldDataStaleReason,
 } from "@edge-desk/core";
 import {
   CALIBRATE_COMMAND,
@@ -540,6 +541,17 @@ async function preparePhoenix(
   };
 }
 
+/** payboxRequestId / txSignature of every world-fill in the ledger text, keyed "rid:" / "sig:". */
+function worldFillIds(text: string): Set<string> {
+  const set = new Set<string>();
+  for (const e of parseLedger(text).events) {
+    if (e.type !== "world-fill") continue;
+    if (e.payboxRequestId !== undefined) set.add(`rid:${e.payboxRequestId}`);
+    if (e.txSignature !== undefined) set.add(`sig:${e.txSignature}`);
+  }
+  return set;
+}
+
 export function createHandlers(
   source: ScanSource = defaultSource,
   ledgerPaths: () => LedgerPaths = defaultLedgerPaths,
@@ -586,15 +598,7 @@ export function createHandlers(
   let fillIds: { path: string; ids: Promise<Set<string>> } | undefined;
   const loadFillIds = (path: string): Promise<Set<string>> => {
     if (fillIds?.path !== path) {
-      const ids = readLedgerText(path).then((text) => {
-        const set = new Set<string>();
-        for (const e of parseLedger(text).events) {
-          if (e.type !== "world-fill") continue;
-          if (e.payboxRequestId !== undefined) set.add(`rid:${e.payboxRequestId}`);
-          if (e.txSignature !== undefined) set.add(`sig:${e.txSignature}`);
-        }
-        return set;
-      });
+      const ids = readLedgerText(path).then(worldFillIds);
       // A failed read is not cached: the next call retries (and refuses until it succeeds).
       ids.catch(() => {
         if (fillIds?.ids === ids) fillIds = undefined;
@@ -779,6 +783,11 @@ export function createHandlers(
         );
       }
       const { evaluation: ev, snapshot } = stored;
+      // The evaluation lives 5 minutes, but its World data only as long as evaluate's freshness limit.
+      const staleReason = worldDataStaleReason(snapshot, nowMs);
+      if (staleReason !== null) {
+        return refuse(`evaluation is stale: evaluate again (${staleReason})`);
+      }
       if (ev.verdict !== "edge-yes" && ev.verdict !== "edge-no") {
         return refuse(`verdict is ${ev.verdict}, not an edge: ${ev.reasons.join("; ")}`);
       }
@@ -831,6 +840,9 @@ export function createHandlers(
       const nowMs = clock();
       const entry = tickets.get(ticketId);
       if (!entry) return refuse("unknown ticket: prepare_world_order again");
+      const recordedReason =
+        "this ticket's fill is already recorded (or being recorded): do not submit it again";
+      if (entry.recorded !== "no") return refuse(recordedReason);
       const { ticket } = entry;
       if (!(nowMs < ticket.expiresAtMs)) return refuse("expired: ticket is past its expiry");
       const parsed = parseWorldMcpSnapshot({ market, orderbook, read_at }, { nowMs });
@@ -845,6 +857,8 @@ export function createHandlers(
       }
       const stakeUsd = Number(ticket.sizeAtomicUsdc) / 1e6;
       const fresh = await evaluateSnapshot(snapshot, { stakeUsd }, nowMs);
+      // A record_world_fill may have run during the Phoenix fetch.
+      if (entry.recorded !== "no") return refuse(recordedReason);
       if (!fresh.ok) return refuse(fresh.reason);
       const ev = fresh.evaluation;
       if (ev.fair === null) return refuse(`no fresh fair value (${ev.verdict}): ${ev.reasons.join("; ")}`);
@@ -958,11 +972,21 @@ export function createHandlers(
       }
       for (const k of keys) seen.add(k);
       let appended = false;
+      let duplicate = false;
       try {
         const writer = await openLedgerWriter(path);
         try {
-          await writer.append(event);
-          appended = true;
+          // Under the ledger's exclusive lock: another process may have recorded these ids since the
+          // cache was loaded, so re-read the persisted ids before appending.
+          const persisted = worldFillIds(await readLedgerText(path));
+          if (keys.some((k) => persisted.has(k))) {
+            duplicate = true;
+            for (const k of keys) if (!persisted.has(k)) seen.delete(k);
+            for (const k of persisted) seen.add(k);
+          } else {
+            await writer.append(event);
+            appended = true;
+          }
         } finally {
           await writer.close();
         }
@@ -973,6 +997,10 @@ export function createHandlers(
           for (const k of keys) seen.delete(k);
           throw err;
         }
+      }
+      if (duplicate) {
+        entry.recorded = "no";
+        return refuse("this PayBox request id or transaction signature is already recorded");
       }
       entry.recorded = "yes";
       return { status: "recorded", event, ledger: displayPath(path) };
