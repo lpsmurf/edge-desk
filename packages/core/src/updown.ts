@@ -22,6 +22,8 @@ export interface FairYesResult {
   pYes: number;
   /** Variance of log(close / S) in years-units (σ² · effective years). */
   variance: number;
+  /** σ·√(effective years), computed without squaring σ; 0 in the zero-variance case. */
+  sd: number;
   /** Argument passed to Φ; ±Infinity in the zero-variance case. */
   d: number;
 }
@@ -71,7 +73,12 @@ export function fairYes({ S, K, tauSec, sigmaAnnual, twapSec = 60, basis = 0 }: 
   // Exact zero (no time left or zero volatility) is the only case that gives the step.
   if (effectiveSec === 0 || sigmaAnnual === 0) {
     const yes = ref >= K;
-    return { pYes: yes ? 1 : 0, variance: 0, d: yes ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY };
+    return {
+      pYes: yes ? 1 : 0,
+      variance: 0,
+      sd: 0,
+      d: yes ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY,
+    };
   }
   // sd computed without squaring sigma, so tiny volatility doesn't underflow into false certainty.
   const sd = sigmaAnnual * Math.sqrt(effectiveSec / SECONDS_PER_YEAR);
@@ -82,7 +89,7 @@ export function fairYes({ S, K, tauSec, sigmaAnnual, twapSec = 60, basis = 0 }: 
   // Log of each price separately avoids overflow in ref / K for extreme inputs.
   const d = (Math.log(ref) - Math.log(K)) / sd - sd / 2;
   if (!Number.isFinite(d)) throw new RangeError("fairYes: non-finite d");
-  return { pYes: normCdf(d), variance, d };
+  return { pYes: normCdf(d), variance, sd, d };
 }
 
 /** P(NO) = 1 − P(YES). Same inputs as {@link fairYes}. */

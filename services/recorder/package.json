@@ -16,6 +16,9 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "scan": "tsx src/scan.ts",
+    "calibrate": "tsx src/calibrate.ts",
+    "record": "tsx src/record.ts",
+    "report": "tsx src/report.ts",
     "leaderboard": "tsx src/leaderboard.ts"
   },
   "dependencies": {

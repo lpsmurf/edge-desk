@@ -1,4 +1,5 @@
 import { PHOENIX_TAKER_FEE } from "../fees.js";
+import { mulberry32 } from "../signals/forward.js";
 import type { RoundTrip } from "./roundtrips.js";
 
 /**
@@ -86,18 +87,6 @@ const TIE_EPS = 1e-9;
 export const MAX_DRAWS = 20;
 /** Minimum share of valid sims for a percentile to be reported. */
 export const MIN_VALID_SIM_SHARE = 0.8;
-
-/** mulberry32: small, fast, seedable 32-bit PRNG returning floats in [0, 1). */
-export function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 /** Linear-interpolated quantile of an ascending-sorted, non-empty array. */
 function quantile(sorted: readonly number[], q: number): number {

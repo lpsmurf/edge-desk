@@ -66,6 +66,14 @@ export interface PhoenixReader {
     limit: number,
     opts?: ReadOptions,
   ): Promise<Candle[]>;
+  /** Closed-and-forming candles in [fromMs, toMs), paged, sorted by time, de-duplicated. */
+  getCandlesRange(
+    symbol: string,
+    interval: CandleInterval,
+    fromMs: number,
+    toMs: number,
+    opts?: ReadOptions,
+  ): Promise<Candle[]>;
   /** Public on-chain-derived history; no auth needed to read. */
   getTraderTradeHistory(authority: string, limit?: number, opts?: ReadOptions): Promise<TraderTrade[]>;
 }
@@ -132,6 +140,54 @@ export function normaliseCandle(raw: {
     // Missing flag is treated as not final so a forming bar is never trusted as closed.
     isFinal: raw.isFinal === true,
   };
+}
+
+export interface CandlePage {
+  bars: Parameters<typeof normaliseCandle>[0][];
+  page: { hasMore: boolean; nextCursor?: string };
+}
+
+/** Server max is 10,000 bars per page. */
+export const CANDLE_PAGE_LIMIT = 10_000;
+export const MAX_CANDLE_PAGES = 1_000;
+
+export type CandlePagingErrorKind = "repeated-cursor" | "missing-cursor" | "page-cap";
+
+/** History could not be fetched completely; the partial result is never returned. */
+export class CandlePagingError extends Error {
+  constructor(
+    readonly kind: CandlePagingErrorKind,
+    message: string,
+  ) {
+    super(`phoenix candle paging: ${message}`);
+    this.name = "CandlePagingError";
+  }
+}
+
+/** Follow cursors until exhausted; sort ascending by time; keep one candle per time (final wins). */
+export async function collectCandlePages(
+  fetchPage: (cursor: string | undefined) => Promise<CandlePage>,
+): Promise<Candle[]> {
+  const byTime = new Map<number, Candle>();
+  let cursor: string | undefined;
+  const visited = new Set<string>();
+  for (let i = 0; i < MAX_CANDLE_PAGES; i++) {
+    const res = await fetchPage(cursor);
+    for (const raw of res.bars) {
+      const c = normaliseCandle(raw);
+      const prev = byTime.get(c.t);
+      if (!prev || (c.isFinal && !prev.isFinal) || c.isFinal === prev.isFinal) byTime.set(c.t, c);
+    }
+    if (!res.page.hasMore) return [...byTime.values()].sort((a, b) => a.t - b.t);
+    const next = res.page.nextCursor;
+    if (!next) throw new CandlePagingError("missing-cursor", "hasMore is true but no nextCursor was given");
+    if (visited.has(next) || next === cursor) {
+      throw new CandlePagingError("repeated-cursor", `cursor ${next.slice(0, 40)} was already visited`);
+    }
+    visited.add(next);
+    cursor = next;
+  }
+  throw new CandlePagingError("page-cap", `still more pages after ${MAX_CANDLE_PAGES} pages`);
 }
 
 export function normaliseTrade(raw: {
@@ -383,6 +439,25 @@ export function createPhoenixReader(options: PhoenixReaderOptions = {}): Phoenix
         });
         return res.bars.slice(-limit).map(normaliseCandle);
       });
+    },
+    getCandlesRange(symbol, interval, fromMs, toMs, opts) {
+      // Deadline per page: a long range is many pages, each must answer in time.
+      return collectCandlePages((cursor) =>
+        call(`candles range ${symbol} ${interval}`, opts, (t) =>
+          new CandlesClient(t).getCandlesV2(
+            symbol,
+            cursor
+              ? { cursor }
+              : {
+                  timeframe: interval,
+                  from: fromMs,
+                  to: toMs,
+                  limit: CANDLE_PAGE_LIMIT,
+                  includePartial: true,
+                },
+          ),
+        ),
+      );
     },
     getTraderTradeHistory(authority, limit = 50, opts) {
       return call("trader trade history", opts, async (t) =>

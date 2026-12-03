@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { mulberry32 } from "../signals/forward.js";
 import { buildRoundTrips, type Direction, type Fill, type RoundTrip } from "./roundtrips.js";
-import { mulberry32, scoreTrader, skillVerdict } from "./skill.js";
+import { scoreTrader, skillVerdict } from "./skill.js";
 
 type PriceAt = (s: string, t: number) => number | null;
 
