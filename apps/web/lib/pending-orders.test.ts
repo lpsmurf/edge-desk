@@ -4,11 +4,13 @@ import {
   blocksNewOrder,
   type ChainCheck,
   canDismiss,
+  dismissBlocker,
   dismissPending,
   dismissWithLock,
   type KeyValueStorage,
   type LockManagerLike,
   loadPending,
+  MAX_BLOCKHASH_LIFETIME_BLOCKS,
   PENDING_EXPIRE_MS,
   type PendingOrder,
   parseLastValidBlockHeight,
@@ -17,6 +19,7 @@ import {
   resolveWithStatus,
   savePending,
   updatePendingLocked,
+  verifyLastValidBlockHeight,
   withOrderLock,
 } from "./pending-orders";
 
@@ -327,6 +330,37 @@ describe("expiry checks against an untrusted server", () => {
       expect(canDismiss({ ...p, blockhash: null }, chain(LVBH + 50, false, false))).toBe(false);
       expect(canDismiss({ ...p, lastValidBlockHeight: 0 }, chain(LVBH + 50, false, false))).toBe(false);
     }
+  });
+
+  it("bounds a claimed lastValidBlockHeight by the current confirmed height", () => {
+    const now = 300_000_000;
+    // A server claiming "1" (already past) with a fresh blockhash: refused before signing.
+    expect(verifyLastValidBlockHeight(parseLastValidBlockHeight("1"), now)).toBeNull();
+    expect(verifyLastValidBlockHeight(now, now)).toBeNull();
+    expect(verifyLastValidBlockHeight(now - 1, now)).toBeNull();
+    expect(verifyLastValidBlockHeight(now + 1, now)).toBe(now + 1);
+    expect(verifyLastValidBlockHeight(now + 150, now)).toBe(now + 150);
+    expect(verifyLastValidBlockHeight(now + MAX_BLOCKHASH_LIFETIME_BLOCKS, now)).toBe(now + 300);
+    // Too far ahead: the order could never be dismissed.
+    expect(verifyLastValidBlockHeight(now + MAX_BLOCKHASH_LIFETIME_BLOCKS + 1, now)).toBeNull();
+    // No claim, or the chain could not be read: refused (fail closed).
+    for (const h of [null, undefined, -1, 1.5, "300000000", Number.NaN]) {
+      expect(verifyLastValidBlockHeight(now + 10, h)).toBeNull();
+    }
+    expect(verifyLastValidBlockHeight(null, now)).toBeNull();
+  });
+
+  it("dismisses only when blockhash invalid (confirmed), finalized height past and signature not found", () => {
+    const sent = run(["awaiting-signature", null], ["sent", SIG]) as PendingOrder;
+    // A recent hash not yet finalized reads valid at "confirmed": blocked even past the height.
+    expect(dismissBlocker(sent, chain(LVBH + 1, false, true))).toMatch(/still accepts its blockhash/);
+    // Height not past: blocked even with an expired hash.
+    expect(dismissBlocker(sent, chain(LVBH, false, false))).toMatch(/can still land until block/);
+    // Signature found (or not answered): blocked.
+    expect(dismissBlocker(sent, chain(LVBH + 1, true, false))).toMatch(/on-chain/);
+    expect(dismissBlocker(sent, chain(LVBH + 1, null, false))).toMatch(/on-chain/);
+    // All three: allowed.
+    expect(dismissBlocker(sent, chain(LVBH + 1, false, false))).toBeNull();
   });
 });
 

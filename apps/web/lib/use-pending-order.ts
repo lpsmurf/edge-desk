@@ -150,6 +150,22 @@ export async function fetchChainCheck(
   }
 }
 
+/**
+ * The current confirmed block height from /api/tx-status, to bound a ticket's claimed
+ * lastValidBlockHeight before signing (see verifyLastValidBlockHeight); null when not answered.
+ */
+export async function fetchConfirmedBlockHeight(): Promise<number | null> {
+  try {
+    const res = await fetch("/api/tx-status", { cache: "no-store" });
+    if (!res.ok) return null;
+    const b = (await res.json()) as { confirmedBlockHeight?: unknown };
+    const h = b.confirmedBlockHeight;
+    return typeof h === "number" && Number.isSafeInteger(h) && h >= 0 ? h : null;
+  } catch {
+    return null;
+  }
+}
+
 export function usePendingOrder(wallet: string | null): {
   pending: PendingOrder | null;
   /** Check the chain, then clear the record if allowed; returns why not, or null when cleared. */

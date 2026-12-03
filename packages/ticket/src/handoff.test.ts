@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildHandoffUrl, hasHandoffParams, parseHandoffParams } from "./handoff.js";
+import { buildHandoffUrl, hasHandoffParams, parseHandoffParams, validateHandoff } from "./handoff.js";
 
 const req = {
   symbol: "SOL",
@@ -58,6 +58,23 @@ describe("handoff", () => {
     expect(parse(`symbol=SOL&side=long&size=1&slippage=30&note=${"a".repeat(140)}`).ok).toBe(true);
     expect(parse(`symbol=SOL&side=long&size=1&slippage=30&note=${"a".repeat(141)}`).ok).toBe(false);
     expect(parse("symbol=SOL&side=long&size=1&slippage=30&note=%3Cscript%3E").ok).toBe(false);
+  });
+
+  it("rejects control and format characters in the note (bidi, zero-width, Cc/Cf)", () => {
+    const base = { symbol: "SOL", side: "long", baseUnits: 1, maxSlippageBps: 30 };
+    const bad = [
+      ...[0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069, 0x200e, 0x200f],
+      ...[0x200b, 0x200d, 0xfeff, 0x00ad, 0x0000, 0x0009, 0x000a, 0x007f, 0x0085, 0x2028, 0x2029],
+    ];
+    for (const cp of bad) {
+      const note = `buy ${String.fromCodePoint(cp)}SOL`;
+      const r = validateHandoff({ ...base, note });
+      expect(r.ok, `U+${cp.toString(16)}`).toBe(false);
+      if (!r.ok) expect(r.errors[0]).toMatch(/control or format/);
+    }
+    expect(parse("symbol=SOL&side=long&size=1&slippage=30&note=%E2%80%AEgnol").ok).toBe(false);
+    // Ordinary non-ASCII text still passes.
+    expect(validateHandoff({ ...base, note: "Absicherung — café ☕ 日本" }).ok).toBe(true);
   });
 
   it("missing params are all errors; hasHandoffParams detects them", () => {

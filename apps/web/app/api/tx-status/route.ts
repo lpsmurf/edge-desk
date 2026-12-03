@@ -1,6 +1,12 @@
 import { DEFAULT_SOLANA_RPC_URL } from "@edge-desk/venue-phoenix";
 import { clientKey, createRateLimiter, rateLimitedResponse } from "@/lib/rate-limit";
-import { getFinalizedBlockHeight, isBlockhashValid, lookupSignature, RpcError } from "@/lib/solana-rpc";
+import {
+  getConfirmedBlockHeight,
+  getFinalizedBlockHeight,
+  isBlockhashValid,
+  lookupSignature,
+  RpcError,
+} from "@/lib/solana-rpc";
 import { txStatus } from "@/lib/tx-status";
 
 export const runtime = "nodejs";
@@ -12,7 +18,7 @@ const limit = createRateLimiter({ capacity: 30, windowMs: 60_000 });
 
 /**
  * GET /api/tx-status[?signature=…][&blockhash=…] — read-only status of a sent transaction, the
- * finalized block height and whether the blockhash is still valid (see lib/tx-status.ts).
+ * finalized and confirmed block heights and whether the blockhash is still valid (see lib/tx-status.ts).
  */
 export async function GET(request: Request) {
   const rate = limit(clientKey(request.headers));
@@ -26,6 +32,7 @@ export async function GET(request: Request) {
       signature,
       {
         blockHeight: () => getFinalizedBlockHeight(rpc),
+        confirmedBlockHeight: () => getConfirmedBlockHeight(rpc),
         lookup: (sig) => lookupSignature(sig, rpc),
         blockhashValid: (hash) => isBlockhashValid(hash, rpc),
       },

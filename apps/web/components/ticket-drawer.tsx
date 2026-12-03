@@ -31,12 +31,14 @@ import {
   parseLastValidBlockHeight,
   pendingFromTicket,
   resolveWithStatus,
+  verifyLastValidBlockHeight,
 } from "@/lib/pending-orders";
 import { fetchTxStatus, quoteFromResponse, requestTicket, solscanTx } from "@/lib/ticket-client";
 import type { TicketRouteError, TicketRouteOk } from "@/lib/ticket-route";
 import { deriveTraderAccount } from "@/lib/trader-pda";
 import {
   acquirePendingSlot,
+  fetchConfirmedBlockHeight,
   readPendingOrder,
   updatePendingOrder,
   usePendingOrder,
@@ -361,18 +363,24 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
         });
         return;
       }
-      // Throws ticket-expired past the client deadline: no prompt opens after it.
-      const asking = step(t, { type: "request-signature" });
       // Server-supplied: parse strictly and refuse the ticket otherwise (fail closed), or a "0" or ""
-      // would let the pending order be dismissed at once.
-      const lvbh = parseLastValidBlockHeight(data.summary.lastValidBlockHeight);
+      // would let the pending order be dismissed at once. Then bound it by the chain's current
+      // confirmed height (read independently): a claimed height already past, or far ahead, is refused.
+      const claimed = parseLastValidBlockHeight(data.summary.lastValidBlockHeight);
+      const lvbh =
+        claimed === null ? null : verifyLastValidBlockHeight(claimed, await fetchConfirmedBlockHeight());
       if (lvbh === null) {
         fail(t, {
           code: "unsafe-transaction",
-          message: "The ticket's expiry block (lastValidBlockHeight) is missing or malformed.",
+          message:
+            claimed === null
+              ? "The ticket's expiry block (lastValidBlockHeight) is missing or malformed."
+              : "The ticket's expiry block (lastValidBlockHeight) does not match the chain, or the chain could not be read.",
         });
         return;
       }
+      // Throws ticket-expired past the client deadline: no prompt opens after it.
+      const asking = step(t, { type: "request-signature" });
       const track = {
         ticketId: asking.id,
         wallet: account.address,
