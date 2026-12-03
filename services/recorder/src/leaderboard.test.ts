@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { fillStats, makePriceAt, pool, type Row, scoreOne, sortRows, toCoreFill } from "./leaderboard.js";
+import {
+  fillStats,
+  makePriceAt,
+  pool,
+  type Row,
+  scoreOne,
+  sortRows,
+  toCoreFill,
+  windowedCoreFills,
+} from "./leaderboard.js";
 
 const venueFill = (over = {}) => ({
   ts: 1000,
@@ -36,6 +45,7 @@ const row = (authority: string, verdict: Row["verdict"], percentile: number | nu
   authority,
   trips: 20,
   eligibleTrips: 20,
+  boundaryExcluded: 0,
   netPnlUsd,
   winRate: 0.5,
   percentile,
@@ -81,6 +91,75 @@ describe("makePriceAt", () => {
     expect(p("SOL", 60_001)).toBe(2);
     expect(p("SOL", 120_001)).toBeNull();
     expect(p("BTC", 0)).toBeNull();
+  });
+  it("returns null across a candle gap instead of a much later price", () => {
+    const gap = makePriceAt(
+      new Map([
+        [
+          "SOL",
+          [
+            { t: 0, o: 100 },
+            { t: 3_600_000, o: 200 },
+          ],
+        ],
+      ]),
+    );
+    expect(gap("SOL", 0)).toBe(100);
+    expect(gap("SOL", 60_000)).toBeNull();
+    expect(gap("SOL", 3_540_000)).toBe(200);
+  });
+});
+
+describe("window boundary inventory", () => {
+  const f = (ts: number, side: "buy" | "sell", qty: number, price: number, positionAfter: number) =>
+    venueFill({
+      ts,
+      side,
+      baseQty: qty,
+      priceUsd: price,
+      positionAfter,
+      feeUsd: 0,
+      maker: false,
+      isLiquidation: false,
+      tradeId: `t${ts}`,
+    });
+  const run = (fills: ReturnType<typeof f>[]) =>
+    scoreOne(
+      "A",
+      {
+        fills: async () => ({ fills, complete: true, oldestTs: 1, pages: 1 }),
+        openCount: async () => 0,
+        priceAt: (_s, ts) => 100 + ((ts / 1000) % 7),
+      },
+      { fromMs: 0, toMs: 100_000, sims: 50, seed: 1, minTrades: 1 },
+    );
+  it("does not turn a close of pre-window inventory plus a new open into a trip", async () => {
+    // Newest first, as the API returns: sell closes a pre-window long, then a new long opens.
+    const r = await run([f(2000, "buy", 1, 100, 1), f(1000, "sell", 1, 110, 0)]);
+    expect(r).toMatchObject({
+      trips: 0,
+      boundaryExcluded: 1,
+      verdict: "not-enough-trades",
+      percentile: null,
+    });
+  });
+  it("keeps the opening remainder of a fill that flips pre-window inventory", () => {
+    const { fills, boundaryExcluded } = windowedCoreFills([
+      f(2000, "buy", 1, 100, 0),
+      f(1000, "sell", 2, 110, -1),
+    ]);
+    expect(boundaryExcluded).toBe(1);
+    expect(fills.map((x) => [x.side, x.baseQty])).toEqual([
+      ["sell", 1],
+      ["buy", 1],
+    ]);
+  });
+  it("drops fills inside pre-window inventory that never goes flat", () => {
+    expect(windowedCoreFills([f(1000, "buy", 1, 100, 3)])).toEqual({ fills: [], boundaryExcluded: 0 });
+  });
+  it("leaves a flat start unchanged", async () => {
+    const r = await run([f(2000, "sell", 1, 110, 0), f(1000, "buy", 1, 100, 1)]);
+    expect(r).toMatchObject({ trips: 1, boundaryExcluded: 0, netPnlUsd: 10 });
   });
 });
 
@@ -170,6 +249,7 @@ describe("control fee", () => {
         maker: true,
         isLiquidation: false,
         tradeId: `b${i}`,
+        positionAfter: 1,
       }),
       venueFill({
         ts: 2000 + i * 2000,
@@ -180,6 +260,7 @@ describe("control fee", () => {
         maker: true,
         isLiquidation: false,
         tradeId: `s${i}`,
+        positionAfter: 0,
       }),
     ]).flat(),
     ...Array.from({ length: 5 }, (_, i) =>
@@ -193,6 +274,7 @@ describe("control fee", () => {
         maker: false,
         isLiquidation: false,
         tradeId: `x${i}`,
+        positionAfter: 0.01 * (i + 1),
       }),
     ),
   ];

@@ -48,6 +48,8 @@ export interface Row {
   authority: string;
   trips: number;
   eligibleTrips: number;
+  /** Trips that closed inventory opened before the window (unknown entry): not scored. */
+  boundaryExcluded: number;
   netPnlUsd: number;
   winRate: number | null;
   percentile: number | null;
@@ -134,7 +136,58 @@ export function sortRows(rows: readonly Row[]): Row[] {
 
 export const shortAuthority = (a: string) => (a.length > 12 ? `${a.slice(0, 4)}…${a.slice(-4)}` : a);
 
-/** priceAt = open of the first 1-minute candle starting at or after ts; null when none. */
+const QTY_EPS = 1e-9;
+const signedQty = (f: VenueFill) => (f.side === "buy" ? f.baseQty : -f.baseQty);
+
+/**
+ * Venue fills -> core fills that start from a verified flat position, per symbol.
+ * The window only has fills from fromMs on, so inventory held before the first in-window fill
+ * (positionAfter − signed qty != 0) is unknown: fills are dropped until the position is flat
+ * again, and the trip that closed the pre-window inventory is counted in `boundaryExcluded`.
+ * A fill that flips through zero keeps only its opening remainder (fee pro rata).
+ */
+export function windowedCoreFills(fills: readonly VenueFill[]): {
+  fills: CoreFill[];
+  boundaryExcluded: number;
+} {
+  // Input is newest first; reverse, then stable-sort ascending so equal-ts fills keep their order.
+  const sorted = [...fills].reverse().sort((a, b) => a.ts - b.ts);
+  const out: CoreFill[] = [];
+  const verified = new Set<string>();
+  const seen = new Set<string>();
+  let boundaryExcluded = 0;
+  for (const f of sorted) {
+    if (!seen.has(f.symbol)) {
+      seen.add(f.symbol);
+      const before = f.positionAfter - signedQty(f);
+      if (Math.abs(before) <= QTY_EPS * Math.max(1, f.baseQty)) verified.add(f.symbol);
+    }
+    if (verified.has(f.symbol)) {
+      out.push(toCoreFill(f));
+      continue;
+    }
+    // Still inside pre-window inventory: wait for the position to reach or cross zero.
+    const before = f.positionAfter - signedQty(f);
+    const tol = QTY_EPS * Math.max(1, f.baseQty);
+    const after = f.positionAfter;
+    const flat = Math.abs(after) <= tol;
+    const crossed = !flat && Math.sign(after) !== Math.sign(before);
+    if (!flat && !crossed) continue;
+    boundaryExcluded++;
+    verified.add(f.symbol);
+    if (crossed) {
+      const qty = Math.abs(after);
+      const c = toCoreFill(f);
+      out.push({ ...c, baseQty: qty, feeUsd: c.feeUsd * Math.min(1, qty / f.baseQty) });
+    }
+  }
+  return { fills: out, boundaryExcluded };
+}
+
+/**
+ * priceAt = open of the first 1-minute candle starting at or after ts, only if it starts within
+ * 60 s of ts; null otherwise (a gap must not borrow a much later price).
+ */
 export function makePriceAt(candles: Map<string, { t: number; o: number }[]>) {
   return (symbol: string, ts: number): number | null => {
     const bars = candles.get(symbol);
@@ -146,7 +199,8 @@ export function makePriceAt(candles: Map<string, { t: number; o: number }[]>) {
       if ((bars[mid] as { t: number }).t < ts) lo = mid + 1;
       else hi = mid;
     }
-    return lo < bars.length ? (bars[lo] as { o: number }).o : null;
+    const bar = bars[lo];
+    return bar && bar.t - ts <= 60_000 ? bar.o : null;
   };
 }
 
@@ -184,6 +238,7 @@ export async function scoreOne(
         authority,
         trips: 0,
         eligibleTrips: 0,
+        boundaryExcluded: 0,
         netPnlUsd: 0,
         winRate: null,
         percentile: null,
@@ -198,7 +253,8 @@ export async function scoreOne(
     }
     const { makerShare, takerFeeRate } = fillStats(venueFills);
     const controlFee = Math.max(takerFeeRate ?? 0, PHOENIX_TAKER_FEE);
-    const { trips, open } = buildRoundTrips(venueFills.map(toCoreFill));
+    const { fills: coreFills, boundaryExcluded } = windowedCoreFills(venueFills);
+    const { trips, open } = buildRoundTrips(coreFills);
     const s: SkillScore = scoreTrader({
       trips,
       priceAt: deps.priceAt,
@@ -219,6 +275,7 @@ export async function scoreOne(
       authority,
       trips: s.trips,
       eligibleTrips: s.eligibleTrips,
+      boundaryExcluded,
       netPnlUsd: s.allTripsNet,
       winRate: s.winRate,
       percentile: s.percentile,
@@ -235,6 +292,7 @@ export async function scoreOne(
       authority,
       trips: 0,
       eligibleTrips: 0,
+      boundaryExcluded: 0,
       netPnlUsd: 0,
       winRate: null,
       percentile: null,
