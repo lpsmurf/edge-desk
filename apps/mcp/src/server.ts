@@ -75,7 +75,7 @@ export function createServer(handlers: Handlers = createHandlers()): McpServer {
   server.registerTool(
     "ledger_summary",
     {
-      description: `Summary of the paper ledger (not available yet). ${UNTRUSTED}`,
+      description: `Report from the calibration and paper ledgers (available:false with the command to create it when no ledger exists yet). ${UNTRUSTED}`,
       inputSchema: {},
     },
     () => run(() => handlers.ledgerSummary()),

@@ -1,5 +1,16 @@
 // Records quotes, fair values and outcomes into the paper ledger.
 export const PACKAGE = "@edge-desk/recorder";
+export type { LeaderboardFile, Row as LeaderboardRow } from "./leaderboard.js";
+export {
+  CALIBRATE_COMMAND,
+  calibrationLedgerPath,
+  DATA_DIR,
+  LEADERBOARD_COMMAND,
+  leaderboardPath,
+  paperLedgerPath,
+  REPO_ROOT,
+} from "./paths.js";
+export { formatReport } from "./report.js";
 export {
   type Coverage,
   DEFAULT_DEADLINE_MS,
@@ -14,3 +25,4 @@ export {
   type SourceError,
   SUPPORTED_SERIES,
 } from "./run-scan.js";
+export { readLedgerText } from "./store.js";

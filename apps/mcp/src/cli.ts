@@ -8,8 +8,8 @@ const USAGE = `usage: edge <command> [--json]
   ideas [--min-edge 0.02]   ranked ideas
   explain <id>              inputs and fees for one idea
   ticket <id>               prepare a ticket (never signs)
-  calibration               paper-ledger calibration (not available yet)
-exit codes: 0 ok, 1 error or refused, 2 usage, 3 unavailable (feature not built yet)`;
+  calibration               ledger report: calibration, paper entries, basis
+exit codes: 0 ok, 1 error or refused, 2 usage, 3 unavailable (e.g. no ledger yet)`;
 
 async function main(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
@@ -65,8 +65,10 @@ async function main(argv: string[]): Promise<number> {
     }
     case "calibration": {
       const r = await h.ledgerSummary();
-      out(r, () => console.log(`not available: ${r.reason}`));
-      return 3;
+      out(r, () =>
+        console.log(r.available ? r.report : `not available: ${r.reason}\ncreate it with: ${r.command}`),
+      );
+      return r.available ? 0 : 3;
     }
     default:
       console.error(`unknown command "${cmd}"\n${USAGE}`);

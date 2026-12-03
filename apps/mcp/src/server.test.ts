@@ -25,7 +25,12 @@ const source = async () =>
 
 async function connect(src: typeof source) {
   const [a, b] = InMemoryTransport.createLinkedPair();
-  await createServer(createHandlers(src)).connect(a);
+  await createServer(
+    createHandlers(src, () => ({
+      calibration: "/nonexistent/calibration.jsonl",
+      paper: "/nonexistent/ledger.jsonl",
+    })),
+  ).connect(a);
   const client = new Client({ name: "test", version: "0" });
   await client.connect(b);
   return client;

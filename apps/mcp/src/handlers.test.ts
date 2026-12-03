@@ -1,5 +1,8 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Idea } from "@edge-desk/core";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createHandlers, isSolanaAddress } from "./handlers.js";
 
 const idea = (over: Partial<Idea>): Idea =>
@@ -74,8 +77,60 @@ describe("handlers", () => {
     expect(await h.prepareTicket({ id: "A", phoenix: p })).toMatchObject({ status: "refused" });
   });
 
-  it("ledgerSummary is a stub", async () => {
-    expect((await createHandlers(env("live")).ledgerSummary()).available).toBe(false);
+  describe("ledgerSummary", () => {
+    const point = (id: string, pYes: number, outcomeUp: boolean) => ({
+      v: 1,
+      type: "calibration-point",
+      ts: "2026-12-02T00:00:00.000Z",
+      source: "phoenix",
+      id,
+      asset: "BTC",
+      lengthMin: 15,
+      windowStart: "2026-12-02T00:00:00.000Z",
+      windowClose: "2026-12-02T00:15:00.000Z",
+      evaluatedAt: "2026-12-02T00:10:00.000Z",
+      pYes,
+      S: 100,
+      K: 100,
+      sigma: 0.5,
+      tauSec: 300,
+      outcomeUp,
+    });
+    let dir: string;
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), "edge-ledger-"));
+    });
+    afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+    it("is unavailable with the create command when the ledger is missing", async () => {
+      const h = createHandlers(env("live"), () => ({
+        calibration: join(dir, "calibration.jsonl"),
+        paper: join(dir, "ledger.jsonl"),
+      }));
+      const r = await h.ledgerSummary();
+      expect(r.available).toBe(false);
+      if (!r.available) {
+        expect(r.reason).toContain("calibration.jsonl");
+        expect(r.command).toBe("pnpm --filter @edge-desk/recorder calibrate");
+      }
+    });
+
+    it("reports from the ledger file, skipping unreadable lines", async () => {
+      const cal = join(dir, "calibration.jsonl");
+      writeFileSync(
+        cal,
+        `${[point("a", 0.8, true), point("b", 0.3, false)].map((e) => JSON.stringify(e)).join("\n")}\nnot json\n`,
+      );
+      const h = createHandlers(env("live"), () => ({ calibration: cal, paper: join(dir, "none.jsonl") }));
+      const r = await h.ledgerSummary();
+      expect(r.available).toBe(true);
+      if (r.available) {
+        expect(r.summary.calibration.n).toBe(2);
+        expect(r.skippedLines).toBe(1);
+        expect(r.sources).toEqual([cal]);
+        expect(r.report).toContain("Calibration (2 backtest points)");
+      }
+    });
   });
 });
 

@@ -3,6 +3,7 @@ import { useState } from "react";
 import useSWR from "swr";
 import type { IdeasResponse } from "@/lib/types";
 import { useNow } from "@/lib/use-now";
+import { CopyTradersTab } from "./copy-traders-tab";
 import { IdeaDrawer } from "./idea-drawer";
 import { LedgerTab } from "./ledger-tab";
 import { ScannerTable } from "./scanner-table";
@@ -93,18 +94,7 @@ export function Terminal() {
             {data && <ScannerTable ideas={data.ideas} now={now} selected={selected} onSelect={setSelected} />}
           </>
         )}
-        {tab === "Copy traders" && (
-          <div className="space-y-3 rounded border border-line bg-panel p-4 text-dim">
-            <p>Copy-trader leaderboard — coming (spec 008).</p>
-            <button
-              type="button"
-              onClick={() => setTicket({ kind: "copy-trade" })}
-              className="rounded border border-line px-2.5 py-1 text-xs hover:text-ink"
-            >
-              Copy a trade (preview)
-            </button>
-          </div>
-        )}
+        {tab === "Copy traders" && <CopyTradersTab onPreview={() => setTicket({ kind: "copy-trade" })} />}
         {tab === "Ledger" && <LedgerTab />}
       </section>
 

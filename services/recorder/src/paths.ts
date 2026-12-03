@@ -1,0 +1,23 @@
+// Canonical on-disk locations, resolved from this package's location (never from cwd), so the recorder
+// CLIs, the MCP server, the `edge` CLI and the web app all read and write the same files.
+// src/ (tsx) and dist/ (built) are both one level below the package root: services/recorder/{src,dist}.
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+/** Repository root (three levels above src/ or dist/). */
+export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+/** Gitignored data directory at the repo root. */
+export const DATA_DIR = resolve(REPO_ROOT, "data");
+
+/** Calibration backtest ledger. CALIBRATION_LEDGER overrides it. */
+export const calibrationLedgerPath = (env: NodeJS.ProcessEnv = process.env): string =>
+  env.CALIBRATION_LEDGER || resolve(DATA_DIR, "calibration.jsonl");
+/** Paper ledger written by `record`. */
+export const paperLedgerPath = (): string => resolve(DATA_DIR, "ledger.jsonl");
+/** Copy-trader leaderboard output of `leaderboard --out`. */
+export const leaderboardPath = (): string => resolve(DATA_DIR, "leaderboard.json");
+/** Discovered-trader cache of `leaderboard`. */
+export const tradersCachePath = (): string => resolve(DATA_DIR, "traders.json");
+
+export const CALIBRATE_COMMAND = "pnpm --filter @edge-desk/recorder calibrate";
+export const LEADERBOARD_COMMAND = "pnpm --filter @edge-desk/recorder leaderboard";

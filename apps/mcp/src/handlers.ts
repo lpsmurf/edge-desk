@@ -1,6 +1,16 @@
 // Tool handlers shared by the MCP server and the `edge` CLI. Read-only: nothing here signs or submits.
-import type { DataMode, Idea } from "@edge-desk/core";
-import { type Coverage, type Envelope, runScan, type SourceError } from "@edge-desk/recorder";
+import { type DataMode, type Idea, type LedgerSummary, parseLedger, summarizeLedger } from "@edge-desk/core";
+import {
+  CALIBRATE_COMMAND,
+  type Coverage,
+  calibrationLedgerPath,
+  type Envelope,
+  formatReport,
+  paperLedgerPath,
+  readLedgerText,
+  runScan,
+  type SourceError,
+} from "@edge-desk/recorder";
 
 /** Where ideas come from; injected so tests need no network. */
 export type ScanSource = () => Promise<Envelope>;
@@ -63,10 +73,32 @@ export type PrepareTicketResult =
   | { status: "unavailable"; reason: string }
   | { status: "refused"; reason: string; dataMode?: DataMode };
 
-export interface LedgerSummaryResult {
-  available: false;
-  reason: string;
+/** Ledger files the summary reads; injected so tests need no real data dir. */
+export interface LedgerPaths {
+  /** Calibration backtest points (required: without it there is nothing to summarize). */
+  calibration: string;
+  /** Paper entries written by `record` (optional). */
+  paper: string;
 }
+
+export const defaultLedgerPaths = (): LedgerPaths => ({
+  calibration: calibrationLedgerPath(),
+  paper: paperLedgerPath(),
+});
+
+export type LedgerSummaryResult =
+  | {
+      available: true;
+      generatedAt: string;
+      /** Ledger files the numbers were computed from. */
+      sources: string[];
+      /** Unreadable lines skipped while parsing (files are never modified). */
+      skippedLines: number;
+      summary: LedgerSummary;
+      /** The same text `pnpm --filter @edge-desk/recorder report` prints. */
+      report: string;
+    }
+  | { available: false; reason: string; command: string };
 
 export interface Handlers {
   listIdeas(input?: ListIdeasInput): Promise<ListIdeasResult>;
@@ -77,7 +109,10 @@ export interface Handlers {
 
 const ORDER_BUILDER_PENDING = "order builder lands in spec 003";
 
-export function createHandlers(source: ScanSource = defaultSource): Handlers {
+export function createHandlers(
+  source: ScanSource = defaultSource,
+  ledgerPaths: () => LedgerPaths = defaultLedgerPaths,
+): Handlers {
   const find = async (id: string) => {
     const env = await source();
     const idea = env.ideas.find((i) => i.id === id);
@@ -135,7 +170,27 @@ export function createHandlers(source: ScanSource = defaultSource): Handlers {
     },
 
     async ledgerSummary() {
-      return { available: false, reason: "paper ledger lands in a later spec" };
+      const paths = ledgerPaths();
+      const calibration = await readLedgerText(paths.calibration);
+      if (calibration === "") {
+        return {
+          available: false,
+          reason: `no calibration ledger at ${paths.calibration} (missing or empty); no performance claim without ledger entries`,
+          command: CALIBRATE_COMMAND,
+        };
+      }
+      const paper = await readLedgerText(paths.paper);
+      const sources = paper === "" ? [paths.calibration] : [paths.calibration, paths.paper];
+      const { events, skipped } = parseLedger(paper === "" ? calibration : `${calibration}\n${paper}`);
+      const summary = summarizeLedger(events);
+      return {
+        available: true,
+        generatedAt: new Date().toISOString(),
+        sources,
+        skippedLines: skipped.length,
+        summary,
+        report: formatReport(summary, skipped.length, sources.join(" + ")),
+      };
     },
   };
 }

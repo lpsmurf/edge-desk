@@ -412,7 +412,8 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
 
         {source.kind === "copy-trade" && (
           <p className="mt-3 text-dim">
-            Copying a trader&apos;s position needs the leaderboard (spec 008). Use a manual order meanwhile.
+            Copying a trader is manual: pick a market and side yourself. Nothing is copied or placed
+            automatically.
           </p>
         )}
 

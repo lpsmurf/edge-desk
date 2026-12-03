@@ -1,5 +1,6 @@
 // CLI: copy-trader leaderboard (spec 008). Active Phoenix traders -> round trips -> skill score.
 // Run: pnpm --filter @edge-desk/recorder leaderboard [--days 14] [--min-trades 15] [--sims 1000] [--json]
+//        [--out <path>] (default <repo>/data/leaderboard.json; the web app reads this file)
 // Read-only, public data only. No keys other than an optional SOLANA_RPC_URL (never printed in full).
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -22,6 +23,7 @@ import {
   PUBLIC_RPC_URL,
   type Fill as VenueFill,
 } from "@edge-desk/venue-phoenix";
+import { leaderboardPath, tradersCachePath } from "./paths.js";
 
 export const CAVEAT = "direction held fixed; tests entry timing, not market direction";
 const FILL_PAGE = 100;
@@ -61,6 +63,24 @@ export interface Row {
   /** Taker fee (bps) the random-entry control was charged: max(measured median, published rate). */
   controlFeeBps: number;
   error?: string;
+}
+
+/** The JSON written by `--out` / `--json` and served by the web app's /api/leaderboard. */
+export interface LeaderboardFile {
+  generatedAt: string;
+  parameters: { days: number; minTrades: number; sims: number; seed: number; maxTraders: number };
+  period: { from: string; to: string; days: number };
+  discovered: number;
+  /** Maker-heavy traders: listed but not ranked (a random-taker control is unfair to them). */
+  marketMakers: Row[];
+  historyTooLong: string[];
+  scored: number;
+  rpcHost: string | null;
+  sims: number;
+  seed: number;
+  minTrades: number;
+  caveat: string;
+  rows: Row[];
 }
 
 export const MAKER_HEAVY_SHARE = 0.5;
@@ -295,7 +315,8 @@ async function main(): Promise<void> {
       seed: { type: "string", default: "1" },
       "max-traders": { type: "string", default: "50" },
       authorities: { type: "string" },
-      cache: { type: "string", default: "data/traders.json" },
+      cache: { type: "string", default: tradersCachePath() },
+      out: { type: "string", default: leaderboardPath() },
       json: { type: "boolean", default: false },
     },
   });
@@ -413,6 +434,8 @@ async function main(): Promise<void> {
   const tooLong = rows.filter((r) => r.verdict === "history-too-long");
 
   const header = {
+    generatedAt: new Date(toMs).toISOString(),
+    parameters: { days, minTrades, sims, seed, maxTraders },
     period: { from: new Date(fromMs).toISOString(), to: new Date(toMs).toISOString(), days },
     discovered,
     marketMakers: makers,
@@ -424,8 +447,13 @@ async function main(): Promise<void> {
     minTrades,
     caveat: CAVEAT,
   };
+  const file: LeaderboardFile = { ...header, rows: sorted };
+  const outPath = values.out as string;
+  mkdirSync(dirname(outPath), { recursive: true });
+  writeFileSync(outPath, `${JSON.stringify(file, null, 2)}\n`);
+  log(`wrote ${outPath}`);
   if (values.json) {
-    console.log(JSON.stringify({ ...header, rows: sorted }, null, 2));
+    console.log(JSON.stringify(file, null, 2));
     return;
   }
   console.log(`# period ${header.period.from} .. ${header.period.to} (${days}d)`);

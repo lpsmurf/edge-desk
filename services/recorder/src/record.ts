@@ -1,5 +1,5 @@
 // Live paper-record loop: scan every few seconds, open paper entries, close them on resolution.
-// Run: pnpm --filter @edge-desk/recorder record --protocol-fee <cash/contract> [--ledger data/ledger.jsonl]
+// Run: pnpm --filter @edge-desk/recorder record --protocol-fee <cash/contract> [--ledger <path>]
 //        [--interval 5] [--iterations N] [--fixtures] [--series WXBTC60M,...]
 // Live mode needs WORLD_API_KEY and a protocol fee confirmed from a live World /order quote
 // (--protocol-fee or env WORLD_PROTOCOL_FEE). --fixtures uses hand-built World data: no entries, no basis.
@@ -22,6 +22,7 @@ import {
 } from "@edge-desk/core";
 import { createPhoenixReader } from "@edge-desk/venue-phoenix";
 import { createWorldClient } from "@edge-desk/venue-world";
+import { paperLedgerPath } from "./paths.js";
 import { runScan, type ScanResult } from "./record-scan.js";
 import { SUPPORTED_SERIES } from "./run-scan.js";
 import { type LedgerWriter, openLedgerWriter, readLedgerText } from "./store.js";
@@ -210,7 +211,7 @@ export function parseProtocolFee(raw: string | undefined): number | string {
 async function main(): Promise<void> {
   const { values } = parseArgs({
     options: {
-      ledger: { type: "string", default: "data/ledger.jsonl" },
+      ledger: { type: "string", default: paperLedgerPath() },
       interval: { type: "string", default: "5" },
       iterations: { type: "string" },
       fixtures: { type: "boolean", default: false },
