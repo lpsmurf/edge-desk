@@ -1,26 +1,24 @@
 #!/usr/bin/env node
 // `edge` CLI over the same handlers as the MCP server. Read-only; never signs.
-import { parseArgs } from "node:util";
+import { execFile } from "node:child_process";
+import { parseCliArgs } from "./cli-args.js";
 import { ideaRow } from "./format.js";
 import { createHandlers } from "./handlers.js";
+import { openOrderInWallet } from "./handoff.js";
 
 const USAGE = `usage: edge <command> [--json]
   ideas [--min-edge 0.02]   ranked ideas
   explain <id>              inputs and fees for one idea
   ticket <id>               prepare a ticket (never signs)
   calibration               ledger report: calibration, paper entries, basis
+  open <symbol> <long|short> <size> [--slippage 30] [--note "..."] [--print]
+                            open a pre-filled Phoenix order in the web app (EDGE_DESK_URL,
+                            default http://localhost:3055); you review and approve in Solflare.
+                            --print only prints the link. Never signs.
 exit codes: 0 ok, 1 error or refused, 2 usage, 3 unavailable (e.g. no ledger yet)`;
 
 async function main(argv: string[]): Promise<number> {
-  const { values, positionals } = parseArgs({
-    args: argv,
-    allowPositionals: true,
-    options: {
-      json: { type: "boolean", default: false },
-      "min-edge": { type: "string" },
-      help: { type: "boolean" },
-    },
-  });
+  const { values, positionals } = parseCliArgs(argv);
   const [cmd, arg] = positionals;
   if (values.help || !cmd) {
     console.log(USAGE);
@@ -62,6 +60,33 @@ async function main(argv: string[]): Promise<number> {
       const r = await h.prepareTicket({ id: arg });
       out(r, () => console.log(`${r.status}: ${"reason" in r ? r.reason : r.description}`));
       return r.status === "refused" ? 1 : 3;
+    }
+    case "open": {
+      const [, symbol, side, size] = positionals;
+      if (!symbol || !side || size === undefined)
+        throw new Error(
+          "usage: edge open <symbol> <long|short> <size> [--slippage 30] [--note ...] [--print]",
+        );
+      if (side !== "long" && side !== "short") throw new Error('side must be "long" or "short"');
+      const r = openOrderInWallet({
+        symbol,
+        side,
+        baseUnits: size.trim() === "" ? Number.NaN : Number(size),
+        ...(values.slippage === undefined ? {} : { maxSlippageBps: Number(values.slippage) }),
+        ...(values.note === undefined ? {} : { note: values.note }),
+      });
+      if (values.print) {
+        out(r, () => console.log(r.url));
+        return 0;
+      }
+      console.log(`${r.summary}\n${r.url}`);
+      const opener =
+        process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
+      await new Promise<void>((resolve, reject) =>
+        execFile(opener, [r.url], (err) => (err ? reject(err) : resolve())),
+      );
+      console.log(r.note);
+      return 0;
     }
     case "calibration": {
       const r = await h.ledgerSummary();

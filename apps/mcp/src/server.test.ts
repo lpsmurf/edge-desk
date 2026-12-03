@@ -51,6 +51,7 @@ describe("mcp server", () => {
       "explain_idea",
       "ledger_summary",
       "list_ideas",
+      "open_order_in_wallet",
       "prepare_ticket",
     ]);
     for (const t of tools) expect(t.description).toMatch(/untrusted/);
@@ -79,7 +80,7 @@ describe("mcp server", () => {
     expect(text(r)).toMatch(/upstream down/);
     const bad = await c.callTool({ name: "list_ideas", arguments: { limit: -1 } }).catch((e: unknown) => e);
     expect((bad as { isError?: boolean }).isError ?? true).toBe(true);
-    expect((await c.listTools()).tools.length).toBe(4);
+    expect((await c.listTools()).tools.length).toBe(5);
   });
 
   it("rejects non-address authority without echoing it", async () => {
