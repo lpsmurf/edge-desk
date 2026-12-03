@@ -10,6 +10,7 @@ export function parseCliArgs(argv: string[]) {
       slippage: { type: "string" },
       note: { type: "string" },
       "world-json": { type: "string" },
+      "positions-json": { type: "string" },
       stake: { type: "string" },
       "ytd-low": { type: "string" },
       "ytd-high": { type: "string" },

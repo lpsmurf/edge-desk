@@ -21,6 +21,11 @@ const USAGE = `usage: edge <command> [--json]
       [--ytd-low <usd> | --ytd-high <usd>] --ytd-source <text> --ytd-observed-at <iso8601 with Z/offset>
                             barrier (year low/high) markets: the year-to-date extreme and where it
                             came from; observed-at is required. Or ytdExtreme in the JSON.
+  book --positions-json <file|->
+                            BTC delta of a World book and a suggested Phoenix hedge. The JSON holds
+                            { wallet, positionsReadAt, positions, rawPositions?, ytdExtremes?,
+                            phoenixAuthority?, maxSlippageBps? } as for the world_book_exposure tool.
+                            Phoenix is read live. Nothing is built, signed or traded.
   open <symbol> <long|short> <size> [--slippage 30] [--note "..."] [--print]
                             open a pre-filled Phoenix order in the web app (EDGE_DESK_URL,
                             default http://localhost:3055); you review and approve in Solflare.
@@ -96,6 +101,40 @@ async function main(argv: string[]): Promise<number> {
           `# ${r.snapshotSource}; evaluation ${r.evaluationId} (input hash ${r.inputHash.slice(0, 16)})`,
         );
         for (const line of evaluationText(r.evaluation)) console.log(line);
+        for (const n of r.notes) console.log(`# ${n}`);
+      });
+      return r.ok ? 0 : 1;
+    }
+    case "book": {
+      const file = values["positions-json"];
+      if (!file) throw new Error("usage: edge book --positions-json <file|->");
+      const raw = JSON.parse(readFileSync(file === "-" ? 0 : file, "utf8")) as Record<string, unknown>;
+      const r = await h.worldBookExposure({
+        wallet: typeof raw.wallet === "string" ? raw.wallet : "",
+        positionsReadAt: typeof raw.positionsReadAt === "string" ? raw.positionsReadAt : "",
+        positions: raw.positions,
+        ...(raw.rawPositions === undefined ? {} : { rawPositions: raw.rawPositions }),
+        ytdExtremes: raw.ytdExtremes as Parameters<typeof h.worldBookExposure>[0]["ytdExtremes"],
+        phoenixAuthority: typeof raw.phoenixAuthority === "string" ? raw.phoenixAuthority : undefined,
+        maxSlippageBps: typeof raw.maxSlippageBps === "number" ? raw.maxSlippageBps : undefined,
+      });
+      out(r, () => {
+        if (!r.ok) return console.log(`refused: ${r.reason}`);
+        console.log(`# wallet ${r.wallet.address}: ${r.wallet.confirm}`);
+        for (const l of r.lines) {
+          console.log(
+            `${l.id} ${l.side.toUpperCase()} x${l.contracts}: ${l.status} delta ${l.deltaBtc.toFixed(6)} BTC ($${l.deltaUsd.toFixed(2)})${l.reason ? ` - ${l.reason}` : ""}`,
+          );
+        }
+        console.log(
+          `net ${r.net.netDeltaBtc.toFixed(6)} BTC; hedgeable ${r.net.hedgeableDeltaBtc.toFixed(6)} BTC`,
+        );
+        console.log(
+          r.hedge.side === null
+            ? `hedge: ${r.hedge.reason}`
+            : `suggested hedge: ${r.hedge.side} ${r.hedge.baseUnits} BTC on Phoenix${r.hedge.reason ? ` (${r.hedge.reason})` : ""}`,
+        );
+        console.log(`# ${r.warning}`);
         for (const n of r.notes) console.log(`# ${n}`);
       });
       return r.ok ? 0 : 1;

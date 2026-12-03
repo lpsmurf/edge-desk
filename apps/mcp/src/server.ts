@@ -102,6 +102,42 @@ export function createServer(handlers: Handlers = createHandlers()): McpServer {
   );
 
   server.registerTool(
+    "world_book_exposure",
+    {
+      description: `BTC exposure of the user's World book and a suggested Phoenix BTC perp hedge. Flow: read world_positions for the user's wallet through World's MCP, map the held mints with world_filter_outcome_mints (it returns { markets: [market objects] }), and pass one entry per held mint: { market (the raw market object, unchanged), mint, side yes|no, contracts, source, readAt }. Optionally pass the raw world_positions output as rawPositions (only address, as_of and coverage are used; false or truncated coverage is refused). Barrier (year low/high) positions need ytdExtremes[ticker] like evaluate_world_market; without it they are "needs YTD extreme" and excluded from the hedge. Edge Desk reads Phoenix itself and returns each position's delta (USD per $1 BTC move = BTC-equivalent), the net delta, and the hedge = -net delta floored to the Phoenix lot (below one lot: no hedge needed), capped at the ticket notional limit. Positions within 10 min of close or inside the settlement window are flagged high-gamma and excluded; non-BTC positions are listed with no BTC exposure. Show the returned wallet address to the user to confirm it is theirs. The hedge is only a suggestion: prepareTicketArgs are the exact arguments for prepare_ticket (Phoenix leg), which the user still builds and signs in their wallet. A delta hedge does not remove binary jump risk at settlement. Nothing is built, signed or traded. ${UNTRUSTED}`,
+      inputSchema: {
+        wallet: z.string().max(64).describe("Wallet address the positions were read for"),
+        positionsReadAt: z.string().max(64).describe("ISO 8601 time you read world_positions"),
+        positions: z
+          .array(z.record(z.string(), z.unknown()))
+          .max(50)
+          .describe("One entry per held mint: { market, mint, side, contracts, source, readAt }"),
+        rawPositions: z.record(z.string(), z.unknown()).optional().describe("Raw world_positions output"),
+        ytdExtremes: z
+          .record(
+            z.string().max(64),
+            z.object({
+              kind: z.enum(["low", "high"]),
+              valueUsd: z.number().positive().max(1e9),
+              source: z.string().min(1).max(200),
+              observedAt: z.string().max(64),
+            }),
+          )
+          .optional()
+          .describe("Barrier markets: YTD low/high per ticker, with source and ISO observation time"),
+        phoenixAuthority: z
+          .string()
+          .max(64)
+          .refine(isSolanaAddress, "phoenixAuthority must be a Solana public key (base58, 32 bytes)")
+          .optional()
+          .describe("Public key of the wallet that would sign the Phoenix hedge. Never a private key."),
+        maxSlippageBps: z.number().int().min(1).max(5000).optional(),
+      },
+    },
+    (args) => run(() => handlers.worldBookExposure(args)),
+  );
+
+  server.registerTool(
     "list_ideas",
     {
       description: `List ranked mispricing ideas (net edge after fees, reasons, input ages). Result carries dataMode ("fixture" = hand-made World data, not tradable) and generatedAt. ${UNTRUSTED}`,
