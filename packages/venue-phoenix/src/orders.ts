@@ -4,6 +4,7 @@ import {
   createPhoenixClient,
   flight,
   type InstructionsWithAccountsAndData,
+  PHOENIX_PROGRAM_ADDRESS,
   type PhoenixClient,
   type Symbol as PhoenixSymbol,
   Side,
@@ -103,6 +104,8 @@ export interface PhoenixOrderOptions {
  */
 export const DEFAULT_COMPUTE_UNIT_LIMIT = 800_000;
 export const COMPUTE_BUDGET_PROGRAM_ID = "ComputeBudget111111111111111111111111111111";
+/** Phoenix perps program on mainnet (from the SDK). Orders must call exactly this program. */
+export const PHOENIX_PROGRAM_ID: string = PHOENIX_PROGRAM_ADDRESS;
 
 /** ComputeBudget SetComputeUnitLimit: discriminator 2, then u32 little-endian units. No accounts. */
 export function computeUnitLimitIx(units: number): InstructionsWithAccountsAndData {
