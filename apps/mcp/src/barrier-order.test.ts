@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { CandleBridge, PhoenixReference } from "@edge-desk/core";
+import { bridgeExtremes, type PhoenixReference } from "@edge-desk/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createHandlers, type ReferenceSource } from "./handlers.js";
 
@@ -28,25 +28,26 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 function make() {
   const clock = { now: NOW_MS };
-  /** What the fake Phoenix bridge reports: its low, and whether it covers the gap. */
-  const phoenix = { low: 50_000, complete: true };
+  /**
+   * Fake Phoenix 1m candles over the bridge gap, folded by the real core bridgeExtremes: every minute
+   * at `low`, one minute missing when !complete, none at all when `none`.
+   */
+  const phoenix = { low: 50_000, complete: true, none: false };
   const calls: { longVol?: boolean; bridgeFromMs?: number }[] = [];
   const ref: ReferenceSource = async (_asset, nowMs, opts) => {
     calls.push({ ...(opts ?? {}) });
-    const bridge: CandleBridge | undefined =
-      opts?.bridgeFromMs === undefined
-        ? undefined
-        : {
-            fromMs: opts.bridgeFromMs,
-            toMs: nowMs,
-            coveredToMs: nowMs,
-            complete: phoenix.complete,
-            ...(phoenix.complete ? {} : { reason: "hole in the candles" }),
-            low: phoenix.low,
-            high: 53_000,
-            bars: 180,
-            source: "fake Phoenix 1m",
-          };
+    let bridge: ReturnType<typeof bridgeExtremes> | undefined;
+    if (opts?.bridgeFromMs !== undefined) {
+      const M = 60_000;
+      const candles: { t: number; l: number; h: number }[] = [];
+      if (!phoenix.none) {
+        for (let t = Math.floor(opts.bridgeFromMs / M) * M; t <= nowMs; t += M) {
+          candles.push({ t, l: phoenix.low, h: 53_000 });
+        }
+        if (!phoenix.complete && candles.length > 2) candles.splice(1, 1);
+      }
+      bridge = bridgeExtremes(candles, opts.bridgeFromMs, nowMs, "fake Phoenix 1m");
+    }
     return {
       spotUsd: 51_987,
       sigmaAnnual: 0.5,
@@ -171,6 +172,38 @@ describe("barrier market order flow (spec 013)", () => {
     if (!r2.ok) throw new Error(r2.reason);
     const p2 = await near.h.prepareWorldOrder({ evaluationId: r2.evaluationId });
     expect(p2.status === "refused" && p2.reason).toMatch(/within 1%/);
+  });
+
+  it("regression: zero candles over a 90 s gap withholds the stake; prepare and check refuse", async () => {
+    const short = () => ({ ...YTD, observedAt: new Date(NOW_MS - 90_000).toISOString() });
+    const m = make();
+    m.phoenix.none = true;
+    const r = await m.h.evaluateWorldMarket({
+      ...world(),
+      stakeUsd: 10,
+      bankrollUsd: 1000,
+      ytdExtreme: short(),
+    });
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.evaluation.suggestedStakeUsd).toBe(0);
+    expect(r.evaluation.stakeWithheld?.[0]).toContain("unobserved");
+    const p = await m.h.prepareWorldOrder({ evaluationId: r.evaluationId });
+    expect(p.status === "refused" && p.reason).toMatch(/stake withheld/);
+
+    // a ticket prepared while the candles were there is refused once they vanish at check time
+    const ok = make();
+    const r2 = await ok.h.evaluateWorldMarket({
+      ...world(),
+      stakeUsd: 10,
+      bankrollUsd: 1000,
+      ytdExtreme: short(),
+    });
+    if (!r2.ok) throw new Error(r2.reason);
+    const p2 = await ok.h.prepareWorldOrder({ evaluationId: r2.evaluationId });
+    if (p2.status !== "prepared") throw new Error(p2.reason);
+    ok.phoenix.none = true;
+    const c = await ok.h.checkWorldOrder({ ticketId: p2.ticket.id, ...freshWorld(ok.clock.now) });
+    expect(c.status === "refused" && c.reason).toMatch(/stake withheld.*unobserved/);
   });
 
   it("prepare refuses a barrier evaluation without a YTD extreme", async () => {

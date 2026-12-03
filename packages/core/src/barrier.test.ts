@@ -340,33 +340,52 @@ describe("bridgeExtremes", () => {
   const bars = (n: number, f: (i: number) => [number, number] = () => [100, 101]) =>
     Array.from({ length: n }, (_, i) => ({ t: t0 + i * M, l: f(i)[0], h: f(i)[1] }));
 
-  it("folds lows and highs over a gap-free range", () => {
+  it("folds lows and highs from the YTD minute through the forming minute", () => {
+    // gap 00:00:10 → 00:59:30: minutes 00:00 … 00:59, 60 candles, the last one forming
     const b = bridgeExtremes(
       bars(60, (i) => (i === 30 ? [90, 102] : [100, 101])),
       t0 + 10_000,
-      t0 + 60 * M,
+      t0 + 59 * M + 30_000,
       "x",
     );
-    expect(b).toMatchObject({ complete: true, low: 90, high: 102, bars: 60, coveredToMs: t0 + 60 * M });
+    expect(b).toMatchObject({
+      complete: true,
+      low: 90,
+      high: 102,
+      bars: 60,
+      coveredToMs: t0 + 59 * M + 30_000,
+    });
   });
-  it("incomplete on a hole, a late start or an early end, but keeps the extremes seen", () => {
-    const holed = bars(60, (i) => (i === 5 ? [80, 101] : [100, 101])).filter((_, i) => i !== 30);
+  it("regression: zero candles over a 90 s gap is unobserved, never complete", () => {
+    const b = bridgeExtremes([], t0 + 10_000, t0 + 100_000, "x");
+    expect(b.complete).toBe(false);
+    expect(b.reason).toContain("unobserved");
+    expect(bridgeExtremes([], t0, t0, "x").complete).toBe(false);
+  });
+  it("no end slack: a missing forming-minute candle leaves the tail unobserved", () => {
+    const b = bridgeExtremes(bars(59), t0, t0 + 59 * M + 5_000, "x");
+    expect(b.complete).toBe(false);
+    expect(b.reason).toContain("current minute");
+    expect(b.coveredToMs).toBe(t0 + 59 * M);
+  });
+  it("incomplete on a hole or a late start, but keeps the extremes seen", () => {
+    const holed = bars(61, (i) => (i === 5 ? [80, 101] : [100, 101])).filter((_, i) => i !== 30);
     const h = bridgeExtremes(holed, t0, t0 + 60 * M, "x");
     expect(h.complete).toBe(false);
     expect(h.reason).toContain("hole");
     expect(h.low).toBe(80);
-    expect(bridgeExtremes(bars(60), t0 - M, t0 + 60 * M, "x").reason).toContain("after the YTD reading");
-    expect(bridgeExtremes(bars(50), t0, t0 + 60 * M, "x").reason).toContain("before the read time");
-    expect(bridgeExtremes([], t0, t0 + 60 * M, "x")).toMatchObject({ complete: false, low: null });
+    const late = bars(61).slice(1);
+    expect(bridgeExtremes(late, t0 + 30_000, t0 + 60 * M, "x").reason).toContain("minute of the YTD reading");
   });
   it("ignores candles outside the gap and rejects invalid ones", () => {
     const b = bridgeExtremes(
       bars(120, (i) => (i < 30 ? [50, 101] : [100, 101])),
       t0 + 30 * M,
-      t0 + 120 * M,
+      t0 + 119 * M,
       "x",
     );
-    expect(b.low).toBe(100);
-    expect(bridgeExtremes([{ t: t0, l: 0, h: 1 }], t0, t0 + M, "x").complete).toBe(false);
+    expect(b).toMatchObject({ complete: true, low: 100 });
+    expect(bridgeExtremes([{ t: t0, l: 0, h: 1 }], t0, t0 + 1000, "x").complete).toBe(false);
+    expect(bridgeExtremes(bars(1), t0 + 1000, t0, "x").reason).toBe("invalid bridge range");
   });
 });

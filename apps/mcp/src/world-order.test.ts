@@ -525,3 +525,48 @@ describe("prepare revalidates the Phoenix reference age", () => {
     if (p.status === "refused") expect(p.reason).toMatch(/Phoenix reference \d+ ms old/);
   });
 });
+
+describe("check_world_order pricing method (Codex re-review)", () => {
+  it("refuses when the open-minute basis applied at prepare is gone at check", async () => {
+    // World open 54578.34959630552, Phoenix open-minute 54654.34959630552 (+76), spot 54300, vol 0.6.
+    const clock = { now: NOW_MS };
+    const phx: { openRefUsd?: number } = { openRefUsd: 54654.34959630552 };
+    const ref: ReferenceSource = async () =>
+      ({
+        spotUsd: 54300,
+        sigmaAnnual: 0.6,
+        readAtMs: clock.now - 1000,
+        source: "fake Phoenix",
+        ...(phx.openRefUsd === undefined ? {} : { openRefUsd: phx.openRefUsd }),
+      }) as PhoenixReference;
+    const h = createHandlers(
+      async () => {
+        throw new Error("no scan");
+      },
+      () => ({ calibration: join(dir, "calibration.jsonl"), paper: join(dir, "ledger.jsonl") }),
+      undefined,
+      undefined,
+      ref,
+      () => clock.now,
+      FEE_ENV,
+    );
+    const r = await h.evaluateWorldMarket({ ...world(clock.now - 1000), stakeUsd: 10 });
+    if (!r.ok) throw new Error(r.reason);
+    const f = r.evaluation.fair;
+    if (f?.method !== "updown-lognormal-twap") throw new Error("expected up/down fair");
+    expect(f.basis?.usd).toBeCloseTo(76, 6);
+    const p = await h.prepareWorldOrder({ evaluationId: r.evaluationId });
+    if (p.status !== "prepared") throw new Error(p.reason);
+    expect(p.ticket.side).toBe("no");
+
+    // same inputs: still valid
+    clock.now += 1000;
+    const ok = await h.checkWorldOrder({ ticketId: p.ticket.id, ...world(clock.now - 500) });
+    expect(ok.status).toBe("valid");
+
+    // open-minute reference disappears: the re-check would price on raw spot → refuse
+    delete phx.openRefUsd;
+    const c = await h.checkWorldOrder({ ticketId: p.ticket.id, ...world(clock.now - 500) });
+    expect(c.status === "refused" && c.reason).toMatch(/pricing method changed/);
+  });
+});

@@ -1,7 +1,7 @@
 // Evaluate one World market read through World's MCP against a Phoenix reference (spec 011 T004).
 // Pure: no I/O, no clock (the caller passes nowMs). Structural input so core never imports venue-world.
 
-import { BARRIER_MODEL_CONTINUOUS, BRIDGE_END_SLACK_MS, barrierTouch, type CandleBridge } from "./barrier.js";
+import { BARRIER_MODEL_CONTINUOUS, barrierTouch, type CandleBridge } from "./barrier.js";
 import { asksFor, type FillResult, walkBook, walkBookWhole } from "./depth.js";
 import { feeBreakdown } from "./fees.js";
 import { FRESHNESS_LIMITS_MS } from "./freshness.js";
@@ -29,6 +29,8 @@ export interface WorldEvalMarket {
   unsupportedReason?: string;
   status: string;
   openPriceUsd?: number;
+  /** true when World's open price matched its "Price to beat" subtitle (venue-world snapshot). */
+  openPriceVerified?: boolean;
   closeTimeSec: number;
   twapSeconds?: number;
   /** Unix seconds; a market is not actionable before it opens (its open price may be a placeholder). */
@@ -340,7 +342,8 @@ export function evaluateWorldMarket(
   const result = (verdict: EvaluationVerdict, reasons: string[], rest?: Partial<Evaluation>): Evaluation => ({
     ticker: m.ticker,
     verdict,
-    reasons,
+    // Every withheld-stake reason is stated, whatever the verdict.
+    reasons: [...reasons, ...withheld.map((w) => `stake withheld: ${w}`)],
     fair: null,
     sides: { yes: null, no: null },
     best: null,
@@ -454,6 +457,9 @@ export function evaluateWorldMarket(
       assumptions.push(
         "no open-minute Phoenix reference: spot not adjusted for the Phoenix − Chainlink basis",
       );
+      reasons.push("open price not cross-checked against Phoenix (open minute outside candle window)");
+      // Structured, so check_world_order's re-evaluation enforces it too.
+      if (m.openPriceVerified !== true) withheld.push("open price unverified");
     }
     const S = basis === null ? ref.spotUsd : basis.spotAdjustedUsd;
     const yes = fairYes({ S, K, tauSec, sigmaAnnual: ref.sigmaAnnual, twapSec }).pYes;
@@ -482,8 +488,12 @@ export function evaluateWorldMarket(
       withheld.push(`Phoenix 1m bridge since the YTD reading is incomplete: ${bridge.reason ?? "unknown"}`);
     } else if (bridge.fromMs > ytd.observedAtMs) {
       withheld.push("Phoenix 1m bridge starts after the YTD reading");
-    } else if (bridge.toMs < nowMs - BRIDGE_END_SLACK_MS) {
-      withheld.push(`Phoenix 1m bridge ends ${nowMs - bridge.toMs} ms before now`);
+    } else if (
+      !(bridge.toMs <= nowMs && Math.floor(nowMs / bridge.barMs) === Math.floor(bridge.toMs / bridge.barMs))
+    ) {
+      // The forming candle covers its minute only up to when it was read; once now is in a later minute
+      // that tail is unobserved.
+      withheld.push("Phoenix 1m bridge does not reach the current minute");
     }
     const bridged = bridge === undefined ? null : low ? bridge.low : bridge.high;
     if (bridged !== null) {
@@ -629,7 +639,6 @@ export function evaluateWorldMarket(
     reasons.push(`book fills $${bestSide.fill.filledUsd} of $${p.stakeUsd}; the rest is unfillable`);
   }
   if (withheld.length > 0) {
-    reasons.push(...withheld.map((w) => `stake withheld: ${w}`));
     return result(best === "yes" ? "edge-yes" : "edge-no", reasons, {
       fair,
       sides,

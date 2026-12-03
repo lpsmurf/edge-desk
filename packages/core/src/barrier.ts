@@ -184,9 +184,17 @@ export interface CandleBridge {
   /** Gap requested: from the YTD observation time to the read time (ms). */
   fromMs: number;
   toMs: number;
-  /** End of the last candle used, or null when none. */
+  /** Candle length (ms). */
+  barMs: number;
+  /**
+   * Observed up to: toMs when complete (the forming candle of the minute containing toMs was read at
+   * toMs), else the end of the last candle in the gap, or null when none.
+   */
   coveredToMs: number | null;
-  /** True only when gap-free candles cover [fromMs, toMs − endSlackMs]. */
+  /**
+   * True only when there is a candle for every minute from the one containing fromMs through the one
+   * containing toMs (the forming minute included), with no holes. Zero candles is never complete.
+   */
   complete: boolean;
   /** Why it is not complete. */
   reason?: string;
@@ -197,14 +205,16 @@ export interface CandleBridge {
   source: string;
 }
 
-/** The last candle may end this long before toMs (the still-forming minute plus fetch latency). */
-export const BRIDGE_END_SLACK_MS = 120_000;
-
 /**
- * Pure fold of candles over [fromMs, toMs]: lowest low, highest high, and whether the candles cover
- * the whole gap without holes (first starts at or before fromMs, consecutive starts exactly barMs
- * apart, last ends no earlier than toMs − endSlackMs). Forming candles count: their low/high so far is
- * real. Extremes are returned even when incomplete, so a partial bridge can still show a crossing.
+ * Pure fold of candles over [fromMs, toMs]: lowest low, highest high, and whether every minute of the
+ * gap was observed. Required: one candle per bar from the bar containing fromMs through the bar
+ * containing toMs, consecutive, no holes, no end slack; an interval with no candle is never observed,
+ * so zero candles is incomplete however short the gap.
+ *
+ * The forming (last) candle: Phoenix gives no last-update time for it, so it is treated as covering up
+ * to toMs, the time it was fetched. Its low/high so far are real trades; the caller must fetch at toMs
+ * and re-check that "now" is still inside that bar (evaluate does). Extremes are returned even when
+ * incomplete, so a partial bridge can still show a crossing.
  */
 export function bridgeExtremes(
   candles: readonly BridgeCandle[],
@@ -212,9 +222,8 @@ export function bridgeExtremes(
   toMs: number,
   source: string,
   barMs = 60_000,
-  endSlackMs = BRIDGE_END_SLACK_MS,
 ): CandleBridge {
-  const base = { fromMs, toMs, source };
+  const base = { fromMs, toMs, barMs, source };
   const fail = (reason: string, extra: Partial<CandleBridge> = {}): CandleBridge => ({
     ...base,
     coveredToMs: null,
@@ -225,9 +234,13 @@ export function bridgeExtremes(
     bars: 0,
     ...extra,
   });
-  if (!(Number.isFinite(fromMs) && Number.isFinite(toMs) && barMs > 0)) return fail("invalid bridge range");
+  if (!(Number.isFinite(fromMs) && Number.isFinite(toMs) && barMs > 0 && toMs >= fromMs)) {
+    return fail("invalid bridge range");
+  }
+  const firstBar = Math.floor(fromMs / barMs) * barMs;
+  const lastBar = Math.floor(toMs / barMs) * barMs;
   const used = candles
-    .filter((c) => c.t + barMs > fromMs && c.t <= toMs)
+    .filter((c) => c.t >= firstBar && c.t <= lastBar)
     .slice()
     .sort((a, b) => a.t - b.t);
   let low: number | null = null;
@@ -241,22 +254,25 @@ export function bridgeExtremes(
   }
   const first = used[0];
   const last = used[used.length - 1];
-  if (toMs - fromMs <= endSlackMs && used.length === 0) {
-    return { ...base, coveredToMs: null, complete: true, low: null, high: null, bars: 0 };
+  if (!first || !last) return fail("no candles in the gap: unobserved");
+  const partial = { low, high, bars: used.length, coveredToMs: Math.min(last.t + barMs, toMs) };
+  if (first.t !== firstBar) {
+    return fail(`no candle for the minute of the YTD reading (${new Date(firstBar).toISOString()})`, partial);
   }
-  if (!first || !last) return fail("no candles in the gap");
-  const partial = { low, high, bars: used.length, coveredToMs: last.t + barMs };
-  if (first.t > fromMs) return fail(`candles start ${first.t - fromMs} ms after the YTD reading`, partial);
   for (let i = 1; i < used.length; i++) {
     const d = (used[i] as BridgeCandle).t - (used[i - 1] as BridgeCandle).t;
-    if (d !== barMs)
+    if (d !== barMs) {
       return fail(
         `hole in the candles at ${new Date((used[i - 1] as BridgeCandle).t + barMs).toISOString()}`,
         partial,
       );
+    }
   }
-  if (last.t + barMs < toMs - endSlackMs) {
-    return fail(`candles end ${toMs - (last.t + barMs)} ms before the read time`, partial);
+  if (last.t !== lastBar) {
+    return fail(
+      `no candle for the current minute (${new Date(lastBar).toISOString()}): tail unobserved`,
+      partial,
+    );
   }
-  return { ...base, ...partial, complete: true };
+  return { ...base, ...partial, coveredToMs: toMs, complete: true };
 }

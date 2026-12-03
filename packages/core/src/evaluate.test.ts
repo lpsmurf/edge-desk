@@ -21,6 +21,7 @@ const market = (over: Partial<WorldEvalMarket> = {}): WorldEvalMarket => ({
   kind: "updown",
   status: "active",
   openPriceUsd: OPEN,
+  openPriceVerified: true,
   closeTimeSec: CLOSE,
   twapSeconds: 60,
   fractionalTrading: false,
@@ -514,6 +515,7 @@ describe("evaluateWorldMarket on a barrier market (spec 013)", () => {
     const bridge = {
       fromMs: observedAtMs,
       toMs: B_NOW - 1000,
+      barMs: 60_000,
       coveredToMs: B_NOW,
       complete,
       ...(complete ? {} : { reason: "hole in the candles at 2026-12-03T00:00:00.000Z" }),

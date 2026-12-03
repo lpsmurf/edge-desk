@@ -346,6 +346,7 @@ async function phoenixBridge(
   const incomplete = (reason: string): CandleBridge => ({
     fromMs,
     toMs: nowMs,
+    barMs: CANDLE_MS,
     coveredToMs: null,
     complete: false,
     reason,
@@ -362,6 +363,17 @@ async function phoenixBridge(
   } catch (err) {
     return incomplete(`Phoenix 1m candles unavailable: ${err instanceof Error ? err.message : String(err)}`);
   }
+}
+
+/**
+ * How an evaluation was priced, including whether the open-minute basis was applied. A ticket is only
+ * re-checked by the same method: e.g. basis at prepare but none at check (open reference gone) refuses.
+ */
+export function pricingMethod(ev: Evaluation): string {
+  const f = ev.fair;
+  if (f === null) return "none";
+  if (f.method === "barrier-touch") return `barrier-touch; ${f.model}`;
+  return `${f.method}; ${f.basis === null ? "no basis" : `basis: ${f.basis.method}`}`;
 }
 
 /** Validates the agent-passed YTD extreme; returns it in core's shape or a refusal reason. */
@@ -700,6 +712,8 @@ export function createHandlers(
     recorded: "no" | "pending" | "yes";
     /** Barrier markets: the YTD extreme from the evaluation, re-used by check_world_order. */
     ytdExtreme?: YtdExtreme;
+    /** How the evaluation behind the ticket priced it; check_world_order refuses if the re-check differs. */
+    pricingMethod: string;
   };
   const tickets = new Map<string, TicketEntry>();
   /** evaluationId -> { ticketId, usedAtMs }: one ticket per evaluation. */
@@ -803,8 +817,8 @@ export function createHandlers(
       nowMs: evalNowMs,
     });
     // Open price: cross-check against Phoenix at the open minute when available. A large gap means the
-    // payload is for another hour or wrong; with no check at all, no stake is suggested.
-    let phoenixOpenChecked = false;
+    // payload is for another hour or wrong. With no check at all, core withholds the stake (structured
+    // stakeWithheld, so the re-check enforces it too) unless the subtitle verified the open price.
     if (snapshot.openPriceUsd !== undefined && reference.openRefUsd !== undefined) {
       const gap = Math.abs(snapshot.openPriceUsd / reference.openRefUsd - 1);
       if (gap > OPEN_PRICE_TOLERANCE) {
@@ -812,16 +826,6 @@ export function createHandlers(
           ok: false,
           reason: `open price ${snapshot.openPriceUsd} is ${(gap * 100).toFixed(2)}% from Phoenix ${asset} at the open minute (${reference.openRefUsd})`,
         };
-      }
-      phoenixOpenChecked = true;
-    }
-    if (snapshot.kind === "updown" && !phoenixOpenChecked) {
-      evaluation.reasons.push(
-        "open price not cross-checked against Phoenix (open minute outside candle window)",
-      );
-      if (snapshot.openPriceVerified !== true) {
-        evaluation.suggestedStakeUsd = 0;
-        evaluation.reasons.push("stake withheld: open price unverified");
       }
     }
     return { ok: true, evaluation, reference, params, evalNowMs };
@@ -1007,6 +1011,7 @@ export function createHandlers(
           noMint: snapshot.noMint,
           recorded: "no",
           ...(stored.ytdExtreme === undefined ? {} : { ytdExtreme: stored.ytdExtreme }),
+          pricingMethod: pricingMethod(ev),
         };
         tickets.set(ticket.id, entry);
       }
@@ -1050,6 +1055,12 @@ export function createHandlers(
       if (!fresh.ok) return refuse(fresh.reason);
       const ev = fresh.evaluation;
       if (ev.fair === null) return refuse(`no fresh fair value (${ev.verdict}): ${ev.reasons.join("; ")}`);
+      const method = pricingMethod(ev);
+      if (method !== entry.pricingMethod) {
+        return refuse(
+          `pricing method changed: prepared with "${entry.pricingMethod}", re-check is "${method}"`,
+        );
+      }
       if (ev.verdict === "stale") return refuse(`stale: ${ev.reasons.join("; ")}`);
       if (ev.verdict === "not-actionable" || ev.verdict === "unsupported") {
         return refuse(`${ev.verdict}: ${ev.reasons.join("; ")}`);
