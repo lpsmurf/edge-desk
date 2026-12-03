@@ -6,6 +6,8 @@
  *   draft → quoted → simulated → awaiting-signature → sent → confirmed
  *                                          ↘ rejected   ↘ failed
  *   quoted/simulated → expired; failed/expired/rejected → quoted (re-quote) or draft (edit).
+ *   A wallet error that is not a rejection, or a send that never confirms, → unknown: the order
+ *   may be on-chain, so re-quoting is blocked for {@link UNKNOWN_HOLD_MS}.
  *
  * Fixture-sourced tickets can never leave draft (constitution II, spec US3).
  */
@@ -20,6 +22,7 @@ export const TICKET_STATES = [
   "failed",
   "expired",
   "rejected",
+  "unknown",
 ] as const;
 export type TicketState = (typeof TICKET_STATES)[number];
 
@@ -28,13 +31,17 @@ export const TRANSITIONS: Readonly<Record<TicketState, readonly TicketState[]>> 
   draft: ["draft", "quoted", "failed"],
   quoted: ["draft", "quoted", "simulated", "failed", "expired"],
   simulated: ["draft", "quoted", "awaiting-signature", "failed", "expired"],
-  "awaiting-signature": ["sent", "failed", "rejected"],
-  sent: ["confirmed", "failed"],
+  "awaiting-signature": ["sent", "failed", "rejected", "unknown"],
+  sent: ["confirmed", "failed", "unknown"],
   confirmed: [],
   failed: ["draft", "quoted"],
   expired: ["draft", "quoted"],
   rejected: ["draft", "quoted", "expired"],
+  unknown: ["confirmed", "failed", "quoted", "draft"],
 };
+
+/** After an unknown outcome, no re-quote or edit for this long: the first order may still land. */
+export const UNKNOWN_HOLD_MS = 90_000;
 
 export const canTransition = (from: TicketState, to: TicketState): boolean => TRANSITIONS[from].includes(to);
 
@@ -92,6 +99,8 @@ export interface Ticket {
   /** Transaction signature once the wallet has sent it. */
   signature: string | null;
   failure: TicketFailure | null;
+  /** When the ticket entered "unknown"; null otherwise. */
+  unknownAtMs: number | null;
   updatedAtMs: number;
 }
 
@@ -104,6 +113,7 @@ export type TicketEvent =
   | { type: "confirmed" }
   | { type: "fail"; failure: TicketFailure }
   | { type: "reject" }
+  | { type: "unknown"; reason: string }
   | { type: "expire" }
   | { type: "reopen" };
 
@@ -112,7 +122,8 @@ export type TicketErrorCode =
   | "fixture-ticket"
   | "over-limit"
   | "ticket-expired"
-  | "invalid-input";
+  | "invalid-input"
+  | "unknown-outcome";
 
 export class TicketError extends Error {
   readonly code: TicketErrorCode;
@@ -192,6 +203,12 @@ export function checkQuoteLimits(
 export const isQuoteFresh = (quote: Pick<TicketQuote, "expiresAtMs">, nowMs: number): boolean =>
   Number.isFinite(quote.expiresAtMs) && nowMs < quote.expiresAtMs;
 
+/** Milliseconds until an "unknown" ticket may be re-quoted; 0 when it may (or is not unknown). */
+export function requoteHoldMs(ticket: Pick<Ticket, "state" | "unknownAtMs">, nowMs: number): number {
+  if (ticket.state !== "unknown" || ticket.unknownAtMs === null) return 0;
+  return Math.max(0, ticket.unknownAtMs + UNKNOWN_HOLD_MS - nowMs);
+}
+
 /** Whole seconds left on the quote (0 when expired or absent), for the countdown. */
 export function secondsLeft(ticket: Pick<Ticket, "quote">, nowMs: number): number {
   if (!ticket.quote) return 0;
@@ -219,6 +236,7 @@ export function createTicket(params: {
     quote: null,
     signature: null,
     failure: null,
+    unknownAtMs: null,
     updatedAtMs: params.nowMs,
   };
 }
@@ -241,6 +259,8 @@ function target(ticket: Ticket, event: TicketEvent, nowMs: number): TicketState 
       return "failed";
     case "reject":
       return "rejected";
+    case "unknown":
+      return "unknown";
     case "expire":
       return "expired";
     case "reopen":
@@ -271,7 +291,14 @@ export function transition(ticket: Ticket, event: TicketEvent, nowMs: number): T
   if (!canTransition(ticket.state, to)) {
     throw new TicketError("illegal-transition", `cannot go from ${ticket.state} to ${to}`);
   }
-  const next: Ticket = { ...ticket, state: to, updatedAtMs: nowMs };
+  if (ticket.state === "unknown" && (to === "quoted" || to === "draft") && requoteHoldMs(ticket, nowMs) > 0) {
+    throw new TicketError(
+      "unknown-outcome",
+      "The last order may have been sent; check it before a new quote (wait 90 s).",
+    );
+  }
+  const left = ticket.state === "unknown" && to !== "unknown";
+  const next: Ticket = { ...ticket, state: to, updatedAtMs: nowMs, ...(left ? { unknownAtMs: null } : {}) };
 
   switch (event.type) {
     case "edit":
@@ -305,6 +332,15 @@ export function transition(ticket: Ticket, event: TicketEvent, nowMs: number): T
       return { ...next, failure: { code: event.failure.code, message: event.failure.message } };
     case "reject":
       return { ...next, failure: { code: "rejected", message: "Rejected in the wallet; nothing was sent." } };
+    case "unknown":
+      return {
+        ...next,
+        unknownAtMs: nowMs,
+        failure: {
+          code: "unknown-outcome",
+          message: `The order may have been sent — check before retrying. (${event.reason})`,
+        },
+      };
     case "expire":
       if (ticket.quote && isQuoteFresh(ticket.quote, nowMs)) {
         throw new TicketError("illegal-transition", "the quote has not expired yet");

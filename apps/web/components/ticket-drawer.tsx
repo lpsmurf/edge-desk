@@ -7,14 +7,18 @@ import {
   createTwoLegTicket,
   DEFAULT_TICKET_LIMITS,
   isQuoteFresh,
+  requoteHoldMs,
   secondsLeft,
   type Ticket,
   TicketError,
   type TicketEvent,
+  type TicketLimits,
   type TicketRequest,
+  TxCheckError,
+  verifyOrderTx,
 } from "@edge-desk/ticket";
-import { assertTicketFresh } from "@edge-desk/venue-phoenix/fresh";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { approveAction, lateBySec, sameRequest } from "@/lib/approve";
 import { fmtAge } from "@/lib/format";
 import { hedgePlanForIdea } from "@/lib/hedge-from-idea";
 import { fetchTxStatus, quoteFromResponse, requestTicket, solscanTx } from "@/lib/ticket-client";
@@ -27,10 +31,18 @@ export type TicketSource = { kind: "hedge"; idea: Idea } | { kind: "manual" } | 
 const SYMBOLS = ["SOL", "BTC", "ETH"] as const;
 const MANUAL_DEFAULT: TicketRequest = { symbol: "SOL", side: "long", baseUnits: 0.01, maxSlippageBps: 50 };
 const PHOENIX_URL = "https://phoenix.trade";
+/** Confirmation polling: every 3 s for 90 s, then (unknown) every 6 s for 2 more minutes. */
+const POLL_MS = 3_000;
+const POLLS = 30;
+const SLOW_POLL_MS = 6_000;
+const SLOW_POLLS = 20;
 
 const usd = (x: number, digits = 2) =>
   `$${x.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
 const ago = (iso: string, now: number) => `${fmtAge(Math.max(0, (now - Date.parse(iso)) / 1000))} ago`;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const sameLimits = (a: TicketLimits, b: TicketLimits) =>
+  a.maxNotionalUsd === b.maxNotionalUsd && a.maxSlippageBps === b.maxSlippageBps && a.ttlMs === b.ttlMs;
 
 /** Wall clock at 4 Hz for the expiry countdown. */
 function useTick(ms: number): number {
@@ -52,6 +64,7 @@ const STATE_LABEL: Record<Ticket["state"], string> = {
   failed: "Failed",
   expired: "Expired",
   rejected: "Rejected",
+  unknown: "Outcome unknown",
 };
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
@@ -82,6 +95,7 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
   const ticketRef = useRef<Ticket | null>(null);
   const [resp, setResp] = useState<TicketRouteOk | null>(null);
   const [error, setError] = useState<TicketRouteError | { code: string; message: string } | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
   const [busy, setBusy] = useState<"quote" | "sign" | null>(null);
 
   const commit = useCallback((t: Ticket) => {
@@ -123,21 +137,14 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
     }
   }
 
+  const origin = source.kind === "hedge" ? "hedge" : source.kind === "manual" ? "manual" : "copy-trade";
+
   /** The ticket for the current form, as a draft (edited when the form changed). */
   function draftFor(request: TicketRequest): Ticket | null {
     const t = ticketRef.current;
     try {
-      if (!t) {
-        return createTicket({
-          id: crypto.randomUUID(),
-          origin: source.kind === "hedge" ? "hedge" : source.kind === "manual" ? "manual" : "copy-trade",
-          dataMode,
-          request,
-          nowMs: Date.now(),
-        });
-      }
-      const same = JSON.stringify(t.request) === JSON.stringify(request);
-      return same ? t : step(t, { type: "edit", request });
+      if (!t) return createTicket({ id: crypto.randomUUID(), origin, dataMode, request, nowMs: Date.now() });
+      return sameRequest(t.request, request) ? t : step(t, { type: "edit", request });
     } catch (err) {
       if (err instanceof TicketError) setError({ code: err.code, message: err.message });
       return null;
@@ -149,25 +156,38 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
     if (canTransition(t.state, "failed")) commit(step(t, { type: "fail", failure: e }));
   };
 
-  /** Build + simulate on the server; returns the simulated ticket or null. */
-  async function quote(from: Ticket): Promise<{ t: Ticket; data: TicketRouteOk } | null> {
-    if (!account) return null;
+  /** Build + simulate on the server and show it. Never continues to the wallet. */
+  async function quote(from: Ticket): Promise<void> {
+    if (!account) return;
     setBusy("quote");
     setError(null);
+    setWarning(null);
     try {
       const r = await requestTicket(from.request, account.address);
-      if (!alive.current) return null;
+      const receivedAt = Date.now();
+      if (!alive.current) return;
       if (!r.ok) {
         fail(from, r.error);
-        return null;
+        return;
       }
-      let t = step(from, { type: "quote", quote: quoteFromResponse(r.data) });
+      // Hold the ticket to the limits the server enforced, not the browser's defaults.
+      let base = from;
+      if (!sameLimits(from.limits, r.data.limits)) {
+        base = createTicket({
+          id: from.id,
+          origin: from.origin,
+          dataMode: from.dataMode,
+          request: from.request,
+          limits: r.data.limits,
+          nowMs: receivedAt,
+        });
+      }
+      let t = step(base, { type: "quote", quote: quoteFromResponse(r.data, receivedAt) });
       t = step(t, { type: "simulated" });
       setResp(r.data);
       commit(t);
-      return { t, data: r.data };
     } catch {
-      return null;
+      // TicketError already surfaced by step().
     } finally {
       if (alive.current) setBusy(null);
     }
@@ -181,69 +201,97 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
     }
   }
 
-  async function onApprove() {
-    let t = ticketRef.current;
-    let data = resp;
-    if (!t || !data || !account) return;
-    setError(null);
-    // FR-003: fresh, simulated ticket or no prompt. Rebuild once if it expired, then go on.
-    let fresh = false;
-    try {
-      assertTicketFresh(data.summary, Date.now());
-      fresh = t.state === "simulated";
-    } catch {
-      fresh = false;
-    }
-    if (!fresh) {
-      if (t.quote && canTransition(t.state, "expired") && !isQuoteFresh(t.quote, Date.now())) {
-        t = step(t, { type: "expire" });
+  /** Poll the signature until it settles; a send that never confirms becomes "unknown". */
+  async function confirm(start: Ticket, signature: string): Promise<void> {
+    let t = start;
+    for (let i = 0; i < POLLS + SLOW_POLLS && alive.current; i++) {
+      await sleep(i < POLLS ? POLL_MS : SLOW_POLL_MS);
+      if (i === POLLS && t.state === "sent") {
+        t = step(t, { type: "unknown", reason: "no confirmation after 90 s" });
         commit(t);
+        setWarning("No confirmation yet. The order may still land: check Solscan before trading again.");
       }
-      const again = await quote(t);
-      if (!again) return;
-      ({ t, data } = again);
-      try {
-        assertTicketFresh(data.summary, Date.now());
-      } catch {
-        setError({ code: "ticket-expired", message: "The ticket expired again; open it again." });
+      const status = await fetchTxStatus(signature);
+      if (status === "confirmed" || status === "finalized") {
+        commit(step(t, { type: "confirmed" }));
+        setWarning(null);
+        return;
+      }
+      if (status === "failed") {
+        fail(t, { code: "tx-failed", message: "The transaction landed but failed on-chain." });
         return;
       }
     }
+  }
 
+  async function onApprove() {
+    const t0 = ticketRef.current;
+    const data = resp;
+    if (!t0 || !data || !account) return;
+    const action = approveAction({
+      ticket: t0,
+      summary: data.summary,
+      formMatches: sameRequest(form, t0.request),
+      hasAccount: true,
+      busy: busy !== null,
+      nowMs: Date.now(),
+    });
+    if (action.kind === "disabled") return;
+    if (action.kind === "requote") {
+      // Rebuild and show; the user approves the new numbers with a second click.
+      await quote(t0);
+      return;
+    }
+
+    setError(null);
+    setWarning(null);
     setBusy("sign");
+    let t = t0;
     try {
+      // The exact bytes, against the connected account, right before the prompt.
+      try {
+        verifyOrderTx(data.txBase64, { feePayer: account.address });
+      } catch (err) {
+        fail(t, {
+          code: "unsafe-transaction",
+          message: err instanceof TxCheckError ? err.message : "The transaction failed its safety check.",
+        });
+        return;
+      }
+      // Throws ticket-expired past the client deadline: no prompt opens after it.
       t = step(t, { type: "request-signature" });
       commit(t);
       let signature: string;
       try {
-        signature = await signAndSend(data.txBase64, data.summary.feePayer);
+        signature = await signAndSend(data.txBase64, account.address);
       } catch (err) {
         if (err instanceof WalletError && err.code === "rejected") {
           t = step(step(t, { type: "reject" }), { type: "reopen" });
           commit(t);
           setError({ code: "rejected", message: err.message });
+        } else if (err instanceof WalletError && err.code !== "wallet-error") {
+          // Refused before the wallet was asked (mismatch, network, support): nothing was sent.
+          fail(t, { code: err.code, message: err.message });
         } else {
-          fail(t, {
-            code: err instanceof WalletError ? err.code : "wallet-error",
-            message: err instanceof Error ? err.message : "Wallet error.",
-          });
+          // Not a rejection: the wallet may have sent it anyway.
+          t = step(t, { type: "unknown", reason: err instanceof Error ? err.message : "wallet error" });
+          commit(t);
+          setWarning(
+            "The wallet reported an error, but the order may have been sent — check your wallet and " +
+              "Solscan before retrying. New quotes are blocked for 90 s.",
+          );
         }
         return;
       }
+      if (t.quote && lateBySec(t.quote, Date.now()) > 0) {
+        setWarning(
+          `The wallet answered ${lateBySec(t.quote, Date.now())}s after the ticket expired. The order was ` +
+            "sent with its original price limit; check the fill.",
+        );
+      }
       t = step(t, { type: "sent", signature });
       commit(t);
-      for (let i = 0; i < 45 && alive.current; i++) {
-        await new Promise((r) => setTimeout(r, 2000));
-        const status = await fetchTxStatus(signature);
-        if (status === "confirmed" || status === "finalized") {
-          commit(step(t, { type: "confirmed" }));
-          return;
-        }
-        if (status === "failed") {
-          fail(t, { code: "tx-failed", message: "The transaction landed but failed on-chain." });
-          return;
-        }
-      }
+      await confirm(t, signature);
     } catch {
       // TicketError already surfaced by step().
     } finally {
@@ -255,7 +303,13 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
   const m = resp?.margin;
   const left = ticket ? secondsLeft(ticket, now) : 0;
   const state = ticket?.state ?? "draft";
-  const locked = state === "awaiting-signature" || state === "sent" || state === "confirmed" || busy !== null;
+  const holdSec = ticket ? Math.ceil(requoteHoldMs(ticket, now) / 1000) : 0;
+  const locked =
+    state === "awaiting-signature" ||
+    state === "sent" ||
+    state === "confirmed" ||
+    holdSec > 0 ||
+    busy !== null;
   const blocked =
     source.kind === "copy-trade"
       ? "Copy-trade tickets arrive with spec 008."
@@ -263,8 +317,16 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
         ? plan.reason
         : null;
   const canQuote = !blocked && !!account && !locked && dataMode === "live";
-  const canApprove =
-    !!account && !!resp && (state === "simulated" || state === "quoted" || state === "expired") && !busy;
+  const formMatches = !!ticket && sameRequest(form, ticket.request);
+  const action = approveAction({
+    ticket,
+    summary: s ?? null,
+    formMatches,
+    hasAccount: !!account,
+    busy: busy !== null,
+    nowMs: now,
+  });
+  const limits = ticket?.limits ?? DEFAULT_TICKET_LIMITS;
   const twoLeg =
     source.kind === "hedge"
       ? createTwoLegTicket({ worldAvailable: false, hedgeAvailable: !!plan?.ok, walletSignsAll: false })
@@ -329,10 +391,9 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
                 pre-selected.
               </p>
             )}
-            {plan.hedge.notionalUsd > DEFAULT_TICKET_LIMITS.maxNotionalUsd && (
+            {plan.hedge.notionalUsd > limits.maxNotionalUsd && (
               <p className="text-warn">
-                Above the {usd(DEFAULT_TICKET_LIMITS.maxNotionalUsd, 0)} demo limit: reduce the size to quote
-                it.
+                Above the {usd(limits.maxNotionalUsd, 0)} demo limit: reduce the size to quote it.
               </p>
             )}
           </div>
@@ -391,7 +452,7 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
               />
             </label>
             <label className="space-y-1">
-              <span className="text-dim">Max slippage (bps, ≤ {DEFAULT_TICKET_LIMITS.maxSlippageBps})</span>
+              <span className="text-dim">Max slippage (bps, ≤ {limits.maxSlippageBps})</span>
               <input
                 className={`${input} num text-left`}
                 inputMode="numeric"
@@ -522,6 +583,25 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
           </div>
         )}
 
+        {warning && (
+          <div
+            role="alert"
+            className="mt-4 rounded border border-warn/60 bg-warn/10 px-3 py-2 text-xs text-warn"
+          >
+            <p>⚠ {warning}</p>
+            {account && (
+              <a
+                className="mt-1 inline-block underline"
+                href={`https://solscan.io/account/${account.address}`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Your recent transactions on Solscan
+              </a>
+            )}
+          </div>
+        )}
+
         {ticket?.signature && (
           <p className="mt-4 text-xs">
             Signature{" "}
@@ -540,7 +620,7 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
         <div className="mt-6">
           <button
             type="button"
-            disabled={!canApprove}
+            disabled={action.kind === "disabled"}
             onClick={() => void onApprove()}
             className="w-full rounded border border-accent px-3 py-2 text-ink hover:bg-accent/10 disabled:cursor-not-allowed disabled:border-line disabled:text-dim disabled:opacity-60"
           >
@@ -548,12 +628,16 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
               ? state === "sent"
                 ? "Confirming…"
                 : "Approve in your wallet…"
-              : `Approve in ${wallet?.name ?? "Solflare"}`}
+              : busy === "quote"
+                ? "Building and simulating…"
+                : action.kind === "requote"
+                  ? "Refresh quote to review"
+                  : `Approve in ${wallet?.name ?? "Solflare"}`}
           </button>
+          {action.kind !== "sign" && action.why && <p className="mt-2 text-xs text-dim">{action.why}</p>}
           <p className="mt-2 text-xs text-dim">
-            You sign in your wallet; Edge Desk never holds keys. Limits:{" "}
-            {usd(DEFAULT_TICKET_LIMITS.maxNotionalUsd, 0)} notional, {DEFAULT_TICKET_LIMITS.maxSlippageBps}{" "}
-            bps slippage, {DEFAULT_TICKET_LIMITS.ttlMs / 1000} s expiry.
+            You sign in your wallet; Edge Desk never holds keys. Limits: {usd(limits.maxNotionalUsd, 0)}{" "}
+            notional, {limits.maxSlippageBps} bps slippage, {limits.ttlMs / 1000} s expiry.
           </p>
         </div>
       </aside>

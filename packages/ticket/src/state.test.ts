@@ -4,6 +4,7 @@ import {
   checkQuoteLimits,
   createTicket,
   DEFAULT_TICKET_LIMITS,
+  requoteHoldMs,
   secondsLeft,
   TICKET_STATES,
   type Ticket,
@@ -57,6 +58,8 @@ function at(state: TicketState): Ticket {
       return transition(q, { type: "expire" }, AFTER);
     case "rejected":
       return transition(a, { type: "reject" }, NOW);
+    case "unknown":
+      return transition(a, { type: "unknown", reason: "wallet error" }, NOW);
   }
 }
 
@@ -69,6 +72,7 @@ const EVENTS: { event: TicketEvent; to: TicketState }[] = [
   { event: { type: "confirmed" }, to: "confirmed" },
   { event: { type: "fail", failure: { code: "rpc-error", message: "down" } }, to: "failed" },
   { event: { type: "reject" }, to: "rejected" },
+  { event: { type: "unknown", reason: "wallet error" }, to: "unknown" },
 ];
 
 describe("ticket state machine: every state × event", () => {
@@ -77,7 +81,12 @@ describe("ticket state machine: every state × event", () => {
       const legal = canTransition(from, to);
       it(`${from} --${event.type}--> ${legal ? to : "throws"}`, () => {
         const before = at(from);
-        if (legal) {
+        if (legal && from === "unknown" && (to === "quoted" || to === "draft")) {
+          // Legal edge, but held for 90 s after an unknown outcome (tested below).
+          expect(() => transition(before, event, NOW)).toThrow(
+            expect.objectContaining({ code: "unknown-outcome" }),
+          );
+        } else if (legal) {
           const after = transition(before, event, NOW);
           expect(after.state).toBe(to);
           expect(before.state).toBe(from); // input not mutated
@@ -277,5 +286,34 @@ describe("limits", () => {
     const e = transition(at("failed"), EVENTS[0]?.event as TicketEvent, NOW);
     expect(e.quote).toBeNull();
     expect(e.failure).toBeNull();
+  });
+});
+
+describe("unknown outcome", () => {
+  it("a wallet error that is not a rejection, or a send that never confirms, becomes unknown", () => {
+    const u = at("unknown");
+    expect(u.state).toBe("unknown");
+    expect(u.unknownAtMs).toBe(NOW);
+    expect(u.failure?.message).toMatch(/may have been sent/);
+    expect(transition(at("sent"), { type: "unknown", reason: "no confirmation" }, NOW).signature).toBe("sig");
+  });
+  it("blocks re-quote and edit for 90 s, then allows them", () => {
+    const u = at("unknown");
+    const fresh = quote({ builtAtMs: NOW + 90_000, expiresAtMs: NOW + 120_000 });
+    expect(requoteHoldMs(u, NOW + 89_999)).toBe(1);
+    expect(() => transition(u, { type: "quote", quote: fresh }, NOW + 89_999)).toThrow(
+      expect.objectContaining({ code: "unknown-outcome" }),
+    );
+    const q = transition(u, { type: "quote", quote: fresh }, NOW + 90_000);
+    expect(q.state).toBe("quoted");
+    expect(q.unknownAtMs).toBeNull();
+    expect(requoteHoldMs(q, NOW + 90_000)).toBe(0);
+    expect(transition(u, EVENTS[0]?.event as TicketEvent, NOW + 90_000).state).toBe("draft");
+  });
+  it("a late status can still settle it", () => {
+    expect(transition(at("unknown"), { type: "confirmed" }, NOW).state).toBe("confirmed");
+    expect(
+      transition(at("unknown"), { type: "fail", failure: { code: "tx-failed", message: "x" } }, NOW).state,
+    ).toBe("failed");
   });
 });

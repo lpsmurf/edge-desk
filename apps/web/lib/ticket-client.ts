@@ -1,4 +1,5 @@
 import type { TicketQuote, TicketRequest } from "@edge-desk/ticket";
+import { clientQuoteTimes } from "./approve";
 import type { SignatureStatus } from "./solana-rpc";
 import type { TicketRouteError, TicketRouteOk } from "./ticket-route";
 
@@ -28,15 +29,17 @@ export async function requestTicket(request: TicketRequest, authority: string): 
   }
 }
 
-/** The state-machine quote for a route response; notional is at the adverse price limit. */
-export function quoteFromResponse(data: TicketRouteOk): TicketQuote {
+/**
+ * The state-machine quote for a route response, on the client clock: deadline = receive time +
+ * (expiresAt − builtAt). Notional is at the adverse price limit.
+ */
+export function quoteFromResponse(data: TicketRouteOk, receivedAtMs: number): TicketQuote {
   const s = data.summary;
   return {
     txBase64: data.txBase64,
     notionalUsd: s.baseUnits * Math.max(s.markPriceUsd, s.worstPriceUsd),
     maxSlippageBps: s.maxSlippageBps,
-    builtAtMs: Date.parse(s.builtAt),
-    expiresAtMs: Date.parse(s.expiresAt),
+    ...clientQuoteTimes(s, receivedAtMs),
   };
 }
 
