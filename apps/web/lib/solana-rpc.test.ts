@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  getConfirmedBlockHeight,
   getFinalizedBlockHeight,
   getSignatureStatus,
+  isBlockhashValid,
   lookupSignature,
   MAX_LOG_LINES,
   RpcError,
@@ -97,5 +99,28 @@ describe("lookupSignature and getFinalizedBlockHeight", () => {
   it("reads a finalized block height and rejects junk", async () => {
     expect(await getFinalizedBlockHeight(opts(reply({ result: 123 })))).toBe(123);
     await expect(getFinalizedBlockHeight(opts(reply({ result: "x" })))).rejects.toBeInstanceOf(RpcError);
+  });
+
+  it("asks for the height at the named commitment", async () => {
+    const f = reply({ result: 456 });
+    expect(await getConfirmedBlockHeight(opts(f))).toBe(456);
+    const sent = JSON.parse(String(vi.mocked(f).mock.calls[0]?.[1]?.body));
+    expect(sent).toMatchObject({ method: "getBlockHeight", params: [{ commitment: "confirmed" }] });
+    const g = reply({ result: 1 });
+    await getFinalizedBlockHeight(opts(g));
+    expect(JSON.parse(String(vi.mocked(g).mock.calls[0]?.[1]?.body)).params).toEqual([
+      { commitment: "finalized" },
+    ]);
+  });
+});
+
+describe("isBlockhashValid", () => {
+  it("checks at confirmed commitment, so a not-yet-finalized blockhash still reads as valid", async () => {
+    const f = reply({ result: { value: true } });
+    expect(await isBlockhashValid("h", opts(f))).toBe(true);
+    const sent = JSON.parse(String(vi.mocked(f).mock.calls[0]?.[1]?.body));
+    expect(sent).toMatchObject({ method: "isBlockhashValid", params: ["h", { commitment: "confirmed" }] });
+    expect(await isBlockhashValid("h", opts(reply({ result: { value: false } })))).toBe(false);
+    await expect(isBlockhashValid("h", opts(reply({ result: {} })))).rejects.toBeInstanceOf(RpcError);
   });
 });

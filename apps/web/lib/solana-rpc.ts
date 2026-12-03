@@ -129,21 +129,33 @@ export async function lookupSignature(
   return { found: true, status: c === "processed" || c === "confirmed" ? c : "finalized" };
 }
 
-/** Current block height at "finalized" commitment. */
-export async function getFinalizedBlockHeight(opts: RpcOptions): Promise<number> {
-  const h = await rpcCall<unknown>("getBlockHeight", [{ commitment: "finalized" }], opts);
+/** Current block height at the given commitment. */
+async function getBlockHeight(commitment: "finalized" | "confirmed", opts: RpcOptions): Promise<number> {
+  const h = await rpcCall<unknown>("getBlockHeight", [{ commitment }], opts);
   if (typeof h !== "number" || !Number.isSafeInteger(h) || h < 0) throw new RpcError("rpc-error");
   return h;
 }
 
+/** Current block height at "finalized" commitment. */
+export const getFinalizedBlockHeight = (opts: RpcOptions): Promise<number> =>
+  getBlockHeight("finalized", opts);
+
 /**
- * isBlockhashValid at "finalized" commitment. Note: false also for a blockhash too new to be in the
- * finalized bank, so callers pair it with finalized height > lastValidBlockHeight.
+ * Current block height at "confirmed" commitment: the reference for checking a ticket's claimed
+ * lastValidBlockHeight before the wallet is asked.
+ */
+export const getConfirmedBlockHeight = (opts: RpcOptions): Promise<number> =>
+  getBlockHeight("confirmed", opts);
+
+/**
+ * isBlockhashValid at "confirmed" commitment. Not "finalized": a recent, not-yet-finalized blockhash
+ * reads as invalid there although a transaction using it can still land; at "confirmed" it reads as
+ * valid, so it keeps blocking a dismissal.
  */
 export async function isBlockhashValid(blockhash: string, opts: RpcOptions): Promise<boolean> {
   const r = await rpcCall<{ value?: unknown }>(
     "isBlockhashValid",
-    [blockhash, { commitment: "finalized" }],
+    [blockhash, { commitment: "confirmed" }],
     opts,
   );
   if (typeof r?.value !== "boolean") throw new RpcError("rpc-error");

@@ -11,8 +11,9 @@ import { isPublicKey, type Ticket } from "@edge-desk/ticket";
  * A record blocks new orders for its wallet until /api/tx-status resolves it (confirmed / failed)
  * or the user dismisses it, which is allowed only once it is resolved or provably cannot land: the
  * finalized block height is past the transaction's lastValidBlockHeight, the chain reports its
- * blockhash as no longer valid, and the signature is still not found. Wall-clock time alone never
- * allows a dismissal.
+ * blockhash as no longer valid (at "confirmed"), and the signature is still not found. Wall-clock
+ * time alone never allows a dismissal. The stored lastValidBlockHeight is the server's claim only
+ * after {@link verifyLastValidBlockHeight} bounded it against the chain's current height.
  *
  * Fail closed: the record for a new order is written and read back inside an exclusive Web Lock
  * per wallet before the wallet is asked to sign. No Web Locks or no working localStorage: no order.
@@ -146,8 +147,9 @@ export interface ChainCheck {
   /** Finalized block height. */
   blockHeight: number;
   /**
-   * isBlockhashValid(record blockhash, finalized), read after the height and before the signature
-   * lookup; null when not asked or not answered.
+   * isBlockhashValid(record blockhash, confirmed), read after the height and before the signature
+   * lookup; null when not asked or not answered. "confirmed", not "finalized": a recent hash that
+   * is not finalized yet must read as still valid.
    */
   blockhashValid: boolean | null;
 }
@@ -165,14 +167,34 @@ export function parseLastValidBlockHeight(x: unknown): number | null {
 }
 
 /**
+ * Upper bound on how far ahead of the current block height a fresh ticket's lastValidBlockHeight
+ * may be. A Solana blockhash is valid for about 150 blocks; 300 leaves margin for RPC lag.
+ */
+export const MAX_BLOCKHASH_LIFETIME_BLOCKS = 300;
+
+/**
+ * Bound a server-claimed lastValidBlockHeight (already parsed) by the chain's current confirmed
+ * block height, read independently via /api/tx-status: accept only 0 < claimed − current ≤
+ * {@link MAX_BLOCKHASH_LIFETIME_BLOCKS}, else null and the ticket is refused. Stops a server from
+ * claiming a height that is already past ("1") so the pending order could be dismissed while the
+ * transaction can still land, or one so far ahead that the order could never be dismissed.
+ */
+export function verifyLastValidBlockHeight(claimed: number | null, currentHeight: unknown): number | null {
+  if (claimed === null || !height(currentHeight)) return null;
+  const ahead = claimed - currentHeight;
+  return ahead > 0 && ahead <= MAX_BLOCKHASH_LIFETIME_BLOCKS ? claimed : null;
+}
+
+/**
  * Why `p` may not be dismissed yet, or null when it may: it is resolved, or all of these hold —
- * the finalized block height is past its lastValidBlockHeight, the chain reports its blockhash as
- * no longer valid, and its signature was not found after both were read (or it never got a
+ * the finalized block height is past its (verified) lastValidBlockHeight, the chain reports its
+ * blockhash as no longer valid at "confirmed" commitment, and its signature was not found after both were read (or it never got a
  * signature: the wallet never answered, so there is nothing to look up).
  *
  * Residual trust: the height, the blockhash validity and the signature lookup all come from one
  * Solana RPC endpoint via /api/tx-status. A lying or broken RPC (or server) could still report an
  * order as unable to land. Requiring three independent facts narrows that, it does not remove it.
+ * The bound on the claimed lastValidBlockHeight reads its reference height from the same RPC too.
  */
 export function dismissBlocker(p: PendingOrder, chain: ChainCheck | null): string | null {
   if (isResolved(p)) return null;

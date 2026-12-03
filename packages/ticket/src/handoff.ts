@@ -65,9 +65,10 @@ export function validateHandoff(input: {
     if (typeof note !== "string") errors.push("note must be text");
     else if (note.length > HANDOFF_NOTE_MAX)
       errors.push(`note must be at most ${HANDOFF_NOTE_MAX} characters`);
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting control characters is the point
-    else if (/[\u0000-\u001f\u007f<>]/.test(note))
-      errors.push("note must be plain text (no markup or control characters)");
+    // Control (Cc) and format (Cf: bidi overrides/isolates U+202A–U+202E, U+2066–U+2069, marks
+    // U+200E/U+200F, zero-width chars) characters, line/paragraph separators, lone surrogates, markup.
+    else if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}<>]/u.test(note))
+      errors.push("note must be plain text (no markup, control or format characters)");
   }
   if (errors.length > 0) return { ok: false, errors };
   const request: HandoffRequest = {

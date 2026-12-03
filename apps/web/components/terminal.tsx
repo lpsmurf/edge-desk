@@ -65,7 +65,8 @@ export function Terminal() {
           {handoff.ok ? (
             <>
               <p className="text-warn">
-                Prepared by the agent — review every field. Nothing is signed until you approve in Solflare.
+                Order prepared by a link (e.g. from the agent) — unverified. Review every field. Nothing is
+                signed until you approve in Solflare.
               </p>
               {handoff.request.note && <p className="text-dim">Note: {handoff.request.note}</p>}
             </>
