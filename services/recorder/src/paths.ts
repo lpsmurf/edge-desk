@@ -18,9 +18,12 @@ export const paperLedgerPath = (): string => resolve(DATA_DIR, "ledger.jsonl");
 export const leaderboardPath = (): string => resolve(DATA_DIR, "leaderboard.json");
 /** Discovered-trader cache of `leaderboard`. */
 export const tradersCachePath = (): string => resolve(DATA_DIR, "traders.json");
+/** Directory of snapshots saved by `world-snapshot` (raw World MCP output + validated snapshot). */
+export const worldSnapshotDir = (): string => resolve(DATA_DIR, "world-mcp");
 
 export const CALIBRATE_COMMAND = "pnpm --filter @edge-desk/recorder calibrate";
 export const LEADERBOARD_COMMAND = "pnpm --filter @edge-desk/recorder leaderboard";
+export const WORLD_SNAPSHOT_COMMAND = "pnpm --filter @edge-desk/recorder world-snapshot --in <file|->";
 
 /** Repo-relative form of a path (e.g. `data/calibration.jsonl`), or its basename if outside the repo. Never absolute. */
 export const displayPath = (file: string): string => {

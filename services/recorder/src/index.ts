@@ -11,6 +11,8 @@ export {
   leaderboardPath,
   paperLedgerPath,
   REPO_ROOT,
+  WORLD_SNAPSHOT_COMMAND,
+  worldSnapshotDir,
 } from "./paths.js";
 export { formatReport } from "./report.js";
 export {

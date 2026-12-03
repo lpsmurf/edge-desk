@@ -59,6 +59,9 @@ importers:
       '@edge-desk/venue-phoenix':
         specifier: workspace:*
         version: link:../../packages/venue-phoenix
+      '@edge-desk/venue-world':
+        specifier: workspace:*
+        version: link:../../packages/venue-world
       '@solana/addresses':
         specifier: 8.6.0
         version: 8.6.0(typescript@5.9.3)

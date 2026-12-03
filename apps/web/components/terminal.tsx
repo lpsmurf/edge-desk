@@ -10,6 +10,7 @@ import { LedgerTab } from "./ledger-tab";
 import { ScannerTable } from "./scanner-table";
 import { TicketDrawer, type TicketSource } from "./ticket-drawer";
 import { WalletButton } from "./wallet";
+import { WorldSnapshotPanel } from "./world-snapshot-panel";
 
 const TABS = ["Scanner", "Copy traders", "Ledger"] as const;
 type Tab = (typeof TABS)[number];
@@ -85,6 +86,8 @@ export function Terminal() {
           </button>
         </div>
       )}
+
+      <WorldSnapshotPanel />
 
       <div role="tablist" aria-label="Views" className="flex gap-1 border-b border-line">
         {TABS.map((t) => (
