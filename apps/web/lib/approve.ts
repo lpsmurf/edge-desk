@@ -85,3 +85,7 @@ export function clientQuoteTimes(
 /** Seconds the wallet answered after the deadline (0 when in time). */
 export const lateBySec = (quote: Pick<TicketQuote, "expiresAtMs">, nowMs: number): number =>
   Math.max(0, Math.ceil((nowMs - quote.expiresAtMs) / 1000));
+
+/** Next confirmation poll delay: back to the base after an answer, doubling (to 15 s) after an error. */
+export const nextPollDelay = (prevMs: number, ok: boolean, baseMs = 3_000, maxMs = 15_000): number =>
+  ok ? baseMs : Math.min(maxMs, Math.max(baseMs, prevMs) * 2);

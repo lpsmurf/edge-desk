@@ -42,10 +42,31 @@ export function createRateLimiter(opts: TokenBucketOptions) {
   };
 }
 
-/** Client IP from the proxy headers (first hop), else a single shared bucket. */
-export function clientKey(headers: Headers): string {
-  const fwd = headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  return fwd || headers.get("x-real-ip")?.trim() || "local";
+/**
+ * Bucket key for a request. Trust assumption: any client can send X-Forwarded-For, so its first
+ * entry proves nothing; only entries appended by proxies we run are trustworthy. Next 16 has no
+ * `request.ip`, so:
+ * - on Vercel (`VERCEL` set) use `x-vercel-forwarded-for`, then `x-real-ip`: Vercel's edge sets
+ *   them to the connecting client's IP and overwrites whatever the client sent;
+ * - behind `TRUSTED_PROXY_HOPS=N` proxies of our own, use the Nth X-Forwarded-For entry from the
+ *   right (the address the outermost trusted proxy saw);
+ * - otherwise (local dev, no proxy) ignore the headers and share one "local" bucket.
+ */
+export function clientKey(headers: Headers, env: Record<string, string | undefined> = process.env): string {
+  if (env.VERCEL) {
+    const ip =
+      headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim() || headers.get("x-real-ip")?.trim();
+    return ip || "local";
+  }
+  const hops = Number(env.TRUSTED_PROXY_HOPS ?? "0");
+  if (Number.isInteger(hops) && hops > 0) {
+    const chain = (headers.get("x-forwarded-for") ?? "")
+      .split(",")
+      .map((x) => x.trim())
+      .filter(Boolean);
+    return chain[chain.length - hops] ?? "local";
+  }
+  return "local";
 }
 
 export function rateLimitedResponse(retryAfterSec: number): Response {

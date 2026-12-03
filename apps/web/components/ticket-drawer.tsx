@@ -18,11 +18,12 @@ import {
   verifyOrderTx,
 } from "@edge-desk/ticket";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { approveAction, lateBySec, sameRequest } from "@/lib/approve";
+import { approveAction, lateBySec, nextPollDelay, sameRequest } from "@/lib/approve";
 import { fmtAge } from "@/lib/format";
 import { hedgePlanForIdea } from "@/lib/hedge-from-idea";
 import { fetchTxStatus, quoteFromResponse, requestTicket, solscanTx } from "@/lib/ticket-client";
 import type { TicketRouteError, TicketRouteOk } from "@/lib/ticket-route";
+import { deriveTraderAccount } from "@/lib/trader-pda";
 import { shortAddress, WalletError } from "@/lib/wallet";
 import { useWallet } from "./wallet";
 
@@ -31,11 +32,10 @@ export type TicketSource = { kind: "hedge"; idea: Idea } | { kind: "manual" } | 
 const SYMBOLS = ["SOL", "BTC", "ETH"] as const;
 const MANUAL_DEFAULT: TicketRequest = { symbol: "SOL", side: "long", baseUnits: 0.01, maxSlippageBps: 50 };
 const PHOENIX_URL = "https://phoenix.trade";
-/** Confirmation polling: every 3 s for 90 s, then (unknown) every 6 s for 2 more minutes. */
+/** Confirmation polling: every 3 s, backing off on fetch errors; unknown after 90 s, give up after 4 min. */
 const POLL_MS = 3_000;
-const POLLS = 30;
-const SLOW_POLL_MS = 6_000;
-const SLOW_POLLS = 20;
+const CONFIRM_UNKNOWN_MS = 90_000;
+const CONFIRM_GIVE_UP_MS = 240_000;
 
 const usd = (x: number, digits = 2) =>
   `$${x.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
@@ -201,24 +201,32 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
     }
   }
 
-  /** Poll the signature until it settles; a send that never confirms becomes "unknown". */
+  /**
+   * Poll the signature until it settles. Fetch errors (network, 429) back off instead of ending
+   * the loop; a send with no answer after 90 s becomes "unknown"; a later "failed" settles it.
+   */
   async function confirm(start: Ticket, signature: string): Promise<void> {
     let t = start;
-    for (let i = 0; i < POLLS + SLOW_POLLS && alive.current; i++) {
-      await sleep(i < POLLS ? POLL_MS : SLOW_POLL_MS);
-      if (i === POLLS && t.state === "sent") {
+    const startedAt = Date.now();
+    let delay = POLL_MS;
+    while (alive.current && Date.now() - startedAt < CONFIRM_GIVE_UP_MS) {
+      await sleep(delay);
+      if (t.state === "sent" && Date.now() - startedAt >= CONFIRM_UNKNOWN_MS) {
         t = step(t, { type: "unknown", reason: "no confirmation after 90 s" });
         commit(t);
         setWarning("No confirmation yet. The order may still land: check Solscan before trading again.");
       }
       const status = await fetchTxStatus(signature);
+      delay = nextPollDelay(delay, status !== null);
       if (status === "confirmed" || status === "finalized") {
         commit(step(t, { type: "confirmed" }));
         setWarning(null);
         return;
       }
       if (status === "failed") {
+        // Settles an unknown outcome too: nothing landed, so the re-quote hold no longer applies.
         fail(t, { code: "tx-failed", message: "The transaction landed but failed on-chain." });
+        setWarning(null);
         return;
       }
     }
@@ -248,9 +256,12 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
     setBusy("sign");
     let t = t0;
     try {
-      // The exact bytes, against the connected account, right before the prompt.
+      // The exact bytes, against the connected account and our own derivation of its trader PDA,
+      // right before the prompt. The server's claimed trader account must match too.
       try {
-        verifyOrderTx(data.txBase64, { feePayer: account.address });
+        const traderAccount = await deriveTraderAccount(account.address);
+        if (data.summary.traderAccount !== traderAccount) throw new TxCheckError("trader-account");
+        verifyOrderTx(data.txBase64, { feePayer: account.address, traderAccount });
       } catch (err) {
         fail(t, {
           code: "unsafe-transaction",

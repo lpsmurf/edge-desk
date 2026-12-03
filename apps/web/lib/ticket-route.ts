@@ -62,8 +62,11 @@ export interface TicketRouteDeps {
     options: { timeoutMs: number },
   ) => Promise<{ order: UnsignedOrderTx; margin: MarginPreview }>;
   simulate: (txBase64: string) => Promise<SimulationResult>;
-  /** Throws TxCheckError unless the bytes are exactly the accepted order shape (verifyOrderTx). */
-  verify: (txBase64: string, feePayer: string) => unknown;
+  /**
+   * Throws TxCheckError unless the bytes are exactly the accepted order shape (verifyOrderTx),
+   * including the trader account, which the server re-derives and compares with `traderAccount`.
+   */
+  verify: (txBase64: string, feePayer: string, traderAccount: string) => unknown;
   limits: TicketLimits;
   timeoutMs: number;
 }
@@ -188,7 +191,7 @@ export async function handleTicketRequest(rawBody: string, deps: TicketRouteDeps
 
   // The bytes themselves: v0, one empty signature, paid by the caller, ComputeBudget + Phoenix only.
   try {
-    deps.verify(txBase64, input.authority);
+    await deps.verify(txBase64, input.authority, summary.traderAccount);
   } catch (err) {
     console.warn(`ticket/phoenix: tx check ${err instanceof TxCheckError ? err.code : "error"}`);
     return fail(500, "unsafe-transaction", "The built transaction failed its safety check.");

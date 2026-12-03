@@ -1,5 +1,10 @@
-import { verifyOrderTx } from "@edge-desk/ticket";
-import { buildOrderTicket, DEFAULT_SOLANA_RPC_URL, PHOENIX_PROGRAM_ID } from "@edge-desk/venue-phoenix";
+import { TxCheckError, verifyOrderTx } from "@edge-desk/ticket";
+import {
+  buildOrderTicket,
+  DEFAULT_SOLANA_RPC_URL,
+  PHOENIX_PROGRAM_ID,
+  traderAccountFor,
+} from "@edge-desk/venue-phoenix";
 import { clientKey, createRateLimiter, rateLimitedResponse } from "@/lib/rate-limit";
 import { readBodyCapped } from "@/lib/read-body";
 import { simulateTransaction } from "@/lib/solana-rpc";
@@ -29,8 +34,12 @@ export async function POST(request: Request) {
   const { status, body } = await handleTicketRequest(raw, {
     build: (input, { timeoutMs }) => buildOrderTicket(input, { rpcUrl, timeoutMs }),
     simulate: (txBase64) => simulateTransaction(txBase64, { url: rpcUrl, timeoutMs: TIMEOUT_MS }),
-    verify: (txBase64, feePayer) =>
-      verifyOrderTx(txBase64, { feePayer, phoenixProgramId: PHOENIX_PROGRAM_ID }),
+    verify: async (txBase64, feePayer, claimedTrader) => {
+      // Recompute the trader PDA with the SDK; the summary's value must match it and the bytes.
+      const traderAccount = await traderAccountFor(feePayer);
+      if (claimedTrader !== traderAccount) throw new TxCheckError("trader-account");
+      verifyOrderTx(txBase64, { feePayer, traderAccount, phoenixProgramId: PHOENIX_PROGRAM_ID });
+    },
     limits: limitsFromEnv(process.env),
     timeoutMs: TIMEOUT_MS,
   });

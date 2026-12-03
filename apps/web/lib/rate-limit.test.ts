@@ -21,10 +21,18 @@ describe("token bucket", () => {
     limit("c"); // evicts "a"
     expect(limit("a").ok).toBe(true);
   });
-  it("keys on the first forwarded address", () => {
-    expect(clientKey(new Headers({ "x-forwarded-for": "1.2.3.4, 10.0.0.1" }))).toBe("1.2.3.4");
-    expect(clientKey(new Headers({ "x-real-ip": "5.6.7.8" }))).toBe("5.6.7.8");
-    expect(clientKey(new Headers())).toBe("local");
+  it("never trusts the client-supplied first X-Forwarded-For entry", () => {
+    const spoofed = new Headers({ "x-forwarded-for": "6.6.6.6, 1.2.3.4" });
+    // No proxy configured (dev): headers ignored, one shared bucket.
+    expect(clientKey(spoofed, {})).toBe("local");
+    // One trusted proxy: the entry it appended (last), not the client's first.
+    expect(clientKey(spoofed, { TRUSTED_PROXY_HOPS: "1" })).toBe("1.2.3.4");
+    expect(clientKey(new Headers(), { TRUSTED_PROXY_HOPS: "1" })).toBe("local");
+  });
+  it("uses Vercel's own client-IP headers on Vercel", () => {
+    const h = new Headers({ "x-forwarded-for": "6.6.6.6", "x-vercel-forwarded-for": "5.6.7.8" });
+    expect(clientKey(h, { VERCEL: "1" })).toBe("5.6.7.8");
+    expect(clientKey(new Headers({ "x-real-ip": "9.9.9.9" }), { VERCEL: "1" })).toBe("9.9.9.9");
   });
 });
 

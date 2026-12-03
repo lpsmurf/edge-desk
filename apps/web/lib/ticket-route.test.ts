@@ -1,12 +1,16 @@
-import { DEFAULT_TICKET_LIMITS, verifyOrderTx } from "@edge-desk/ticket";
+import { DEFAULT_TICKET_LIMITS, encodeBase58, TxCheckError, verifyOrderTx } from "@edge-desk/ticket";
 import {
   assembleUnsignedTx,
   computeUnitLimitIx,
   type MarginPreview,
   type MarketOrderSummary,
+  PHOENIX_GLOBAL_CONFIG_ID,
+  PHOENIX_LOG_AUTHORITY_ID,
   PHOENIX_PROGRAM_ID,
   PhoenixOrderError,
   PhoenixTimeoutError,
+  PLACE_MARKET_ORDER_DISCRIMINATOR,
+  traderAccountFor,
 } from "@edge-desk/venue-phoenix";
 import { describe, expect, it, vi } from "vitest";
 import { RpcError, type SimulationResult } from "./solana-rpc";
@@ -33,6 +37,7 @@ const summary = (over: Partial<MarketOrderSummary> = {}): MarketOrderSummary => 
   maxFeeUsd: 0.000245,
   flight: false,
   feePayer: AUTHORITY,
+  traderAccount: "CrhWhzxEohhjooVdd8G9ZQnyWg9Kpuo2fmqWHhtZvEq2",
   recentBlockhash: "CLPcwsm7PBJrhbNjsuHKZeNw9zC6XCYXSDeTLhCiEjmF",
   lastValidBlockHeight: "1",
   source: "phoenix",
@@ -223,39 +228,57 @@ describe("POST /api/ticket/phoenix handler", () => {
     expect(JSON.stringify(r.body)).not.toContain("SECRET");
   });
 
-  it("checks the real bytes and refuses a tampered transaction before simulating", async () => {
-    const phoenixIx = {
+  it("checks the real bytes and the trader PDA, and refuses tampering before simulating", async () => {
+    const trader = await traderAccountFor(AUTHORITY);
+    const k = (n: number) => encodeBase58(new Uint8Array(32).fill(n));
+    const phoenixIx = (traderAccount: string) => ({
       programAddress: PHOENIX_PROGRAM_ID,
       accounts: [
-        { address: AUTHORITY, role: 3 },
-        { address: "11111111111111111111111111111112", role: 1 },
+        { address: PHOENIX_PROGRAM_ID, role: 0 },
+        { address: PHOENIX_LOG_AUTHORITY_ID, role: 0 },
+        { address: PHOENIX_GLOBAL_CONFIG_ID, role: 1 },
+        { address: AUTHORITY, role: 2 },
+        { address: traderAccount, role: 1 },
+        ...[10, 11, 12, 13, 14].map((n) => ({ address: k(n), role: 1 })),
       ],
-      data: new Uint8Array([1]),
-    };
+      data: new Uint8Array([...PLACE_MARKET_ORDER_DISCRIMINATOR, 2, 0]),
+    });
     const spl = {
       programAddress: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
       accounts: [{ address: AUTHORITY, role: 3 }],
       data: new Uint8Array([3, 1, 0, 0, 0, 0, 0, 0, 0]),
     };
-    const make = (extra: unknown[]) =>
+    const make = (ixs: unknown[]) =>
       assembleUnsignedTx({
         feePayer: AUTHORITY,
-        instructions: [computeUnitLimitIx(800_000), phoenixIx, ...extra] as never,
+        instructions: [computeUnitLimitIx(800_000), ...ixs] as never,
         blockhash: "CLPcwsm7PBJrhbNjsuHKZeNw9zC6XCYXSDeTLhCiEjmF",
         lastValidBlockHeight: 1n,
       });
-    const real = (txBase64: string) =>
+    // The same check the route wires up: re-derive the PDA, compare with the summary and the bytes.
+    const real = (txBase64: string, claimed = trader) =>
       deps({
-        build: vi.fn(async () => ({ order: { txBase64, summary: summary() }, margin })),
-        verify: (tx, feePayer) => verifyOrderTx(tx, { feePayer }),
+        build: vi.fn(async () => ({
+          order: { txBase64, summary: summary({ traderAccount: claimed }) },
+          margin,
+        })),
+        verify: async (tx, feePayer, claimedTrader) => {
+          const traderAccount = await traderAccountFor(feePayer);
+          if (claimedTrader !== traderAccount) throw new TxCheckError("trader-account");
+          verifyOrderTx(tx, { feePayer, traderAccount });
+        },
       });
-    const ok = real(make([]));
-    expect((await handleTicketRequest(body(), ok)).status).toBe(200);
-    const bad = real(make([spl]));
-    const r = await handleTicketRequest(body(), bad);
-    expect(r).toMatchObject({ status: 500, body: { code: "unsafe-transaction" } });
-    expect(JSON.stringify(r.body)).not.toContain("txBase64");
-    expect(bad.simulate).not.toHaveBeenCalled();
+    expect((await handleTicketRequest(body(), real(make([phoenixIx(trader)])))).status).toBe(200);
+    for (const bad of [
+      real(make([phoenixIx(trader), spl])),
+      real(make([phoenixIx(k(20))])),
+      real(make([phoenixIx(k(20))]), k(20)),
+    ]) {
+      const r = await handleTicketRequest(body(), bad);
+      expect(r).toMatchObject({ status: 500, body: { code: "unsafe-transaction" } });
+      expect(JSON.stringify(r.body)).not.toContain("txBase64");
+      expect(bad.simulate).not.toHaveBeenCalled();
+    }
   });
 });
 

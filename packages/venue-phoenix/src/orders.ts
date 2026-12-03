@@ -2,8 +2,12 @@ import {
   type Authority,
   baseUnitsToBaseLotsWithMarketParams,
   createPhoenixClient,
+  DISCRIMINANTS,
   flight,
+  getPhoenixTraderSubaccountAddress,
   type InstructionsWithAccountsAndData,
+  PHOENIX_GLOBAL_CONFIGURATION_ADDRESS,
+  PHOENIX_LOG_AUTHORITY_ADDRESS,
   PHOENIX_PROGRAM_ADDRESS,
   type PhoenixClient,
   type Symbol as PhoenixSymbol,
@@ -107,6 +111,24 @@ export const DEFAULT_COMPUTE_UNIT_LIMIT = 800_000;
 export const COMPUTE_BUDGET_PROGRAM_ID = "ComputeBudget111111111111111111111111111111";
 /** Phoenix perps program on mainnet (from the SDK). Orders must call exactly this program. */
 export const PHOENIX_PROGRAM_ID: string = PHOENIX_PROGRAM_ADDRESS;
+/** Fixed accounts and discriminator of a Phoenix PlaceMarketOrder instruction (from the SDK). */
+export const PHOENIX_LOG_AUTHORITY_ID: string = PHOENIX_LOG_AUTHORITY_ADDRESS;
+export const PHOENIX_GLOBAL_CONFIG_ID: string = PHOENIX_GLOBAL_CONFIGURATION_ADDRESS;
+export const PLACE_MARKET_ORDER_DISCRIMINATOR: Uint8Array = DISCRIMINANTS.PLACE_MARKET_ORDER as Uint8Array;
+export const WITHDRAW_FUNDS_DISCRIMINATOR: Uint8Array = DISCRIMINANTS.WITHDRAW_FUNDS as Uint8Array;
+
+/** The trader account (PDA) an order for `authority` writes to: pda index 0, subaccount 0. */
+export async function traderAccountFor(
+  authority: string,
+  programId: string = PHOENIX_PROGRAM_ID,
+): Promise<string> {
+  return getPhoenixTraderSubaccountAddress({
+    authority: address(authority) as Authority,
+    traderPdaIndex: 0,
+    subaccountIndex: 0,
+    phoenixProgramAddress: address(programId) as never,
+  });
+}
 
 /** ComputeBudget SetComputeUnitLimit: discriminator 2, then u32 little-endian units. No accounts. */
 export function computeUnitLimitIx(units: number): InstructionsWithAccountsAndData {
@@ -153,6 +175,8 @@ export interface MarketOrderSummary {
   /** True when routed through Flight (beta). */
   flight: boolean;
   feePayer: string;
+  /** Trader account (PDA, index 0 / subaccount 0) the order writes to; checked in the tx bytes. */
+  traderAccount: string;
   recentBlockhash: string;
   lastValidBlockHeight: string;
   source: "phoenix";
@@ -524,6 +548,7 @@ export async function buildOrderWith(
         builderBps,
         flight: builder !== null,
         feePayer: authority,
+        traderAccount: await traderAccountFor(authority, client.pda.getProgramAddress()),
         recentBlockhash: latest.blockhash,
         lastValidBlockHeight: latest.lastValidBlockHeight.toString(),
         source: "phoenix",

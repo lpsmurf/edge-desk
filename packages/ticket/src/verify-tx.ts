@@ -12,12 +12,29 @@ import { encodeBase58 } from "./base58.js";
  * - fee payer (first account) = the connected wallet;
  * - instructions exactly [ComputeBudget SetComputeUnitLimit, Phoenix order], so no token or SOL
  *   transfer, no priority-fee instruction and no other program can ride along;
- * - no writable account except the fee payer and accounts the Phoenix instruction itself lists.
+ * - the Phoenix instruction is a PlaceMarketOrder (IOC packet): its discriminator, its fixed
+ *   accounts (program, log authority, global config, the wallet as signer) and its trader account,
+ *   which must be the wallet's own trader PDA (index 0, subaccount 0), supplied by the caller;
+ * - no writable account except the fee payer and the order's own writable accounts.
+ * Flight-routed orders are not accepted here yet (the route builds direct Phoenix orders only).
  */
 
 export const COMPUTE_BUDGET_PROGRAM = "ComputeBudget111111111111111111111111111111";
 /** Phoenix perps program on mainnet; pinned to the SDK's value by a test. */
 export const PHOENIX_PROGRAM = "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih";
+/** Phoenix log authority and global configuration accounts; pinned to the SDK by a test. */
+export const PHOENIX_LOG_AUTHORITY = "GdxfTLSsdSY37G6fZoYtdGDSfgFnbT2EmRpuePZxWShS";
+export const PHOENIX_GLOBAL_CONFIG = "2zskx2iyCvb6Stg7RBZkt1f6MrF4dpYtMG3yMvKwqtUZ";
+/**
+ * Anchor discriminator of PlaceMarketOrder: sha256("global:place_market_order")[0..8], as in the
+ * Rise SDK's DISCRIMINANTS.PLACE_MARKET_ORDER (copied so the browser needs no SDK; a test pins it).
+ * The SDK's encoder follows it with the order-packet tag 2 (immediate-or-cancel).
+ */
+export const PLACE_MARKET_ORDER_DISCRIMINATOR: readonly number[] = [90, 118, 192, 252, 192, 99, 39, 145];
+const IOC_PACKET_TAG = 2;
+/** PlaceMarketOrder accounts: program, log authority, global config, trader (signer), trader account,
+ * perp asset map, ≥1 global-trader-index arena, ≥1 active-trader-buffer arena, orderbook, splines. */
+const MIN_ORDER_ACCOUNTS = 10;
 
 export type TxCheckCode =
   | "malformed"
@@ -28,6 +45,8 @@ export type TxCheckCode =
   | "fee-payer"
   | "programs"
   | "compute-budget"
+  | "order-instruction"
+  | "trader-account"
   | "writable-accounts";
 
 const MESSAGES: Record<TxCheckCode, string> = {
@@ -39,6 +58,8 @@ const MESSAGES: Record<TxCheckCode, string> = {
   "fee-payer": "The transaction is not paid by the connected wallet.",
   programs: "The transaction calls programs other than Compute Budget and Phoenix.",
   "compute-budget": "The compute-budget instruction is not a plain compute-unit limit.",
+  "order-instruction": "The Phoenix instruction is not a plain market order.",
+  "trader-account": "The order does not trade from your own Phoenix trader account.",
   "writable-accounts": "The transaction writes to accounts the Phoenix order does not use.",
 };
 
@@ -54,6 +75,8 @@ export class TxCheckError extends Error {
 export interface OrderTxExpectation {
   /** The connected wallet; must be the only signer and the fee payer. */
   feePayer: string;
+  /** The wallet's trader PDA (index 0, subaccount 0), derived by the caller from `feePayer`. */
+  traderAccount: string;
   /** Phoenix program id; defaults to {@link PHOENIX_PROGRAM}. */
   phoenixProgramId?: string;
 }
@@ -93,11 +116,16 @@ class Reader {
     this.o++;
     return v;
   }
-  /** Solana compact-u16 (1–3 bytes, little-endian base-128). */
+  /**
+   * Solana compact-u16 (1–3 bytes, little-endian base-128), canonical only: no trailing zero
+   * byte (over-long encoding) and nothing above 0xffff, as the Solana runtime requires.
+   */
   cu16(): number {
     let value = 0;
     for (let i = 0; i < 3; i++) {
       const byte = this.u8();
+      if (i === 2 && byte > 0x03) throw new TxCheckError("malformed");
+      if (i > 0 && byte === 0) throw new TxCheckError("malformed");
       value |= (byte & 0x7f) << (7 * i);
       if ((byte & 0x80) === 0) return value;
     }
@@ -170,13 +198,37 @@ export function verifyOrderTx(txBase64: string, expected: OrderTxExpectation): V
     throw new TxCheckError("compute-budget");
   }
 
+  // The order instruction itself: market-order discriminator + IOC packet, fixed account layout,
+  // and the wallet's own trader account.
+  const d = order.data;
+  if (
+    d.length <= PLACE_MARKET_ORDER_DISCRIMINATOR.length ||
+    PLACE_MARKET_ORDER_DISCRIMINATOR.some((b, i) => d[i] !== b) ||
+    d[PLACE_MARKET_ORDER_DISCRIMINATOR.length] !== IOC_PACKET_TAG
+  ) {
+    throw new TxCheckError("order-instruction");
+  }
+  const acc = order.accounts;
+  const key = (i: number) => keys[acc[i] as number];
+  if (
+    acc.length < MIN_ORDER_ACCOUNTS ||
+    key(0) !== phoenix ||
+    key(1) !== PHOENIX_LOG_AUTHORITY ||
+    key(2) !== PHOENIX_GLOBAL_CONFIG ||
+    acc[3] !== 0
+  ) {
+    throw new TxCheckError("order-instruction");
+  }
+  if (key(4) !== expected.traderAccount) throw new TxCheckError("trader-account");
+
   const isWritable = (i: number) =>
     i < numRequired ? i < numRequired - numReadonlySigned : i < numKeys - numReadonlyUnsigned;
-  const allowed = new Set([0, ...order.accounts]);
+  // Fee payer plus the order's own accounts from the global config on; never the program or log authority.
+  const allowed = new Set([0, ...acc.slice(2)]);
   const writable: string[] = [];
   for (let i = 0; i < numKeys; i++) {
     if (!isWritable(i)) continue;
-    if (!allowed.has(i) || i === cu.programIndex || i === order.programIndex) {
+    if (!allowed.has(i) || i === cu.programIndex || i === order.programIndex || i === acc[1]) {
       throw new TxCheckError("writable-accounts");
     }
     writable.push(keys[i] as string);

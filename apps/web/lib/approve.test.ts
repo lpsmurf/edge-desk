@@ -1,6 +1,6 @@
 import { createTicket, type Ticket, type TicketEvent, transition } from "@edge-desk/ticket";
 import { describe, expect, it } from "vitest";
-import { approveAction, clientQuoteTimes, lateBySec, sameRequest } from "./approve";
+import { approveAction, clientQuoteTimes, lateBySec, nextPollDelay, sameRequest } from "./approve";
 
 const T0 = Date.parse("2026-12-03T00:00:00Z");
 const request = { symbol: "SOL", side: "short" as const, baseUnits: 0.01, maxSlippageBps: 50 };
@@ -80,5 +80,21 @@ describe("client deadline", () => {
   it("lateBySec reports how far past the deadline the wallet answered", () => {
     expect(lateBySec({ expiresAtMs: 10_000 }, 9_000)).toBe(0);
     expect(lateBySec({ expiresAtMs: 10_000 }, 14_200)).toBe(5);
+  });
+});
+
+describe("confirmation polling", () => {
+  it("backs off on fetch errors and resets after an answer", () => {
+    expect(nextPollDelay(3_000, false)).toBe(6_000);
+    expect(nextPollDelay(6_000, false)).toBe(12_000);
+    expect(nextPollDelay(12_000, false)).toBe(15_000);
+    expect(nextPollDelay(15_000, true)).toBe(3_000);
+  });
+  it("a failed status settles an unknown ticket and lifts the re-quote hold", () => {
+    const u = at(Q, { type: "simulated" }, { type: "request-signature" }, { type: "unknown", reason: "x" });
+    const f = transition(u, { type: "fail", failure: { code: "tx-failed", message: "x" } }, T0 + 2000);
+    expect(f.state).toBe("failed");
+    expect(f.unknownAtMs).toBeNull();
+    expect(approveAction({ ...base, ticket: f, nowMs: T0 + 2000 }).kind).toBe("requote");
   });
 });
