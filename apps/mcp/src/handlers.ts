@@ -15,6 +15,7 @@ import {
 import {
   checkQuoteLimits,
   DEFAULT_TICKET_LIMITS,
+  expectedOrderFromSummary,
   isPublicKey,
   type TicketLimits,
   TxCheckError,
@@ -247,7 +248,20 @@ async function preparePhoenix(
   try {
     const traderAccount = await traderAccountFor(p.authority);
     if (summary.traderAccount !== traderAccount) throw new TxCheckError("trader-account");
-    verifyOrderTx(txBase64, { feePayer: p.authority, traderAccount, phoenixProgramId: PHOENIX_PROGRAM_ID });
+    // The summary against the request, then the bytes against the summary (same as the web route).
+    const expected = expectedOrderFromSummary(summary, {
+      symbol: p.symbol,
+      side: p.side === "buy" ? "long" : "short",
+      baseUnits: p.baseUnits,
+      maxSlippageBps,
+    });
+    verifyOrderTx(txBase64, {
+      feePayer: p.authority,
+      traderAccount,
+      phoenixProgramId: PHOENIX_PROGRAM_ID,
+      order: expected.order,
+      recentBlockhash: expected.recentBlockhash,
+    });
   } catch {
     return {
       status: "unavailable",
