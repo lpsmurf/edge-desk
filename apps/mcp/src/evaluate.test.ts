@@ -104,10 +104,44 @@ describe("evaluateWorldMarket handler", () => {
     expect((await make().evaluateWorldMarket({ ...live(), stakeUsd: 1001 })).ok).toBe(false);
   });
 
-  it("gives an unsupported verdict for the barrier market", async () => {
-    const r = await make().evaluateWorldMarket(barrier());
+  it("barrier market: needs a YTD extreme, asks for the long-window vol, then prices the touch", async () => {
+    const seen: ({ openTimeMs?: number; longVol?: boolean } | undefined)[] = [];
+    const longRef: ReferenceSource = async (_asset, _now, opts) => {
+      seen.push(opts);
+      return {
+        spotUsd: 51_987,
+        sigmaAnnual: 0.5,
+        readAtMs: NOW_MS - 1000,
+        source: "fake Phoenix (14 d hourly)",
+        volWindow: "14 d of closed 1h candles (336 hourly returns)",
+      };
+    };
+    const h = make(undefined, longRef);
+    const none = await h.evaluateWorldMarket(barrier());
+    if (!none.ok) throw new Error(none.reason);
+    expect(none.evaluation.verdict).toBe("not-actionable");
+    expect(none.evaluation.reasons[0]).toContain("needs YTD extreme");
+    expect(seen[0]?.longVol).toBe(true);
+
+    const observedAt = new Date(NOW_MS - 3_600_000).toISOString();
+    const r = await h.evaluateWorldMarket({
+      ...barrier(),
+      ytdExtreme: { kind: "low", valueUsd: 74_500, source: "user-confirmed", observedAt },
+    });
     if (!r.ok) throw new Error(r.reason);
-    expect(r.evaluation.verdict).toBe("unsupported");
+    const f = r.evaluation.fair;
+    if (f?.method !== "barrier-touch") throw new Error("expected a barrier fair value");
+    expect(f.yes).toBeGreaterThan(0.3);
+    expect(f.yes).toBeLessThan(0.33);
+    expect(f.model).toBe("touch, zero drift, continuous monitoring");
+    expect(f.inputs.ytdSource).toBe("user-confirmed");
+    expect(r.evaluation.verdict).toBe("edge-yes");
+
+    const bad = await h.evaluateWorldMarket({
+      ...barrier(),
+      ytdExtreme: { kind: "low", valueUsd: 74_500, source: "x", observedAt: "yesterday" },
+    });
+    expect(bad.ok).toBe(false);
   });
 
   it("stores evaluations for 5 minutes", async () => {

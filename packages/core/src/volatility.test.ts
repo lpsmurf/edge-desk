@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { realizedVolAnnualized } from "./volatility.js";
+import { LONG_VOL_WINDOW_HOURS, longWindowVolAnnualized, realizedVolAnnualized } from "./volatility.js";
 
 describe("realizedVolAnnualized", () => {
   // closes 100,101,100: returns r1=ln(1.01), r2=ln(100/101)=-r1; mean 0
@@ -27,5 +27,18 @@ describe("realizedVolAnnualized", () => {
   });
   it("throws on non-positive closes", () => {
     expect(() => realizedVolAnnualized([100, 0, 100], 1)).toThrow();
+  });
+});
+
+describe("longWindowVolAnnualized", () => {
+  it("uses the last 337 hourly closes and annualises per hour", () => {
+    const closes = Array.from({ length: 400 }, (_, i) => 100 * (i % 2 === 0 ? 1 : 1.01));
+    const r = longWindowVolAnnualized(closes, 0);
+    expect(r.bars).toBe(LONG_VOL_WINDOW_HOURS + 1);
+    expect(r.sigmaAnnual).toBeCloseTo(realizedVolAnnualized(closes.slice(-337), 60, 0), 12);
+    expect(r.window).toContain("14 d");
+  });
+  it("refuses a window shorter than 14 days", () => {
+    expect(() => longWindowVolAnnualized(Array(336).fill(100))).toThrow(/14-day/);
   });
 });

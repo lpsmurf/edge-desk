@@ -1,6 +1,7 @@
 // Evaluate one World market read through World's MCP against a Phoenix reference (spec 011 T004).
 // Pure: no I/O, no clock (the caller passes nowMs). Structural input so core never imports venue-world.
 
+import { BARRIER_MODEL_CONTINUOUS, barrierTouch } from "./barrier.js";
 import { asksFor, type FillResult, walkBook, walkBookWhole } from "./depth.js";
 import { feeBreakdown } from "./fees.js";
 import { FRESHNESS_LIMITS_MS } from "./freshness.js";
@@ -36,6 +37,11 @@ export interface WorldEvalMarket {
   book: TopOfBookWithTs;
   readAtMs: number;
   source: string;
+  /** Barrier markets: the threshold in USD. */
+  barrierUsd?: number;
+  /** Barrier markets: the touch window from the rule (Unix seconds, UTC calendar year). */
+  barrierWindowStartSec?: number;
+  barrierWindowEndSec?: number;
 }
 
 export interface PhoenixReference {
@@ -45,6 +51,19 @@ export interface PhoenixReference {
   source: string;
   /** Phoenix 1m close of the minute ending at the market's open time, when within the candle lookback. */
   openRefUsd?: number;
+  /** Which candles sigmaAnnual came from (barrier markets need the long window, spec 013 FR-002). */
+  volWindow?: string;
+}
+
+/** Year-to-date extreme for barrier markets: an explicit input, never inferred from candles (spec 013 FR-004). */
+export interface YtdExtreme {
+  /** "low" for barrier-low markets, "high" for barrier-high. */
+  kind: "low" | "high";
+  valueUsd: number;
+  /** Where the value came from (World metadata, a public price API, user-confirmed). */
+  source: string;
+  /** When the extreme was read; it covers the window up to this time. */
+  observedAtMs: number;
 }
 
 export interface EvaluateParams {
@@ -60,6 +79,8 @@ export interface EvaluateParams {
   protocolFeePerContract?: number;
   /** Platform fee scale 0–999. Default 0: orders via PayBox carry no Edge Desk fee. */
   platformFeeScale?: number;
+  /** Barrier markets only: the year-to-date low (barrier-low) or high (barrier-high). */
+  ytdExtreme?: YtdExtreme;
 }
 
 export type EvaluationVerdict =
@@ -89,16 +110,42 @@ export interface EvaluationInput {
   ageMs: number;
 }
 
+export interface UpDownFair {
+  yes: number;
+  no: number;
+  method: "updown-lognormal-twap";
+  inputs: { S: number; K: number; tauSec: number; sigmaAnnual: number; twapSec: number };
+}
+
+export interface BarrierFair {
+  yes: number;
+  no: number;
+  method: "barrier-touch";
+  /** e.g. "touch, zero drift, continuous monitoring" */
+  model: string;
+  alreadyTouched: boolean;
+  /** fair YES < 0.005: shown as ≈0, no edge claimed */
+  nearZero: boolean;
+  inputs: {
+    S: number;
+    B: number;
+    direction: "low" | "high";
+    /** seconds to the end of the touch window */
+    tauSec: number;
+    windowEnd: string;
+    sigmaAnnual: number;
+    volWindow: string;
+    ytdExtremeUsd: number;
+    ytdSource: string;
+    ytdObservedAt: string;
+  };
+}
+
 export interface Evaluation {
   ticker: string;
   verdict: EvaluationVerdict;
   reasons: string[];
-  fair: {
-    yes: number;
-    no: number;
-    method: "updown-lognormal-twap";
-    inputs: { S: number; K: number; tauSec: number; sigmaAnnual: number; twapSec: number };
-  } | null;
+  fair: UpDownFair | BarrierFair | null;
   sides: { yes: SideEval | null; no: SideEval | null };
   best: "yes" | "no" | null;
   suggestedStakeUsd: number;
@@ -163,11 +210,43 @@ function evalSide(
   return { fill, price, fees, netEdgePerContract, netEdgeUsd: netEdgePerContract * fill.contracts };
 }
 
+/** Max age of a YTD extreme: older readings leave too long an unobserved gap before now. */
+export const YTD_EXTREME_MAX_AGE_MS = 24 * 3600_000;
+const YTD_FUTURE_SKEW_MS = 60_000;
+
+/** Why a barrier market can't be priced with these inputs (YTD extreme, touch window, long vol), or null. */
+function barrierInputRefusal(m: WorldEvalMarket, ref: PhoenixReference, p: EvaluateParams): string | null {
+  const want = m.kind === "barrier-low" ? "low" : "high";
+  const ytd = p.ytdExtreme;
+  if (ytd === undefined) {
+    return `needs YTD extreme: pass the year-to-date ${want} with its source and time (never inferred from candles)`;
+  }
+  if (ytd.kind !== want)
+    return `needs YTD extreme: this market needs the year-to-date ${want}, got ${ytd.kind}`;
+  if (!(Number.isFinite(ytd.valueUsd) && ytd.valueUsd > 0)) return "YTD extreme must be a positive USD price";
+  if (ytd.source.trim() === "") return "YTD extreme needs a source";
+  const startMs = (m.barrierWindowStartSec as number) * 1000;
+  if (p.nowMs < startMs) return "touch window has not started yet";
+  if (!Number.isFinite(ytd.observedAtMs)) return "YTD extreme needs a valid observation time";
+  if (ytd.observedAtMs > p.nowMs + YTD_FUTURE_SKEW_MS) return "YTD extreme observation time is in the future";
+  if (ytd.observedAtMs < startMs) return "YTD extreme was observed before the touch window started";
+  const age = p.nowMs - ytd.observedAtMs;
+  if (age > YTD_EXTREME_MAX_AGE_MS) {
+    return `YTD extreme is ${Math.round(age / 3600_000)} h old, limit ${YTD_EXTREME_MAX_AGE_MS / 3600_000} h`;
+  }
+  if (ref.volWindow === undefined) {
+    return "missing input: long-window volatility (14 d of hourly candles); the short Up/Down window is not used";
+  }
+  return null;
+}
+
 /**
  * Fair value, depth-walked fill, fees, net edge and a Kelly stake for one World market.
- * Verdict rules (spec 011 T004), in order: unsupported kind → closed/expired → inside the
- * settlement TWAP window → stale (World book or Phoenix; numbers still returned for display)
- * → no liquidity → edge-yes / edge-no / no-edge. suggestedStakeUsd is 0 unless the verdict is an edge.
+ * Verdict rules (spec 011 T004, spec 013), in order: unsupported kind → closed/expired → inside the
+ * settlement TWAP window (Up/Down) or missing YTD extreme / long vol (barrier) → already touched
+ * (barrier, fair YES = 1) → stale (World book or Phoenix; numbers still returned for display)
+ * → no liquidity → fair YES ≈0 (barrier, no-edge) → edge-yes / edge-no / no-edge.
+ * suggestedStakeUsd is 0 unless the verdict is an edge.
  */
 export function evaluateWorldMarket(
   m: WorldEvalMarket,
@@ -238,14 +317,21 @@ export function evaluateWorldMarket(
     ...rest,
   });
 
-  // 1. market types we can't price yet
-  if (m.kind === "barrier-low" || m.kind === "barrier-high") {
-    return result("unsupported", ["unsupported market type: barrier markets are priced in spec 013"]);
-  }
-  if (m.kind !== "updown") {
+  // 1. market types we can't price
+  const barrierKind = m.kind === "barrier-low" || m.kind === "barrier-high";
+  if (!barrierKind && m.kind !== "updown") {
     return result("unsupported", [`unsupported market type: ${m.unsupportedReason ?? "unknown"}`]);
   }
-  if (!(Number.isInteger(twapSec) && twapSec > 0)) {
+  if (barrierKind) {
+    const ok =
+      m.barrierUsd !== undefined &&
+      m.barrierUsd > 0 &&
+      Number.isFinite(m.barrierUsd) &&
+      Number.isInteger(m.barrierWindowStartSec) &&
+      Number.isInteger(m.barrierWindowEndSec) &&
+      (m.barrierWindowEndSec as number) > (m.barrierWindowStartSec as number);
+    if (!ok) return result("unsupported", ["unsupported market type: barrier rule not fully parsed"]);
+  } else if (!(Number.isInteger(twapSec) && twapSec > 0)) {
     return result("not-actionable", ["missing input: settlement TWAP window"]);
   }
 
@@ -257,12 +343,36 @@ export function evaluateWorldMarket(
   }
   if (nowMs >= closeMs) return result("not-actionable", ["market is past its close time"]);
 
-  // 3. inside the settlement TWAP window
+  // 3. market-specific inputs: settlement TWAP window and open price (Up/Down), YTD extreme (barrier)
   const tauSec = (closeMs - nowMs) / 1000;
-  if (tauSec <= twapSec) {
-    return result("not-actionable", [`inside settlement window: ${tauSec} s left, TWAP ${twapSec} s`]);
+  if (!barrierKind) {
+    if (tauSec <= twapSec) {
+      return result("not-actionable", [`inside settlement window: ${tauSec} s left, TWAP ${twapSec} s`]);
+    }
+    if (m.openPriceUsd === undefined) return result("not-actionable", ["missing input: open price"]);
+  } else {
+    const refusal = barrierInputRefusal(m, ref, p);
+    if (refusal !== null) return result("not-actionable", [refusal]);
+    const ytd = p.ytdExtreme as YtdExtreme;
+    inputs.push({
+      name: "barrier",
+      value: m.barrierUsd as number,
+      source: m.source,
+      ageMs: nowMs - m.readAtMs,
+    });
+    inputs.push({
+      name: `YTD ${ytd.kind}`,
+      value: ytd.valueUsd,
+      source: ytd.source,
+      ageMs: nowMs - ytd.observedAtMs,
+    });
+    assumptions.push(
+      `model: ${BARRIER_MODEL_CONTINUOUS} (rule says "at any point"); constant volatility, no jumps`,
+      `touch window ends ${new Date((m.barrierWindowEndSec as number) * 1000).toISOString()} (rule year, UTC assumed)`,
+      "Phoenix mark used as the Chainlink BTC/USD price; no basis applied",
+      `YTD ${ytd.kind} covers the window up to ${new Date(ytd.observedAtMs).toISOString()}; no touch assumed since then unless Phoenix spot is through the barrier`,
+    );
   }
-  if (m.openPriceUsd === undefined) return result("not-actionable", ["missing input: open price"]);
 
   // 4. freshness
   const reasons: string[] = [];
@@ -280,19 +390,58 @@ export function evaluateWorldMarket(
   const stale = reasons.length > 0;
 
   // 5. fair value
-  const yes = fairYes({
-    S: ref.spotUsd,
-    K: m.openPriceUsd,
-    tauSec,
-    sigmaAnnual: ref.sigmaAnnual,
-    twapSec,
-  }).pYes;
-  const fair: NonNullable<Evaluation["fair"]> = {
-    yes,
-    no: 1 - yes,
-    method: "updown-lognormal-twap",
-    inputs: { S: ref.spotUsd, K: m.openPriceUsd, tauSec, sigmaAnnual: ref.sigmaAnnual, twapSec },
-  };
+  let fair: UpDownFair | BarrierFair;
+  if (!barrierKind) {
+    const K = m.openPriceUsd as number;
+    const yes = fairYes({ S: ref.spotUsd, K, tauSec, sigmaAnnual: ref.sigmaAnnual, twapSec }).pYes;
+    fair = {
+      yes,
+      no: 1 - yes,
+      method: "updown-lognormal-twap",
+      inputs: { S: ref.spotUsd, K, tauSec, sigmaAnnual: ref.sigmaAnnual, twapSec },
+    };
+  } else {
+    const ytd = p.ytdExtreme as YtdExtreme;
+    const B = m.barrierUsd as number;
+    const direction = m.kind === "barrier-low" ? "low" : "high";
+    const windowEndSec = m.barrierWindowEndSec as number;
+    const touchTauSec = windowEndSec - nowMs / 1000;
+    const r = barrierTouch({
+      direction,
+      S: ref.spotUsd,
+      B,
+      tauSec: touchTauSec,
+      sigmaAnnual: ref.sigmaAnnual,
+      extremeSoFar: ytd.valueUsd,
+    });
+    if (!r.ok) return result("not-actionable", [`cannot price barrier: ${r.error}`]);
+    fair = {
+      yes: r.pYes,
+      no: 1 - r.pYes,
+      method: "barrier-touch",
+      model: r.model,
+      alreadyTouched: r.alreadyTouched,
+      nearZero: r.nearZero,
+      inputs: {
+        S: ref.spotUsd,
+        B,
+        direction,
+        tauSec: touchTauSec,
+        windowEnd: new Date(windowEndSec * 1000).toISOString(),
+        sigmaAnnual: ref.sigmaAnnual,
+        volWindow: ref.volWindow as string,
+        ytdExtremeUsd: ytd.valueUsd,
+        ytdSource: ytd.source,
+        ytdObservedAt: new Date(ytd.observedAtMs).toISOString(),
+      },
+    };
+    if (r.alreadyTouched) {
+      const why = (direction === "low" ? ytd.valueUsd < B : ytd.valueUsd > B)
+        ? `YTD ${ytd.kind} ${ytd.valueUsd} (${ytd.source}) is through the barrier ${B}`
+        : `Phoenix spot ${ref.spotUsd} is through the barrier ${B}`;
+      return result("not-actionable", ["already touched; check settlement", why, ...reasons], { fair });
+    }
+  }
 
   // 6. sides
   const sides = {
@@ -313,6 +462,10 @@ export function evaluateWorldMarket(
       : "no";
   const bestSide = sides[best] as SideEval;
   if (stale) return result("stale", reasons, { fair, sides, best });
+  if (fair.method === "barrier-touch" && fair.nearZero) {
+    reasons.unshift(`fair YES ≈0 (${fair.yes.toExponential(2)} < 0.005): no edge claimed, fees dominate`);
+    return result("no-edge", reasons, { fair, sides, best });
+  }
   if (!(bestSide.netEdgePerContract >= minNetEdge)) {
     reasons.unshift(
       `best net edge ${bestSide.netEdgePerContract.toFixed(4)} below minimum ${minNetEdge.toFixed(4)}`,

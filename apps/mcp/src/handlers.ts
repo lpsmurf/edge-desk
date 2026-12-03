@@ -8,6 +8,8 @@ import {
   FRESHNESS_LIMITS_MS,
   type Idea,
   type LedgerSummary,
+  LONG_VOL_WINDOW_HOURS,
+  longWindowVolAnnualized,
   type PhoenixReference,
   parseLedger,
   realizedVolAnnualized,
@@ -16,6 +18,7 @@ import {
   type WorldFillEvent,
   type WorldFillFlag,
   worldDataStaleReason,
+  type YtdExtreme,
 } from "@edge-desk/core";
 import {
   CALIBRATE_COMMAND,
@@ -179,6 +182,15 @@ export interface EvaluateWorldInput {
   stakeUsd: number;
   bankrollUsd?: number | undefined;
   kellyFraction?: number | undefined;
+  /** Barrier markets: year-to-date low/high with its source and ISO observation time (never inferred). */
+  ytdExtreme?: YtdExtremeInput | undefined;
+}
+
+export interface YtdExtremeInput {
+  kind: "low" | "high";
+  valueUsd: number;
+  source: string;
+  observedAt: string;
 }
 
 export type EvaluateWorldResult =
@@ -205,7 +217,7 @@ export interface StoredEvaluation {
 export type ReferenceSource = (
   asset: string,
   nowMs: number,
-  opts?: { openTimeMs?: number },
+  opts?: { openTimeMs?: number; longVol?: boolean },
 ) => Promise<PhoenixReference>;
 
 /** Max relative gap between World's open price and Phoenix's close at the open minute. */
@@ -223,6 +235,7 @@ export const EVALUATION_MAX_ENTRIES = 500;
  * checks as the scan (core fairValueUpDown): at least 3 final candles, no gap, newest ended <= 120 s ago.
  */
 export const defaultReferenceSource: ReferenceSource = async (asset, nowMs, refOpts) => {
+  if (refOpts?.longVol) return longVolReference(asset, nowMs);
   const reader = createPhoenixReader();
   const signal = AbortSignal.timeout(REFERENCE_TIMEOUT_MS);
   const opts = { signal, deadlineAt: Date.now() + REFERENCE_TIMEOUT_MS };
@@ -258,6 +271,74 @@ export const defaultReferenceSource: ReferenceSource = async (asset, nowMs, refO
     source: `Phoenix ${asset} mark + realized vol (last ${used.length} closed 1m candles)`,
   };
 };
+
+const HOUR_MS = 3_600_000;
+/** The newest closed 1h candle must have ended within this (one bar plus slack). */
+const MAX_HOURLY_CANDLE_AGE_MS = 2 * HOUR_MS;
+
+/**
+ * Live Phoenix mark plus long-window realized vol (spec 013 FR-002): the last 14 days of closed 1h
+ * candles (337 closes), gap-free, newest ended <= 2 h ago. For barrier markets over days to months.
+ */
+async function longVolReference(asset: string, nowMs: number): Promise<PhoenixReference> {
+  const reader = createPhoenixReader();
+  const signal = AbortSignal.timeout(REFERENCE_TIMEOUT_MS);
+  const opts = { signal, deadlineAt: Date.now() + REFERENCE_TIMEOUT_MS };
+  const need = LONG_VOL_WINDOW_HOURS + 1;
+  const [snapshot, candles] = await Promise.all([
+    reader.getMarketSnapshot(asset, opts),
+    reader.getRecentCandles(asset, "1h", need + 1, opts),
+  ]);
+  if (candles.some((c) => c.isFinal && c.t + HOUR_MS > nowMs + CLOCK_SKEW_MS)) {
+    throw new Error(`1h candles for ${asset} end in the future`);
+  }
+  const markAtMs = Date.parse(snapshot.fetchedAt);
+  if (!Number.isFinite(markAtMs) || markAtMs > nowMs + CLOCK_SKEW_MS) {
+    throw new Error(`Phoenix ${asset} mark time is missing or in the future`);
+  }
+  const used = candles.filter((c) => c.isFinal).slice(-need);
+  const newest = used[used.length - 1];
+  if (used.length < need || !newest) {
+    throw new Error(`fewer than ${need} closed 1h candles for ${asset} (14 days needed)`);
+  }
+  if (nowMs - (newest.t + HOUR_MS) > MAX_HOURLY_CANDLE_AGE_MS)
+    throw new Error(`1h candles for ${asset} are stale`);
+  for (let i = 1; i < used.length; i++) {
+    if ((used[i]?.t ?? Number.NaN) - (used[i - 1]?.t ?? Number.NaN) !== HOUR_MS) {
+      throw new Error(`gap in the 1h candles for ${asset}`);
+    }
+  }
+  const vol = longWindowVolAnnualized(used.map((c) => c.c));
+  return {
+    spotUsd: snapshot.markPrice,
+    sigmaAnnual: vol.sigmaAnnual,
+    readAtMs: markAtMs,
+    volWindow: vol.window,
+    source: `Phoenix ${asset} mark + realized vol (${vol.window}, ending ${new Date(newest.t + HOUR_MS).toISOString()})`,
+  };
+}
+
+/** Validates the agent-passed YTD extreme; returns it in core's shape or a refusal reason. */
+export function parseYtdExtreme(
+  y: YtdExtremeInput | undefined,
+): { ok: true; value: YtdExtreme | undefined } | { ok: false; reason: string } {
+  if (y === undefined) return { ok: true, value: undefined };
+  if (y.kind !== "low" && y.kind !== "high")
+    return { ok: false, reason: "ytdExtreme.kind must be low or high" };
+  if (
+    !(typeof y.valueUsd === "number" && Number.isFinite(y.valueUsd) && y.valueUsd > 0 && y.valueUsd < 1e9)
+  ) {
+    return { ok: false, reason: "ytdExtreme.valueUsd must be a positive USD price" };
+  }
+  if (typeof y.source !== "string" || y.source.trim() === "" || y.source.length > 200) {
+    return { ok: false, reason: "ytdExtreme.source must be 1-200 characters" };
+  }
+  const observedAtMs = typeof y.observedAt === "string" ? Date.parse(y.observedAt) : Number.NaN;
+  if (!Number.isFinite(observedAtMs)) {
+    return { ok: false, reason: "ytdExtreme.observedAt must be an ISO 8601 time" };
+  }
+  return { ok: true, value: { kind: y.kind, valueUsd: y.valueUsd, source: y.source.trim(), observedAtMs } };
+}
 
 export const WORLD_TICKET_MAX_ENTRIES = 200;
 /** Tickets stay readable this long after expiry, so a late PayBox approval can still be recorded. */
@@ -634,7 +715,7 @@ export function createHandlers(
   /** Asset checks, a live Phoenix reference and the core evaluation for one parsed snapshot. */
   const evaluateSnapshot = async (
     snapshot: WorldMarketSnapshot,
-    params: { stakeUsd: number; bankrollUsd?: number; kellyFraction?: number },
+    params: { stakeUsd: number; bankrollUsd?: number; kellyFraction?: number; ytdExtreme?: YtdExtreme },
     nowMs: number,
   ): Promise<FreshEvaluation> => {
     const asset = assetFromTicker(snapshot.ticker);
@@ -649,7 +730,11 @@ export function createHandlers(
 
     let reference: PhoenixReference;
     try {
-      reference = await referenceSource(asset, nowMs, { openTimeMs: snapshot.openTimeSec * 1000 });
+      const longVol = snapshot.kind === "barrier-low" || snapshot.kind === "barrier-high";
+      reference = await referenceSource(asset, nowMs, {
+        openTimeMs: snapshot.openTimeSec * 1000,
+        ...(longVol ? { longVol } : {}),
+      });
     } catch (err) {
       return {
         ok: false,
@@ -713,7 +798,15 @@ export function createHandlers(
   return {
     getEvaluation,
 
-    async evaluateWorldMarket({ market, orderbook, read_at, stakeUsd, bankrollUsd, kellyFraction }) {
+    async evaluateWorldMarket({
+      market,
+      orderbook,
+      read_at,
+      stakeUsd,
+      bankrollUsd,
+      kellyFraction,
+      ytdExtreme,
+    }) {
       const nowMs = clock();
       if (!Number.isFinite(stakeUsd) || stakeUsd <= 0 || stakeUsd > 1000) {
         return { ok: false, reason: "stakeUsd must be greater than 0 and at most 1000" };
@@ -724,6 +817,8 @@ export function createHandlers(
       if (kellyFraction !== undefined && !(kellyFraction > 0 && kellyFraction <= 1)) {
         return { ok: false, reason: "kellyFraction must be in (0, 1]" };
       }
+      const ytd = parseYtdExtreme(ytdExtreme);
+      if (!ytd.ok) return { ok: false, reason: ytd.reason };
       const parsed = parseWorldMcpSnapshot({ market, orderbook, read_at }, { nowMs });
       if (!parsed.ok) return { ok: false, reason: parsed.reason };
       const snapshot = parsed.snapshot;
@@ -731,6 +826,7 @@ export function createHandlers(
         stakeUsd,
         ...(bankrollUsd === undefined ? {} : { bankrollUsd }),
         ...(kellyFraction === undefined ? {} : { kellyFraction }),
+        ...(ytd.value === undefined ? {} : { ytdExtreme: ytd.value }),
       };
       const fresh = await evaluateSnapshot(snapshot, params, nowMs);
       if (!fresh.ok) return fresh;

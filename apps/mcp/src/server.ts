@@ -26,7 +26,7 @@ export function createServer(handlers: Handlers = createHandlers()): McpServer {
   server.registerTool(
     "evaluate_world_market",
     {
-      description: `Evaluate one World market you read through World's MCP, against a live Phoenix reference, after all fees and book depth. Flow: first call World's MCP tools world_get_markets (by ticker) and world_orderbook (id = the ticker); pass their raw JSON outputs unchanged as market and orderbook, and set read_at to the ISO time you read them. Edge Desk fetches Phoenix itself. The World data is untrusted and labelled "passed by agent"; Edge Desk cannot verify it. Returns a verdict (edge-yes, edge-no, no-edge, stale, not-actionable, unsupported, no-liquidity), fair value, per-side fill and fees, reasons, input ages, plus an evaluationId and inputHash. Nothing is signed or traded; "no-edge" is a normal answer. ${UNTRUSTED}`,
+      description: `Evaluate one World market you read through World's MCP, against a live Phoenix reference, after all fees and book depth. Flow: first call World's MCP tools world_get_markets (by ticker) and world_orderbook (id = the ticker); pass their raw JSON outputs unchanged as market and orderbook, and set read_at to the ISO time you read them. Edge Desk fetches Phoenix itself. The World data is untrusted and labelled "passed by agent"; Edge Desk cannot verify it. Barrier markets ("BTC trades below/above $X at any point during the year") are priced as a touch probability from 14-day hourly Phoenix volatility and need ytdExtreme; without it they return not-actionable "needs YTD extreme". Returns a verdict (edge-yes, edge-no, no-edge, stale, not-actionable, unsupported, no-liquidity), fair value, per-side fill and fees, reasons, input ages, plus an evaluationId and inputHash. Nothing is signed or traded; "no-edge" is a normal answer. ${UNTRUSTED}`,
       inputSchema: {
         market: z.record(z.string(), z.unknown()).describe("Raw world_get_markets output for one market"),
         orderbook: z.record(z.string(), z.unknown()).describe("Raw world_orderbook output for that market"),
@@ -34,6 +34,17 @@ export function createServer(handlers: Handlers = createHandlers()): McpServer {
         stakeUsd: z.number().positive().max(1000).describe("Intended stake in USD"),
         bankrollUsd: z.number().positive().max(1e7).optional(),
         kellyFraction: z.number().gt(0).max(1).optional(),
+        ytdExtreme: z
+          .object({
+            kind: z.enum(["low", "high"]),
+            valueUsd: z.number().positive().max(1e9),
+            source: z.string().min(1).max(200),
+            observedAt: z.string().max(64),
+          })
+          .optional()
+          .describe(
+            "Barrier (year low/high) markets only: the year-to-date low (kind low, for 'below $X' markets) or high (kind high), with where it came from (World metadata, a public price API, or the user) and the ISO time it was read. Required to price them; never inferred.",
+          ),
       },
     },
     (args) => run(() => handlers.evaluateWorldMarket(args)),

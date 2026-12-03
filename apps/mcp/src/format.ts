@@ -42,6 +42,15 @@ function inputValue(name: string, v: unknown): string {
 export function evaluationText(e: Evaluation): string[] {
   const lines = [`${e.ticker}: ${e.verdict.toUpperCase()}`];
   if (e.fair) lines.push(`fair YES ${e.fair.yes.toFixed(4)}  NO ${e.fair.no.toFixed(4)}  (${e.fair.method})`);
+  if (e.fair?.method === "barrier-touch") {
+    const f = e.fair;
+    lines.push(
+      `  model: ${f.model}${f.nearZero ? "  (fair ≈0)" : ""}`,
+      `  barrier ${f.inputs.direction} ${f.inputs.B}, spot ${f.inputs.S}, ${(f.inputs.tauSec / 86_400).toFixed(1)} d to ${f.inputs.windowEnd}`,
+      `  sigma ${f.inputs.sigmaAnnual.toFixed(4)} from ${f.inputs.volWindow}`,
+      `  YTD ${f.inputs.direction} ${f.inputs.ytdExtremeUsd} [${f.inputs.ytdSource}, ${f.inputs.ytdObservedAt}]`,
+    );
+  }
   lines.push("sides:", ...sideLines("YES", e.sides.yes), ...sideLines("NO", e.sides.no));
   lines.push(
     `suggested stake ${usd(e.suggestedStakeUsd)}${e.best ? `  (best side ${e.best.toUpperCase()})` : ""}`,

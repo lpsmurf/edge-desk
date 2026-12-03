@@ -1,3 +1,4 @@
+export * from "./barrier.js";
 export * from "./copy/index.js";
 export * from "./depth.js";
 export * from "./devig.js";

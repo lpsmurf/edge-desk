@@ -30,6 +30,9 @@ export interface WorldMarketSnapshot {
   /** true when metadata.open_price matched the "Price to beat" subtitle to the cent. */
   openPriceVerified?: boolean;
   barrierUsd?: number;
+  /** Barrier markets: the rule's touch window, the calendar year in UTC (Unix seconds). */
+  barrierWindowStartSec?: number;
+  barrierWindowEndSec?: number;
   settlementSource: string | null;
   twapSeconds?: number;
   openTimeSec: number;
@@ -109,6 +112,16 @@ const UPDOWN_TEMPLATE =
 /** World's exact Up/Down settlement description (secondary rule, 2026-12-03): a time-weighted average. */
 const UPDOWN_SECONDARY_TEMPLATE =
   "This market is settled using the {source} price feed. The open price is the {source} price at market open time, and the close price is the {source} price at market close time. Each price is a time-weighted average: over the {window}-second window ending at that time, the {source} price is continuously averaged, and that average is the value used to settle.";
+
+/**
+ * World's exact BTC year barrier rules (WXBTCYR, verified 2026-12-03): YES if Chainlink BTC/USD trades below
+ * (or above) the threshold at any point during the year, i.e. continuous touch. Only these exact texts are
+ * priced; anything else (daily closes, another asset, another wording) is unsupported.
+ */
+const BARRIER_PRIMARY =
+  /^Resolves YES if the price of Bitcoin \(BTC\/USD\) trades \{threshold\} at any point during (20[0-9]{2}); otherwise resolves NO\.$/;
+const BARRIER_SECONDARY =
+  /^The Bitcoin price is the BTC\/USD price reported on-chain by Chainlink; the (lowest|highest) price reached at any time during (20[0-9]{2}) determines resolution\.$/;
 
 const trunc = (s: string): string => (s.length > MAX_STR ? s.slice(0, MAX_STR) : s);
 
@@ -190,6 +203,8 @@ function classify(m: z.infer<typeof marketSchema>): {
   kind: WorldMarketKind;
   unsupportedReason?: string;
   barrierUsd?: number;
+  barrierWindowStartSec?: number;
+  barrierWindowEndSec?: number;
   openPriceUsd?: number;
   openPriceVerified?: boolean;
 } {
@@ -209,16 +224,40 @@ function classify(m: z.infer<typeof marketSchema>): {
     }
     return { kind: "updown", openPriceUsd, openPriceVerified: true };
   }
-  if (template.includes("at any point")) {
+  const primary = BARRIER_PRIMARY.exec(template.replace(/\s+/g, " ").trim());
+  if (primary) {
+    const secondary = BARRIER_SECONDARY.exec((m.rulesSecondary?.template ?? "").replace(/\s+/g, " ").trim());
+    if (!secondary || secondary[2] !== primary[1]) {
+      return { kind: "unsupported", unsupportedReason: "barrier settlement description not recognised" };
+    }
     const th = tokenString(m.rulesPrimary, "threshold");
     const hit = th ? /^(below|above) \$([0-9,]+(?:\.[0-9]+)?)$/.exec(th.trim()) : null;
-    if (hit?.[1] && hit[2]) {
-      const barrierUsd = Number(hit[2].replace(/,/g, ""));
-      if (Number.isFinite(barrierUsd) && barrierUsd > 0) {
-        return { kind: hit[1] === "below" ? "barrier-low" : "barrier-high", barrierUsd };
-      }
+    if (!hit?.[1] || !hit[2])
+      return { kind: "unsupported", unsupportedReason: "barrier threshold not parseable" };
+    // "below" must be settled on the year's lowest price, "above" on the highest.
+    if ((hit[1] === "below") !== (secondary[1] === "lowest")) {
+      return {
+        kind: "unsupported",
+        unsupportedReason: "barrier threshold and settlement description disagree",
+      };
     }
-    return { kind: "unsupported", unsupportedReason: "barrier threshold not parseable" };
+    const barrierUsd = Number(hit[2].replace(/,/g, ""));
+    if (!(Number.isFinite(barrierUsd) && barrierUsd > 0)) {
+      return { kind: "unsupported", unsupportedReason: "barrier threshold not parseable" };
+    }
+    const year = Number(primary[1]);
+    const barrierWindowStartSec = Date.UTC(year, 0, 1) / 1000;
+    const barrierWindowEndSec = Date.UTC(year + 1, 0, 1) / 1000;
+    const closeTimeSec = toInt(m.closeTime, "closeTime");
+    if (!(closeTimeSec > barrierWindowStartSec && closeTimeSec <= barrierWindowEndSec)) {
+      return { kind: "unsupported", unsupportedReason: `market close time is outside ${year}` };
+    }
+    return {
+      kind: hit[1] === "below" ? "barrier-low" : "barrier-high",
+      barrierUsd,
+      barrierWindowStartSec,
+      barrierWindowEndSec,
+    };
   }
   return { kind: "unsupported", unsupportedReason: "rules template not recognised" };
 }
@@ -312,6 +351,8 @@ function build(input: unknown, nowMs: number): WorldMarketSnapshot {
   if (cls.openPriceUsd !== undefined) snap.openPriceUsd = cls.openPriceUsd;
   if (cls.openPriceVerified !== undefined) snap.openPriceVerified = cls.openPriceVerified;
   if (cls.barrierUsd !== undefined) snap.barrierUsd = cls.barrierUsd;
+  if (cls.barrierWindowStartSec !== undefined) snap.barrierWindowStartSec = cls.barrierWindowStartSec;
+  if (cls.barrierWindowEndSec !== undefined) snap.barrierWindowEndSec = cls.barrierWindowEndSec;
   if (twapNum !== undefined) snap.twapSeconds = twapNum;
   return snap;
 }

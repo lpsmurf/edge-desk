@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { parseCliArgs } from "./cli-args.js";
 import { evaluationText, ideaRow } from "./format.js";
-import { createHandlers } from "./handlers.js";
+import { createHandlers, type YtdExtremeInput } from "./handlers.js";
 import { openOrderInWallet } from "./handoff.js";
 
 const USAGE = `usage: edge <command> [--json]
@@ -17,11 +17,31 @@ const USAGE = `usage: edge <command> [--json]
                             { market, orderbook, read_at } (raw world_get_markets / world_orderbook
                             output) and may carry stakeUsd, bankrollUsd, kellyFraction. Phoenix is
                             read live. Nothing is signed or traded.
+      [--ytd-low <usd> | --ytd-high <usd>] --ytd-source <text> [--ytd-observed-at <iso>]
+                            barrier (year low/high) markets: the year-to-date extreme and where it
+                            came from; observed-at defaults to now. Or ytdExtreme in the JSON.
   open <symbol> <long|short> <size> [--slippage 30] [--note "..."] [--print]
                             open a pre-filled Phoenix order in the web app (EDGE_DESK_URL,
                             default http://localhost:3055); you review and approve in Solflare.
                             --print only prints the link. Never signs.
 exit codes: 0 ok, 1 error or refused, 2 usage, 3 unavailable (e.g. no ledger yet)`;
+
+/** --ytd-low / --ytd-high with --ytd-source (and optional --ytd-observed-at); undefined when not given. */
+function ytdFromFlags(values: ReturnType<typeof parseCliArgs>["values"]): YtdExtremeInput | undefined {
+  const low = values["ytd-low"];
+  const high = values["ytd-high"];
+  if (low === undefined && high === undefined) return undefined;
+  if (low !== undefined && high !== undefined) throw new Error("pass --ytd-low or --ytd-high, not both");
+  const source = values["ytd-source"];
+  if (!source) throw new Error("--ytd-low/--ytd-high need --ytd-source (where the value came from)");
+  const raw = (low ?? high) as string;
+  return {
+    kind: low !== undefined ? "low" : "high",
+    valueUsd: raw.trim() === "" ? Number.NaN : Number(raw),
+    source,
+    observedAt: values["ytd-observed-at"] ?? new Date().toISOString(),
+  };
+}
 
 async function main(argv: string[]): Promise<number> {
   const { values, positionals } = parseCliArgs(argv);
@@ -76,6 +96,7 @@ async function main(argv: string[]): Promise<number> {
         throw new Error("pass --stake <usd> (or stakeUsd in the JSON)");
       }
       const opt = (k: string) => (typeof raw[k] === "number" ? (raw[k] as number) : undefined);
+      const ytdExtreme = ytdFromFlags(values) ?? (raw.ytdExtreme as YtdExtremeInput | undefined);
       const r = await h.evaluateWorldMarket({
         market: raw.market,
         orderbook: raw.orderbook,
@@ -83,6 +104,7 @@ async function main(argv: string[]): Promise<number> {
         stakeUsd: stake,
         bankrollUsd: opt("bankrollUsd"),
         kellyFraction: opt("kellyFraction"),
+        ytdExtreme,
       });
       out(r, () => {
         if (!r.ok) return console.log(`refused: ${r.reason}`);

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { barrierTouch } from "./barrier.js";
 import {
   type EvaluateParams,
   evaluateWorldMarket,
@@ -232,7 +233,7 @@ describe("evaluateWorldMarket verdicts", () => {
   it("unsupported for barrier and unrecognised markets, with no numbers", () => {
     const b = evaluateWorldMarket(market({ kind: "barrier-low" }), ref(), params());
     expect(b.verdict).toBe("unsupported");
-    expect(b.reasons[0]).toContain("spec 013");
+    expect(b.reasons[0]).toContain("barrier rule not fully parsed");
     expect(b.fair).toBeNull();
     expect(b.sides).toEqual({ yes: null, no: null });
     const u = evaluateWorldMarket(
@@ -334,5 +335,142 @@ describe("worldDataStaleReason", () => {
     expect(worldDataStaleReason(market(), CLOSE * 1000)).toMatch(/past its close/);
     expect(worldDataStaleReason(market(), CLOSE * 1000 - 60_000)).toMatch(/inside settlement window/);
     expect(worldDataStaleReason(market({ status: "closed" }), NOW)).toMatch(/not active/);
+  });
+});
+
+// Live fixture WXBTCYR-26LOW-B45K (packages/venue-world/fixtures/mcp), recorded 2026-12-03.
+describe("evaluateWorldMarket on a barrier market (spec 013)", () => {
+  const B_TS = 1796313602;
+  const B_NOW = B_TS * 1000 + 2000;
+  const YEAR_START = Date.UTC(2026, 0, 1) / 1000;
+  const YEAR_END = Date.UTC(2027, 0, 1) / 1000;
+  const bMarket = (over: Partial<WorldEvalMarket> = {}): WorldEvalMarket => ({
+    ticker: "WXBTCYR-26LOW-B45K",
+    kind: "barrier-low",
+    status: "active",
+    closeTimeSec: 1798750800,
+    openTimeSec: 1788307200,
+    fractionalTrading: false,
+    barrierUsd: 45_000,
+    barrierWindowStartSec: YEAR_START,
+    barrierWindowEndSec: YEAR_END,
+    book: {
+      yes: { bid: 0.23741221, ask: 0.25265148, bidQty: 39.585194, askQty: 39.585194, tsSec: B_TS },
+      no: { bid: 0.74742191, ask: 0.76250075, bidQty: 13.116391, askQty: 13.116391, tsSec: B_TS },
+    },
+    readAtMs: B_NOW,
+    source: SRC,
+    ...over,
+  });
+  const bRef = (over: Partial<PhoenixReference> = {}): PhoenixReference => ({
+    spotUsd: 51_987,
+    sigmaAnnual: 0.5,
+    readAtMs: B_NOW,
+    source: "Phoenix BTC mark + realized vol (14 d hourly)",
+    volWindow: "14 d of closed 1h candles (336 hourly returns)",
+    ...over,
+  });
+  const ytd = {
+    kind: "low" as const,
+    valueUsd: 74_500,
+    source: "user-confirmed",
+    observedAtMs: B_NOW - 60_000,
+  };
+  const bParams = (over: Partial<EvaluateParams> = {}): EvaluateParams => ({
+    stakeUsd: 5,
+    nowMs: B_NOW,
+    ytdExtreme: ytd,
+    ...over,
+  });
+
+  it("prices the touch probability with the long-window vol, and shows model, window and YTD source", () => {
+    const e = evaluateWorldMarket(bMarket(), bRef(), bParams());
+    if (e.fair?.method !== "barrier-touch") throw new Error("expected barrier fair value");
+    const tau = YEAR_END - B_NOW / 1000;
+    const r = barrierTouch({ direction: "low", S: 51_987, B: 45_000, tauSec: tau, sigmaAnnual: 0.5 });
+    expect(r.ok && e.fair.yes).toBe(r.ok && r.pYes);
+    expect(e.fair.yes).toBeGreaterThan(0.3);
+    expect(e.fair.yes).toBeLessThan(0.33);
+    expect(e.fair.model).toBe("touch, zero drift, continuous monitoring");
+    expect(e.fair.inputs.volWindow).toContain("14 d");
+    expect(e.fair.inputs.ytdSource).toBe("user-confirmed");
+    expect(e.fair.inputs.tauSec).toBeCloseTo(tau, 6);
+    expect(e.fair.inputs.windowEnd).toBe("2027-01-01T00:00:00.000Z");
+    // fair ≈ 0.319 vs YES ask 0.2527: an edge on YES, sized in whole contracts
+    expect(e.verdict).toBe("edge-yes");
+    expect(e.sides.yes?.netEdgePerContract).toBeCloseTo(e.fair.yes - 0.25265148, 12);
+    expect(e.inputs.find((i) => i.name === "YTD low")).toMatchObject({
+      source: "user-confirmed",
+      ageMs: 60_000,
+    });
+    expect(e.assumptions.some((a) => a.includes("continuous monitoring"))).toBe(true);
+  });
+
+  it("needs a YTD extreme of the right kind, recent and inside the window", () => {
+    const miss = evaluateWorldMarket(bMarket(), bRef(), bParams({ ytdExtreme: undefined }));
+    expect(miss.verdict).toBe("not-actionable");
+    expect(miss.reasons[0]).toContain("needs YTD extreme");
+    expect(miss.fair).toBeNull();
+    const wrong = evaluateWorldMarket(bMarket(), bRef(), bParams({ ytdExtreme: { ...ytd, kind: "high" } }));
+    expect(wrong.reasons[0]).toContain("needs YTD extreme");
+    const old = evaluateWorldMarket(
+      bMarket(),
+      bRef(),
+      bParams({ ytdExtreme: { ...ytd, observedAtMs: B_NOW - 25 * 3600_000 } }),
+    );
+    expect(old.reasons[0]).toContain("h old");
+    const early = evaluateWorldMarket(
+      bMarket(),
+      bRef(),
+      bParams({ ytdExtreme: { ...ytd, observedAtMs: YEAR_START * 1000 - 1 } }),
+    );
+    expect(early.verdict).toBe("not-actionable");
+  });
+
+  it("refuses the short Up/Down volatility", () => {
+    const { volWindow: _drop, ...short } = bRef();
+    const e = evaluateWorldMarket(bMarket(), short, bParams());
+    expect(e.verdict).toBe("not-actionable");
+    expect(e.reasons[0]).toContain("long-window volatility");
+  });
+
+  it("already touched: fair YES = 1 exactly and the verdict says check settlement", () => {
+    const e = evaluateWorldMarket(bMarket(), bRef(), bParams({ ytdExtreme: { ...ytd, valueUsd: 44_000 } }));
+    expect(e.verdict).toBe("not-actionable");
+    expect(e.reasons[0]).toBe("already touched; check settlement");
+    expect(e.fair?.yes).toBe(1);
+    expect(e.fair?.no).toBe(0);
+    expect(e.suggestedStakeUsd).toBe(0);
+  });
+
+  it("far barrier: shown as ≈0, no edge claimed", () => {
+    const e = evaluateWorldMarket(
+      bMarket({ kind: "barrier-high", barrierUsd: 250_000 }),
+      bRef(),
+      bParams({ ytdExtreme: { ...ytd, kind: "high", valueUsd: 126_000 } }),
+    );
+    expect(e.verdict).toBe("no-edge");
+    expect(e.reasons[0]).toContain("≈0");
+    expect(e.suggestedStakeUsd).toBe(0);
+  });
+
+  it("long-dated: World data is fresh up to 300 s", () => {
+    const e = evaluateWorldMarket(
+      bMarket(),
+      bRef({ readAtMs: B_NOW + 200_000 }),
+      bParams({ nowMs: B_NOW + 200_000 }),
+    );
+    expect(e.verdict).toBe("edge-yes");
+    const s = evaluateWorldMarket(
+      bMarket(),
+      bRef({ readAtMs: B_NOW + 400_000 }),
+      bParams({ nowMs: B_NOW + 400_000 }),
+    );
+    expect(s.verdict).toBe("stale");
+  });
+
+  it("unsupported when the barrier window was not parsed", () => {
+    const e = evaluateWorldMarket(bMarket({ barrierWindowEndSec: undefined }), bRef(), bParams());
+    expect(e.verdict).toBe("unsupported");
   });
 });

@@ -44,6 +44,8 @@ describe("parseWorldMcpSnapshot", () => {
     if (!r.ok) throw new Error(r.reason);
     expect(r.snapshot.kind).toBe("barrier-low");
     expect(r.snapshot.barrierUsd).toBe(45000);
+    expect(r.snapshot.barrierWindowStartSec).toBe(Date.UTC(2026, 0, 1) / 1000);
+    expect(r.snapshot.barrierWindowEndSec).toBe(Date.UTC(2027, 0, 1) / 1000);
     expect(r.snapshot.book.yes).toMatchObject({ bid: 0.23741221, ask: 0.25265148, askQty: 39.585194 });
     expect(r.snapshot.book.no?.ask).toBe(0.76250075);
   });
@@ -51,6 +53,7 @@ describe("parseWorldMcpSnapshot", () => {
   it("detects barrier-high, accepts numeric strings, marks other rules unsupported", () => {
     const b = barrier();
     b.market.rulesPrimary.tokens.threshold.value = "above $100,000";
+    b.market.rulesSecondary.template = b.market.rulesSecondary.template.replace("lowest", "highest");
     b.orderbook.yes.ask = "0.5";
     const r = parseWorldMcpSnapshot(b, { nowMs: NOW });
     expect(r.ok && r.snapshot.kind).toBe("barrier-high");
@@ -60,6 +63,56 @@ describe("parseWorldMcpSnapshot", () => {
     const ur = parseWorldMcpSnapshot(u, { nowMs: NOW });
     expect(ur.ok && ur.snapshot.kind).toBe("unsupported");
     expect(ur.ok && ur.snapshot.unsupportedReason).toBeTruthy();
+  });
+
+  it("prices only the exact barrier rule texts (spec 013 FR-003)", () => {
+    const kindOf = (edit: (b: ReturnType<typeof barrier>) => void) => {
+      const b = barrier();
+      edit(b);
+      const r = parseWorldMcpSnapshot(b, { nowMs: NOW });
+      if (!r.ok) throw new Error(r.reason);
+      return [r.snapshot.kind, r.snapshot.unsupportedReason];
+    };
+    // "below" settled on the highest price: contradictory
+    expect(
+      kindOf((b) => {
+        b.market.rulesSecondary.template = b.market.rulesSecondary.template.replace("lowest", "highest");
+      }),
+    ).toEqual(["unsupported", "barrier threshold and settlement description disagree"]);
+    // daily-close settlement is a different rule
+    expect(
+      kindOf((b) => {
+        b.market.rulesSecondary.template =
+          "The Bitcoin price is the BTC/USD daily close reported on-chain by Chainlink.";
+      })[0],
+    ).toBe("unsupported");
+    // years must agree
+    expect(
+      kindOf((b) => {
+        b.market.rulesSecondary.template = b.market.rulesSecondary.template.replace("2026", "2027");
+      })[0],
+    ).toBe("unsupported");
+    // another asset
+    expect(
+      kindOf((b) => {
+        b.market.rulesPrimary.template = b.market.rulesPrimary.template.replace(
+          "Bitcoin (BTC/USD)",
+          "Ether (ETH/USD)",
+        );
+      })[0],
+    ).toBe("unsupported");
+    // close time outside the rule year
+    expect(
+      kindOf((b) => {
+        b.market.closeTime = Date.UTC(2027, 0, 2) / 1000;
+      }),
+    ).toEqual(["unsupported", "market close time is outside 2026"]);
+    // whitespace differences are tolerated
+    expect(
+      kindOf((b) => {
+        b.market.rulesPrimary.template = `  ${b.market.rulesPrimary.template.replace(/ /g, "  ")}`;
+      })[0],
+    ).toBe("barrier-low");
   });
 
   it("truncates long titles and never copies unknown fields", () => {
