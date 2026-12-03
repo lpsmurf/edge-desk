@@ -13,11 +13,17 @@
   "dependencies": {
     "@edge-desk/core": "workspace:*",
     "@edge-desk/recorder": "workspace:*",
+    "@edge-desk/ticket": "workspace:*",
+    "@edge-desk/venue-phoenix": "workspace:*",
+    "@solana/addresses": "8.6.0",
+    "@wallet-standard/app": "^1.1.1",
+    "@wallet-standard/base": "^1.1.1",
     "motion": "^14.14.0",
     "next": "^16.5.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "swr": "^2.5.1"
+    "swr": "^2.5.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.5",

@@ -2,6 +2,7 @@
 import type { DataMode, Idea, Input } from "@edge-desk/core";
 import { useEffect, useRef } from "react";
 import { edgeClass, fmt, fmtCash, fmtSigned, inputAge, REASON_LABEL, SOURCE_NAME } from "@/lib/format";
+import { hedgePlanForIdea } from "@/lib/hedge-from-idea";
 import CountUp from "@/vendor/react-bits/CountUp";
 import { useCalibration } from "./ledger-tab";
 
@@ -69,11 +70,14 @@ export function IdeaDrawer({
   dataMode,
   now,
   onClose,
+  onHedge,
 }: {
   idea: Idea;
   dataMode: DataMode;
   now: number;
   onClose: () => void;
+  /** Open the Phoenix hedge ticket for this idea. */
+  onHedge: () => void;
 }) {
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -225,17 +229,40 @@ export function IdeaDrawer({
         </p>
 
         <div className="mt-6">
-          {/* TODO(T005): wallet connect + /api/ticket/phoenix; replace this placeholder */}
-          <button
-            type="button"
-            disabled
-            className="w-full cursor-not-allowed rounded border border-line px-3 py-2 text-dim opacity-60"
-          >
-            Prepare ticket (coming)
-          </button>
-          {dataMode === "fixture" && (
-            <p className="mt-2 text-xs text-warn">Fixture World data: this idea can never be traded.</p>
-          )}
+          {(() => {
+            const plan = dataMode === "fixture" ? null : hedgePlanForIdea(idea, now);
+            const why =
+              dataMode === "fixture"
+                ? "Fixture World data: this idea can never be traded or hedged."
+                : plan && !plan.ok
+                  ? plan.reason
+                  : null;
+            return (
+              <>
+                <button
+                  type="button"
+                  disabled={why !== null}
+                  onClick={onHedge}
+                  className="w-full rounded border border-accent px-3 py-2 text-ink hover:bg-accent/10 disabled:cursor-not-allowed disabled:border-line disabled:text-dim disabled:opacity-60"
+                >
+                  Hedge on Phoenix
+                </button>
+                {why ? (
+                  <p className="mt-2 text-xs text-warn">{why}</p>
+                ) : (
+                  plan?.ok && (
+                    <p className="mt-2 text-xs text-dim">
+                      {plan.hedge.side} {plan.hedge.baseUnits} {plan.request.symbol} ≈ $
+                      {plan.hedge.notionalUsd.toFixed(2)}
+                      {plan.hedge.notionalToStake !== null &&
+                        ` · ${plan.hedge.notionalToStake.toFixed(1)}× the stake`}
+                      {plan.hedge.unstable && " · ⚠ unstable near expiry"}
+                    </p>
+                  )
+                )}
+              </>
+            );
+          })()}
         </div>
       </aside>
     </>

@@ -2,18 +2,32 @@ import {
   baseUnitsToBaseLotsWithMarketParams,
   buildSubaccountMarginInputsFromSnapshot,
   createMarginCalculator,
-  createPhoenixClient,
   type ExchangeMarketSnapshot,
   type MarginCalculator,
   type MarginSnapshotSubaccount,
   type MarketParams,
+  type PhoenixClient,
   priceUsdToTicksWithMarketParams,
   type SubaccountMarginInputs,
   spotCollateralParamsFromAssets,
   ticksToUsdWithMarketParams,
 } from "@ellipsis-labs/rise";
 import { DEFAULT_TIMEOUT_MS, withDeadline } from "./client.js";
-import { DEFAULT_PHOENIX_API_URL, type OrderSide, orderFees, worstPriceUsd } from "./orders.js";
+import {
+  DEFAULT_PHOENIX_API_URL,
+  DEFAULT_SOLANA_RPC_URL,
+  type OrderSide,
+  orderFees,
+  worstPriceUsd,
+} from "./orders.js";
+import {
+  cachedAssets,
+  type MarketsStats,
+  sharedPhoenixClient,
+  type TicketReads,
+  type TraderSnapshot,
+  ticketReads,
+} from "./session.js";
 
 /**
  * Margin preview for a hedge before signing (spec 003, US3), using Phoenix's own Rise margin
@@ -194,31 +208,24 @@ export function computeMarginPreview(params: {
   }
 }
 
-/**
- * Conservative margin required and estimated liquidation price for a market order of `baseUnits`
- * on `symbol` by `authority`'s default cross-margin account, at the same slippage limit and builder
- * fee as the order. Never throws: failures come back as unavailable with a stable reason.
- */
-export async function previewMargin(
-  authority: string,
+/** Everything the margin preview reads, fetched by the caller (shared with the order build). */
+export interface MarginData {
+  exchange: { markets: readonly ExchangeMarketSnapshot[] };
+  stats: MarketsStats;
+  assets: Awaited<ReturnType<typeof cachedAssets>>;
+  trader: TraderSnapshot;
+}
+
+/** Margin preview from already-fetched data. Never throws. */
+export function previewMarginFromData(
+  data: MarginData,
   symbol: string,
   side: OrderSide,
   baseUnits: number | string,
-  options: { maxSlippageBps: number; builderBps?: number; apiUrl?: string; timeoutMs?: number },
-): Promise<MarginPreview> {
-  const client = createPhoenixClient({ apiUrl: options.apiUrl ?? DEFAULT_PHOENIX_API_URL, ws: false });
-  const api = client.api;
+  options: { maxSlippageBps: number; builderBps?: number },
+): MarginPreview {
   try {
-    const [exchange, stats, assets, trader] = await withDeadline(
-      Promise.all([
-        client.exchange.ready(),
-        api.markets().getLatestMarketsStats(),
-        api.collateral().getAssets(),
-        api.traders().getTraderStateSnapshot(authority, { traderPdaIndex: 0 }),
-      ]),
-      options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-      "margin preview",
-    );
+    const { exchange, stats, assets, trader } = data;
     if (trader.snapshot.capabilities.state === "uninitialized") {
       return { available: false, reason: "account-not-activated" };
     }
@@ -248,8 +255,56 @@ export async function previewMargin(
       ...(options.builderBps !== undefined ? { builderBps: options.builderBps } : {}),
     });
   } catch {
-    return { available: false, reason: "api-error" };
-  } finally {
-    client.dispose();
+    return { available: false, reason: "margin-error" };
   }
+}
+
+/**
+ * Margin preview on a client with per-ticket reads (shared with the order build). Exchange
+ * metadata and assets come from the shared caches. Never throws.
+ */
+export async function previewMarginWith(
+  client: PhoenixClient,
+  apiUrl: string,
+  reads: TicketReads,
+  symbol: string,
+  side: OrderSide,
+  baseUnits: number | string,
+  options: { maxSlippageBps: number; builderBps?: number; timeoutMs?: number },
+): Promise<MarginPreview> {
+  let data: MarginData;
+  try {
+    const [exchange, stats, assets, trader] = await withDeadline(
+      Promise.all([client.exchange.ready(), reads.stats(), cachedAssets(client, apiUrl), reads.trader()]),
+      options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      "margin preview",
+    );
+    data = { exchange, stats, assets, trader };
+  } catch {
+    return { available: false, reason: "api-error" };
+  }
+  return previewMarginFromData(data, symbol, side, baseUnits, options);
+}
+
+/**
+ * Conservative margin required and estimated liquidation price for a market order of `baseUnits`
+ * on `symbol` by `authority`'s default cross-margin account, at the same slippage limit and builder
+ * fee as the order. Never throws: failures come back as unavailable with a stable reason.
+ */
+export async function previewMargin(
+  authority: string,
+  symbol: string,
+  side: OrderSide,
+  baseUnits: number | string,
+  options: {
+    maxSlippageBps: number;
+    builderBps?: number;
+    apiUrl?: string;
+    rpcUrl?: string;
+    timeoutMs?: number;
+  },
+): Promise<MarginPreview> {
+  const apiUrl = options.apiUrl ?? DEFAULT_PHOENIX_API_URL;
+  const client = sharedPhoenixClient(apiUrl, options.rpcUrl ?? DEFAULT_SOLANA_RPC_URL);
+  return previewMarginWith(client, apiUrl, ticketReads(client, authority), symbol, side, baseUnits, options);
 }

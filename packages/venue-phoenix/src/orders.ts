@@ -2,8 +2,13 @@ import {
   type Authority,
   baseUnitsToBaseLotsWithMarketParams,
   createPhoenixClient,
+  DISCRIMINANTS,
   flight,
+  getPhoenixTraderSubaccountAddress,
   type InstructionsWithAccountsAndData,
+  PHOENIX_GLOBAL_CONFIGURATION_ADDRESS,
+  PHOENIX_LOG_AUTHORITY_ADDRESS,
+  PHOENIX_PROGRAM_ADDRESS,
   type PhoenixClient,
   type Symbol as PhoenixSymbol,
   Side,
@@ -27,6 +32,8 @@ import {
   setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
 import { DEFAULT_TIMEOUT_MS, normaliseMarketStats, withDeadline } from "./client.js";
+import { assertMarkFresh, PhoenixOrderError, TICKET_TTL_MS } from "./fresh.js";
+import { invalidateSharedClient, sharedPhoenixClient, type TicketReads, ticketReads } from "./session.js";
 
 /**
  * Unsigned Phoenix market orders (spec 003, US2).
@@ -39,55 +46,16 @@ import { DEFAULT_TIMEOUT_MS, normaliseMarketStats, withDeadline } from "./client
 export const DEFAULT_PHOENIX_API_URL = "https://perp-api.phoenix.trade";
 export const DEFAULT_SOLANA_RPC_URL = "https://api.mainnet-beta.solana.com";
 
-export type PhoenixOrderErrorCode =
-  | "account-not-activated"
-  | "unknown-symbol"
-  | "market-inactive"
-  | "invalid-input"
-  | "builder-unavailable"
-  | "stale-market-data"
-  | "ticket-expired"
-  | "order-build-failed"
-  | "api-error"
-  | "rpc-error";
-
-/** Stable public messages. Upstream text, URLs and response bodies never reach `message`. */
-export const PHOENIX_ORDER_ERROR_MESSAGES: Record<PhoenixOrderErrorCode, string> = {
-  "account-not-activated": "This wallet has no active Phoenix trader account.",
-  "unknown-symbol": "Unknown Phoenix market.",
-  "market-inactive": "This Phoenix market is not trading right now.",
-  "invalid-input": "Invalid order input.",
-  "builder-unavailable": "Flight routing is unavailable or its fee does not match the approved rate.",
-  "stale-market-data": "Phoenix market data is too old or from the future; refresh and try again.",
-  "ticket-expired": "This order ticket has expired; build it again.",
-  "order-build-failed": "Could not build the Phoenix order.",
-  "api-error": "The Phoenix API is unavailable.",
-  "rpc-error": "The Solana RPC is unavailable.",
-};
-
-/**
- * Typed failure. A build either returns a whole transaction or throws this; never a partial one.
- * `message` is a stable public text (custom text only for our own input validation); the raw
- * upstream error, if any, sits in a non-enumerable `cause` for server logs only.
- */
-export class PhoenixOrderError extends Error {
-  readonly code: PhoenixOrderErrorCode;
-  /** For "account-not-activated": what the user has to do first. */
-  readonly onboarding: string | undefined;
-
-  constructor(
-    code: PhoenixOrderErrorCode,
-    options: { message?: string; onboarding?: string; cause?: unknown } = {},
-  ) {
-    super(options.message ?? PHOENIX_ORDER_ERROR_MESSAGES[code]);
-    this.name = "PhoenixOrderError";
-    this.code = code;
-    this.onboarding = options.onboarding;
-    if (options.cause !== undefined) {
-      Object.defineProperty(this, "cause", { value: options.cause, enumerable: false, configurable: true });
-    }
-  }
-}
+export {
+  assertMarkFresh,
+  assertTicketFresh,
+  MARK_MAX_AGE_MS,
+  MARK_MAX_FUTURE_SKEW_MS,
+  PHOENIX_ORDER_ERROR_MESSAGES,
+  PhoenixOrderError,
+  type PhoenixOrderErrorCode,
+  TICKET_TTL_MS,
+} from "./fresh.js";
 
 const invalid = (message: string) => new PhoenixOrderError("invalid-input", { message });
 
@@ -134,30 +102,6 @@ export interface PhoenixOrderOptions {
   now?: () => number;
 }
 
-/** Market stats older than this are refused. */
-export const MARK_MAX_AGE_MS = 10_000;
-/** Market stats stamped further in the future than this are refused (clock skew). */
-export const MARK_MAX_FUTURE_SKEW_MS = 2_000;
-/** A built ticket is valid for this long; the UI must call {@link assertTicketFresh} before signing. */
-export const TICKET_TTL_MS = 30_000;
-
-/** Throws "stale-market-data" unless the mark is at most 10 s old and at most 2 s in the future. */
-export function assertMarkFresh(markTimeMs: number, nowMs: number): void {
-  if (
-    !Number.isFinite(markTimeMs) ||
-    nowMs - markTimeMs > MARK_MAX_AGE_MS ||
-    markTimeMs - nowMs > MARK_MAX_FUTURE_SKEW_MS
-  ) {
-    throw new PhoenixOrderError("stale-market-data");
-  }
-}
-
-/** Throws "ticket-expired" once `nowMs` reaches the ticket's `expiresAt`. Call before asking the wallet to sign. */
-export function assertTicketFresh(summary: Pick<MarketOrderSummary, "expiresAt">, nowMs: number): void {
-  const expires = Date.parse(summary.expiresAt);
-  if (!Number.isFinite(expires) || nowMs >= expires) throw new PhoenixOrderError("ticket-expired");
-}
-
 /**
  * A Phoenix market order does not fit Solana's default 200k CU per instruction (the spike hit
  * "exceeded CUs meter"); a one-lot SOL order used ~498k CU on 2 Dec 2026, so the default keeps
@@ -165,6 +109,26 @@ export function assertTicketFresh(summary: Pick<MarketOrderSummary, "expiresAt">
  */
 export const DEFAULT_COMPUTE_UNIT_LIMIT = 800_000;
 export const COMPUTE_BUDGET_PROGRAM_ID = "ComputeBudget111111111111111111111111111111";
+/** Phoenix perps program on mainnet (from the SDK). Orders must call exactly this program. */
+export const PHOENIX_PROGRAM_ID: string = PHOENIX_PROGRAM_ADDRESS;
+/** Fixed accounts and discriminator of a Phoenix PlaceMarketOrder instruction (from the SDK). */
+export const PHOENIX_LOG_AUTHORITY_ID: string = PHOENIX_LOG_AUTHORITY_ADDRESS;
+export const PHOENIX_GLOBAL_CONFIG_ID: string = PHOENIX_GLOBAL_CONFIGURATION_ADDRESS;
+export const PLACE_MARKET_ORDER_DISCRIMINATOR: Uint8Array = DISCRIMINANTS.PLACE_MARKET_ORDER as Uint8Array;
+export const WITHDRAW_FUNDS_DISCRIMINATOR: Uint8Array = DISCRIMINANTS.WITHDRAW_FUNDS as Uint8Array;
+
+/** The trader account (PDA) an order for `authority` writes to: pda index 0, subaccount 0. */
+export async function traderAccountFor(
+  authority: string,
+  programId: string = PHOENIX_PROGRAM_ID,
+): Promise<string> {
+  return getPhoenixTraderSubaccountAddress({
+    authority: address(authority) as Authority,
+    traderPdaIndex: 0,
+    subaccountIndex: 0,
+    phoenixProgramAddress: address(programId) as never,
+  });
+}
 
 /** ComputeBudget SetComputeUnitLimit: discriminator 2, then u32 little-endian units. No accounts. */
 export function computeUnitLimitIx(units: number): InstructionsWithAccountsAndData {
@@ -211,6 +175,8 @@ export interface MarketOrderSummary {
   /** True when routed through Flight (beta). */
   flight: boolean;
   feePayer: string;
+  /** Trader account (PDA, index 0 / subaccount 0) the order writes to; checked in the tx bytes. */
+  traderAccount: string;
   recentBlockhash: string;
   lastValidBlockHeight: string;
   source: "phoenix";
@@ -364,42 +330,96 @@ function parseAuthority(value: string, field: string): Address {
   }
 }
 
-/** Build an unsigned Phoenix market order for `authority`'s default cross-margin account. */
-export async function buildMarketOrderTx(
-  input: BuildMarketOrderInput,
-  options: PhoenixOrderOptions = {},
-): Promise<UnsignedOrderTx> {
-  const now = options.now ?? Date.now;
+/** Validated order input, ready for the network. */
+export interface PreparedOrder {
+  authority: Address;
+  builder: FlightBuilder | null;
+  builderAuthority: Address | null;
+  rpcUrl: string;
+  apiUrl: string;
+  timeoutMs: number;
+  cuIx: InstructionsWithAccountsAndData;
+}
+
+/** All input checks that need no network. Throws "invalid-input". */
+export function prepareOrder(input: BuildMarketOrderInput, options: PhoenixOrderOptions = {}): PreparedOrder {
   const authority = parseAuthority(input.authority, "authority");
   if (input.side !== "long" && input.side !== "short") throw invalid("side must be 'long' or 'short'");
-  // Validates bps before any network call.
   worstPriceUsd(1, input.side, input.maxSlippageBps);
   const builder = input.builder ?? null;
   const builderAuthority = builder ? parseAuthority(builder.authority, "builder.authority") : null;
   if (builder && (!Number.isInteger(builder.feeBps) || builder.feeBps < 0 || builder.feeBps > 10_000)) {
     throw invalid("builder.feeBps must be an integer in [0, 10000]");
   }
-  const rpcUrl = options.rpcUrl ?? DEFAULT_SOLANA_RPC_URL;
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const cuIx = computeUnitLimitIx(options.computeUnitLimit ?? DEFAULT_COMPUTE_UNIT_LIMIT);
-
-  const client: PhoenixClient = createPhoenixClient({
+  return {
+    authority,
+    builder,
+    builderAuthority,
+    rpcUrl: options.rpcUrl ?? DEFAULT_SOLANA_RPC_URL,
     apiUrl: options.apiUrl ?? DEFAULT_PHOENIX_API_URL,
-    rpcUrl,
+    timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    cuIx: computeUnitLimitIx(options.computeUnitLimit ?? DEFAULT_COMPUTE_UNIT_LIMIT),
+  };
+}
+
+/**
+ * The client for an order: the shared read-only client, or a dedicated one carrying the Flight
+ * builder config. `release` disposes a dedicated client and does nothing for the shared one.
+ */
+export function orderClient(order: PreparedOrder): { client: PhoenixClient; release: () => void } {
+  if (!order.builder || !order.builderAuthority) {
+    return { client: sharedPhoenixClient(order.apiUrl, order.rpcUrl), release: () => undefined };
+  }
+  const client = createPhoenixClient({
+    apiUrl: order.apiUrl,
+    rpcUrl: order.rpcUrl,
     ws: false,
-    ...(builder && builderAuthority
-      ? {
-          flight: {
-            builderAuthority: builderAuthority as Authority,
-            builderPdaIndex: builder.builderPdaIndex ?? 0,
-            builderSubaccountIndex: builder.builderSubaccountIndex ?? 0,
-            feeBpsOverride: BigInt(builder.feeBps),
-          },
-        }
-      : {}),
+    flight: {
+      builderAuthority: order.builderAuthority as Authority,
+      builderPdaIndex: order.builder.builderPdaIndex ?? 0,
+      builderSubaccountIndex: order.builder.builderSubaccountIndex ?? 0,
+      feeBpsOverride: BigInt(order.builder.feeBps),
+    },
   });
+  return { client, release: () => client.dispose() };
+}
+
+/** Load exchange metadata; a failure drops the shared client so the next ticket retries cleanly. */
+export async function readyExchange(client: PhoenixClient, timeoutMs: number): Promise<void> {
   try {
     await wrap("api-error", client.exchange.ready(), "exchange metadata", timeoutMs);
+  } catch (err) {
+    invalidateSharedClient(client);
+    throw err;
+  }
+}
+
+/** Build an unsigned Phoenix market order for `authority`'s default cross-margin account. */
+export async function buildMarketOrderTx(
+  input: BuildMarketOrderInput,
+  options: PhoenixOrderOptions = {},
+): Promise<UnsignedOrderTx> {
+  const order = prepareOrder(input, options);
+  const { client, release } = orderClient(order);
+  try {
+    return await buildOrderWith(input, order, client, ticketReads(client, order.authority), options.now);
+  } finally {
+    release();
+  }
+}
+
+/** The network part of {@link buildMarketOrderTx}, on a given client and shared per-ticket reads. */
+export async function buildOrderWith(
+  input: BuildMarketOrderInput,
+  order: PreparedOrder,
+  client: PhoenixClient,
+  reads: TicketReads,
+  nowFn?: () => number,
+): Promise<UnsignedOrderTx> {
+  const now = nowFn ?? Date.now;
+  const { authority, builder, builderAuthority, rpcUrl, timeoutMs, cuIx } = order;
+  try {
+    await readyExchange(client, timeoutMs);
     const market = client.exchange.market(input.symbol);
     if (!market) throw new PhoenixOrderError("unknown-symbol");
     if (market.marketStatus !== "active") throw new PhoenixOrderError("market-inactive");
@@ -414,20 +434,12 @@ export async function buildMarketOrderTx(
     if (baseLots <= 0n) throw invalid("baseUnits is below one lot");
     const baseUnits = Number(baseLots) / 10 ** market.baseLotsDecimals;
 
-    const [trader, stats] = await Promise.all([
-      wrap(
-        "api-error",
-        client.api.traders().getTraderStateSnapshot(authority, { traderPdaIndex: 0 }),
-        "trader state",
-        timeoutMs,
-      ),
-      wrap(
-        "api-error",
-        client.api.markets().getLatestMarketStats(input.symbol),
-        `market stats ${input.symbol}`,
-        timeoutMs,
-      ),
+    const [trader, allStats] = await Promise.all([
+      wrap("api-error", reads.trader(), "trader state", timeoutMs),
+      wrap("api-error", reads.stats(), "market stats", timeoutMs),
     ]);
+    const stats = allStats.markets.find((m) => m.symbol === input.symbol);
+    if (!stats) throw new PhoenixOrderError("api-error", { cause: `no stats for ${input.symbol}` });
     if (!canPlaceMarketOrder(trader.snapshot)) {
       throw new PhoenixOrderError("account-not-activated", { onboarding: PHOENIX_ONBOARDING });
     }
@@ -536,6 +548,7 @@ export async function buildMarketOrderTx(
         builderBps,
         flight: builder !== null,
         feePayer: authority,
+        traderAccount: await traderAccountFor(authority, client.pda.getProgramAddress()),
         recentBlockhash: latest.blockhash,
         lastValidBlockHeight: latest.lastValidBlockHeight.toString(),
         source: "phoenix",
@@ -546,7 +559,5 @@ export async function buildMarketOrderTx(
   } catch (err) {
     if (err instanceof PhoenixOrderError) throw err;
     throw new PhoenixOrderError("order-build-failed", { cause: err });
-  } finally {
-    client.dispose();
   }
 }

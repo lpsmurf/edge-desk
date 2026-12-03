@@ -10,6 +10,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./fresh": {
+      "types": "./dist/fresh.d.ts",
+      "default": "./dist/fresh.js"
     }
   },
   "scripts": {
