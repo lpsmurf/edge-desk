@@ -42,6 +42,8 @@ export type WorldPositionsParseResult =
 const MAX_INPUT_CHARS = 2_000_000;
 const MAX_POSITIONS = 50;
 const MAX_FUTURE_SKEW_MS = 60_000;
+/** Max age of positionsReadAt, every row's readAt and world_positions.as_of: a book older than this is refused. */
+export const WORLD_POSITIONS_MAX_AGE_MS = 120_000;
 const MAX_CONTRACTS = 1e9;
 const BASE58_KEY = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const ISO_WITH_ZONE = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$/;
@@ -113,6 +115,10 @@ export function parseWorldPositions(
   const readAtMs = isoMs(input.positionsReadAt);
   if (!Number.isFinite(readAtMs)) return fail("positionsReadAt must be ISO 8601 with Z or an offset");
   if (readAtMs > nowMs + MAX_FUTURE_SKEW_MS) return fail("positionsReadAt is in the future");
+  const tooOld = (ms: number) => nowMs - ms > WORLD_POSITIONS_MAX_AGE_MS;
+  const ageText = (ms: number) =>
+    `${Math.round((nowMs - ms) / 1000)} s old, limit ${WORLD_POSITIONS_MAX_AGE_MS / 1000} s: read world_positions again`;
+  if (tooOld(readAtMs)) return fail(`positionsReadAt is ${ageText(readAtMs)}`);
 
   const notes: string[] = [];
   let raw: WorldPositionsBook["raw"];
@@ -127,6 +133,7 @@ export function parseWorldPositions(
     const asOfMs = isoMs(r.as_of);
     if (!Number.isFinite(asOfMs)) return fail("world_positions.as_of is not an ISO 8601 time");
     if (asOfMs > nowMs + MAX_FUTURE_SKEW_MS) return fail("world_positions.as_of is in the future");
+    if (tooOld(asOfMs)) return fail(`world_positions.as_of is ${ageText(asOfMs)}`);
     const cov = coverage(r.coverage);
     if (!cov.ok) return fail(cov.reason);
     raw = { address: r.address, asOf: r.as_of as string, coverage: cov.value };
@@ -151,6 +158,7 @@ export function parseWorldPositions(
     const posReadAtMs = isoMs(p.readAt);
     if (!Number.isFinite(posReadAtMs)) return fail(`${at}.readAt must be ISO 8601 with Z or an offset`);
     if (posReadAtMs > nowMs + MAX_FUTURE_SKEW_MS) return fail(`${at}.readAt is in the future`);
+    if (tooOld(posReadAtMs)) return fail(`${at}.readAt is ${ageText(posReadAtMs)}`);
     const contracts = p.contracts;
     if (
       typeof contracts !== "number" ||

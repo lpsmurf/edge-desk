@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { barrierTouch } from "./barrier.js";
 import {
+  adaptiveFiniteDifferenceDelta,
   type BookLineInput,
   barrierTouchDelta,
   bookExposure,
@@ -12,6 +13,7 @@ import {
   upDownPYes,
 } from "./book-delta.js";
 import { binaryDelta } from "./hedge.js";
+import { normCdf } from "./normal.js";
 
 // SC-001 recorded cases, fixed Phoenix inputs. Market fields from packages/venue-world/fixtures/mcp:
 // WXBTC60M-26DEC031600-60: open_price 5457834959630552 (1e-11 USD), open 1796313600, close 1796317200, TWAP 60 s.
@@ -85,9 +87,35 @@ describe("SC-001: analytic vs finite-difference delta (±0.1% spot bump) within 
     expect(rel(r.delta, finiteDifferenceDelta(touchP(d), SPOT))).toBeLessThan(0.01);
   });
 
-  it("barrier with one observation left falls back to finite difference", () => {
-    const r = barrierTouchDelta({ ...b45kInput, monitoringIntervalSec: 86_400, observationsRemaining: 1 });
-    expect(r.ok && r.method).toBe("finite-difference");
+  it("one periodic observation left: terminal digital derivative, matches a small-bump FD (review case)", () => {
+    // S = B = 55000, σ 0.5, τ 601 s, Δt 600 s, one observation: the fixed ±0.1% bump was 3.39% low.
+    for (const direction of ["low", "high"] as const) {
+      const i = {
+        direction,
+        S: 55_000,
+        B: 55_000,
+        tauSec: 601,
+        sigmaAnnual: 0.5,
+        monitoringIntervalSec: 600,
+        observationsRemaining: 1,
+      };
+      const r = barrierTouchDelta(i);
+      if (!r.ok) throw new Error(r.error);
+      expect(r.method).toBe("analytic-barrier");
+      const p = (S: number) => {
+        const t = barrierTouch({ ...i, S });
+        if (!t.ok) throw new Error(t.error);
+        return t.pYes;
+      };
+      const small = finiteDifferenceDelta(p, 55_000, 1e-6);
+      expect(rel(r.delta, small)).toBeLessThan(0.01);
+      expect(Math.sign(r.delta)).toBe(direction === "low" ? -1 : 1);
+    }
+  });
+
+  it("zero volatility: delta 0", () => {
+    const r = barrierTouchDelta({ ...b45kInput, sigmaAnnual: 0 });
+    expect(r.ok && r.delta).toBe(0);
   });
 });
 
@@ -121,6 +149,29 @@ describe("bookLineDelta", () => {
     const l = bookLineDelta(line({ model: { kind: "priced", S: SPOT, pYes: (S) => S / 100_000 } }), SPOT);
     expect(l.method).toBe("finite-difference");
     expect(l.deltaPerContract).toBeCloseTo(1e-5, 12);
+  });
+
+  it("adaptive finite difference converges where the fixed bump is off, and refuses a step", () => {
+    const p = (S: number) => normCdf((Math.log(S) - Math.log(55_000)) / 0.0023);
+    const exact = Math.exp(0) / Math.sqrt(2 * Math.PI) / (55_000 * 0.0023);
+    expect(rel(finiteDifferenceDelta(p, 55_000), exact)).toBeGreaterThan(0.01);
+    expect(rel(adaptiveFiniteDifferenceDelta(p, 55_000), exact)).toBeLessThan(0.001);
+    expect(() => adaptiveFiniteDifferenceDelta((S) => (S >= 55_000 ? 1 : 0), 55_000)).toThrow(/converge/);
+  });
+
+  it("stale and withheld lines: delta 0, flagged, excluded", () => {
+    const st = bookLineDelta(line({ model: { kind: "stale", reason: "Phoenix 60 s old" } }), SPOT);
+    expect(st).toMatchObject({ status: "stale", deltaBtc: 0, includedInHedge: false, flags: ["stale"] });
+    const w = bookLineDelta(line({ model: { kind: "withheld", reason: "bridge incomplete" } }), SPOT);
+    expect(w).toMatchObject({ status: "inputs-withheld", deltaBtc: 0, includedInHedge: false });
+  });
+
+  it("no eligible line: no hedge object", () => {
+    const b = bookExposure([line({ model: { kind: "stale", reason: "old" } })], {
+      spotUsd: SPOT,
+      lotSize: 0.0001,
+    });
+    expect(b.hedge).toBeNull();
   });
 
   it("≤ 10 min to close or inside the TWAP window: high gamma, shown, excluded", () => {
@@ -241,7 +292,7 @@ describe("bookExposure: two-position book (US1 scenario 1)", () => {
     expect(sports?.status).toBe("no-exposure");
     expect(book.hedgeableDeltaBtc).toBeCloseTo((up?.deltaBtc ?? 0) + (low?.deltaBtc ?? 0), 15);
     expect(book.netDeltaBtc).toBeCloseTo(book.hedgeableDeltaBtc + (near?.deltaBtc ?? 0), 15);
-    expect(book.hedge.side).toBe(book.hedgeableDeltaBtc > 0 ? "short" : "long");
+    expect(book.hedge?.side).toBe(book.hedgeableDeltaBtc > 0 ? "short" : "long");
     expect(book.warning).toBe(JUMP_RISK_WARNING);
   });
 });

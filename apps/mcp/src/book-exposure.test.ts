@@ -20,31 +20,48 @@ const OPEN_REF = 54_600;
 const K = 54_578.34959630552;
 const YTD = { kind: "low" as const, valueUsd: 47_000, source: "user-confirmed", observedAt: "" };
 
-function make(nowMs = NOW_MS) {
+interface FakeOpts {
+  /** Phoenix reference age (ms) at the time it is returned. */
+  refAgeMs?: number;
+  /** Long-vol reads without a 1m bridge. */
+  noBridge?: boolean;
+  /** Each Phoenix read returns a spot 10 USD higher than the previous one. */
+  driftSpot?: boolean;
+  /** Clock advance (ms) during each Phoenix read. */
+  fetchMs?: number;
+}
+
+function make(nowMs = NOW_MS, o: FakeOpts = {}) {
+  const clock = { now: nowMs };
+  const calls: string[] = [];
   const ref: ReferenceSource = async (_asset, now, opts) => {
+    calls.push(opts?.longVol ? "long" : "short");
+    const spotUsd = SPOT + (o.driftSpot ? 10 * (calls.length - 1) : 0);
+    const readAtMs = clock.now - (o.refAgeMs ?? 1000);
+    clock.now += o.fetchMs ?? 0;
     if (opts?.longVol) {
       const M = 60_000;
       const from = opts.bridgeFromMs ?? now;
       const candles: { t: number; l: number; h: number }[] = [];
       for (let t = Math.floor(from / M) * M; t <= now; t += M) candles.push({ t, l: 52_000, h: 55_000 });
       return {
-        spotUsd: SPOT,
+        spotUsd,
         sigmaAnnual: 0.5,
-        readAtMs: now - 1000,
+        readAtMs,
         source: "fake Phoenix BTC (14 d hourly)",
         volWindow: "14 d of closed 1h candles (336 hourly returns)",
-        bridge: bridgeExtremes(candles, from, now, "fake Phoenix 1m"),
+        ...(o.noBridge ? {} : { bridge: bridgeExtremes(candles, from, now, "fake Phoenix 1m") }),
       } as PhoenixReference;
     }
     return {
-      spotUsd: SPOT,
+      spotUsd,
       sigmaAnnual: 0.5,
-      readAtMs: now - 1000,
+      readAtMs,
       source: "fake Phoenix BTC (120 x 1m)",
       ...(opts?.openTimeMs === 1796313600_000 ? { openRefUsd: OPEN_REF } : {}),
     };
   };
-  return createHandlers(
+  const h = createHandlers(
     async () => {
       throw new Error("no scan");
     },
@@ -52,9 +69,10 @@ function make(nowMs = NOW_MS) {
     undefined,
     undefined,
     ref,
-    () => nowMs,
+    () => clock.now,
     {},
   );
+  return Object.assign(h, { calls, clock });
 }
 
 const HOURLY = fx("WXBTC60M-26DEC031600-60.market");
@@ -76,7 +94,14 @@ const input = (over: Partial<WorldBookExposureInput> = {}, nowMs = NOW_MS): Worl
   positionsReadAt: new Date(nowMs - 10_000).toISOString(),
   positions: [pos(HOURLY, "yes", 10, nowMs), pos(B45K, "yes", 50, nowMs)],
   ytdExtremes: { "WXBTCYR-26LOW-B45K": { ...YTD, observedAt: new Date(nowMs - 3 * 3600_000).toISOString() } },
+  rawPositions: rawPositions(nowMs),
   ...over,
+});
+/** The recorded (empty-wallet) world_positions payload, re-addressed and re-timed: only address/as_of/coverage are read. */
+const rawPositions = (nowMs = NOW_MS) => ({
+  ...fx("positions/world_positions.empty"),
+  address: WALLET,
+  as_of: new Date(nowMs - 10_000).toISOString(),
 });
 
 describe("world_book_exposure", () => {
@@ -103,21 +128,21 @@ describe("world_book_exposure", () => {
     expect(r.net.hedgeableDeltaBtc).toBeCloseTo((up?.deltaBtc ?? 0) + (low?.deltaBtc ?? 0), 15);
     expect(r.wallet.address).toBe(WALLET);
     expect(r.warning).toBe(JUMP_RISK_WARNING);
-    expect(r.spot).toMatchObject({ value: SPOT, source: "fake Phoenix BTC (14 d hourly)" });
+    expect(r.spot).toMatchObject({ value: SPOT, source: "fake Phoenix BTC (120 x 1m)" });
     // Every line carries its sources and read times.
     expect(up?.inputs.map((i) => i.name)).toEqual(
       expect.arrayContaining(["contracts", "Phoenix spot", "sigma (annual)", "basis (Phoenix − World open)"]),
     );
     expect(low?.inputs.map((i) => i.name)).toEqual(expect.arrayContaining(["barrier", "YTD low"]));
-    expect(r.hedge.suggestionOnly).toBe(true);
-    expect(r.hedge.lotSize).toBe(0.0001);
-    expect(r.hedge.side).toBe(r.net.hedgeableDeltaBtc > 0 ? "short" : "long");
+    expect(r.hedge?.suggestionOnly).toBe(true);
+    expect(r.hedge?.lotSize).toBe(0.0001);
+    expect(r.hedge?.side).toBe(r.net.hedgeableDeltaBtc > 0 ? "short" : "long");
     // Default ticket limit $100 at the worst price: 100 / 1.005 / 54650 → 0.0018 BTC.
-    expect(r.hedge.capped).toBe(true);
-    expect(r.hedge.baseUnits).toBe(0.0018);
+    expect(r.hedge?.capped).toBe(true);
+    expect(r.hedge?.baseUnits).toBe(0.0018);
     expect(r.prepareTicketArgs?.phoenix).toEqual({
       symbol: "BTC",
-      side: r.hedge.side === "short" ? "sell" : "buy",
+      side: r.hedge?.side === "short" ? "sell" : "buy",
       baseUnits: 0.0018,
       maxSlippageBps: 50,
     });
@@ -163,7 +188,7 @@ describe("world_book_exposure", () => {
     if (!r.ok) throw new Error(r.reason);
     expect(r.lines[0]).toMatchObject({ status: "high-gamma", includedInHedge: false });
     expect(r.lines[0]?.deltaBtc).toBeGreaterThan(0);
-    expect(r.hedge.side).toBeNull();
+    expect(r.hedge).toBeNull();
     expect(r.prepareTicketArgs).toBeNull();
   });
 
@@ -201,7 +226,102 @@ describe("world_book_exposure", () => {
       ["no-exposure", "no BTC exposure: ETH market, not BTC"],
       ["no-exposure", "no BTC exposure: not a crypto market"],
     ]);
-    expect(r.hedge.reason).toMatch(/no hedge needed/);
+    expect(r.hedge).toBeNull();
+  });
+
+  it("review 1: Phoenix 60 s old → stale lines, no hedge object, no args", async () => {
+    const r = await make(NOW_MS, { refAgeMs: 60_000 }).worldBookExposure(
+      input({ positions: [pos(HOURLY, "yes", 10)], ytdExtremes: undefined }),
+    );
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.lines[0]).toMatchObject({ status: "stale", deltaBtc: 0, includedInHedge: false });
+    expect(r.net.hedgeableDeltaBtc).toBe(0);
+    expect(r.hedge).toBeNull();
+    expect(r.prepareTicketArgs).toBeNull();
+  });
+
+  it("review 1: Phoenix ages past the limit before the response → stale at response time", async () => {
+    // Hourly read at t0 (fresh when evaluated at t0+6 s); the barrier read takes another 6 s, so by the
+    // response the shared spot is 12 s old (limit 10 s).
+    const h = make(NOW_MS, { refAgeMs: 0, fetchMs: 6_000 });
+    const r = await h.worldBookExposure(input());
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.lines[0]?.status).toBe("stale");
+    expect(r.lines[0]?.reason).toMatch(/at response time/);
+    expect(r.hedge).toBeNull();
+  });
+
+  it("review 1: positions read 1 h ago (or in 2020) are refused", async () => {
+    const h = make();
+    const old = new Date(NOW_MS - 3600_000).toISOString();
+    expect(await h.worldBookExposure(input({ positionsReadAt: "2020-01-01T00:00:00Z" }))).toMatchObject({
+      ok: false,
+      reason: expect.stringMatching(/positionsReadAt is .* old/),
+    });
+    const stalePos = { ...pos(HOURLY, "yes", 10), readAt: old };
+    expect(await h.worldBookExposure(input({ positions: [stalePos] }))).toMatchObject({
+      ok: false,
+      reason: expect.stringMatching(/readAt is .* old/),
+    });
+  });
+
+  it("review 2: barrier with no Phoenix bridge → inputs withheld, excluded, no hedge", async () => {
+    const r = await make(NOW_MS, { noBridge: true }).worldBookExposure(
+      input({
+        positions: [pos(B45K, "yes", 100)],
+        ytdExtremes: {
+          "WXBTCYR-26LOW-B45K": { ...YTD, observedAt: new Date(NOW_MS - 3600_000).toISOString() },
+        },
+      }),
+    );
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.lines[0]).toMatchObject({ status: "inputs-withheld", deltaBtc: 0, includedInHedge: false });
+    expect(r.lines[0]?.reason).toMatch(/no Phoenix candles bridge/);
+    expect(r.hedge).toBeNull();
+    expect(r.prepareTicketArgs).toBeNull();
+  });
+
+  it("review 3: one Phoenix read per asset + window; every line and the hedge use the same spot", async () => {
+    const h = make(NOW_MS, { driftSpot: true });
+    const r = await h.worldBookExposure(
+      input({ positions: [pos(HOURLY, "yes", 10), pos(HOURLY, "no", 4), pos(B45K, "yes", 50)] }),
+    );
+    if (!r.ok) throw new Error(r.reason);
+    expect(h.calls).toEqual(["short", "long"]);
+    const spots = r.lines.map((l) => l.inputs.find((i) => i.name === "Phoenix spot")?.value);
+    expect(spots).toEqual([SPOT, SPOT, SPOT]);
+    expect(r.spot?.value).toBe(SPOT);
+    expect(r.hedge?.notionalUsd).toBeCloseTo((r.hedge?.baseUnits ?? 0) * SPOT, 9);
+  });
+
+  it("review 4: 601 s to close at the start but 599 s after the Phoenix read → high gamma", async () => {
+    const start = (1796317200 - 601) * 1000;
+    const h = make(start, { refAgeMs: 0, fetchMs: 2000 });
+    const r = await h.worldBookExposure(
+      input({ positions: [pos(HOURLY, "yes", 10, start)], ytdExtremes: undefined }, start),
+    );
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.lines[0]).toMatchObject({ status: "high-gamma", includedInHedge: false });
+    expect(r.lines[0]?.timeToCloseSec).toBeLessThanOrEqual(600);
+    expect(r.hedge).toBeNull();
+  });
+
+  it("review 5: no rawPositions → completeness unverified, hedge indicative only, no args", async () => {
+    const r = await make().worldBookExposure(input({ rawPositions: undefined }));
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.bookCompleteness.verified).toBe(false);
+    expect(r.notes[0]).toMatch(/BOOK COMPLETENESS UNVERIFIED/);
+    expect(r.hedge?.indicativeOnly).toBe(true);
+    expect(r.hedge?.side).not.toBeNull();
+    expect(r.prepareTicketArgs).toBeNull();
+  });
+
+  it("review 7: hedge signer different from the World wallet is called out", async () => {
+    const other = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+    const r = await make().worldBookExposure(input({ phoenixAuthority: other }));
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.wallet.hedgeSigner).toMatch(/differs from the World wallet/);
+    expect(r.notes.join(" ")).toMatch(/may be a different wallet/);
   });
 
   it("refuses invalid input", async () => {

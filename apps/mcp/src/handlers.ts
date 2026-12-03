@@ -4,6 +4,7 @@ import {
   type BookExposure,
   type BookLine,
   type BookLineInput,
+  type BookLineModel,
   bookExposure,
   bridgeExtremes,
   type CandleBridge,
@@ -591,18 +592,24 @@ export type WorldBookLine = BookLine & {
 export type WorldBookExposureResult =
   | {
       ok: true;
-      wallet: { address: string; confirm: string };
+      wallet: { address: string; confirm: string; hedgeSigner: string };
+      /** verified: false when no world_positions coverage was passed; the hedge is then indicative only. */
+      bookCompleteness: { verified: boolean; note: string };
       positionsReadAt: string;
       rawPositions?: WorldPositionsBook["raw"];
       spot: SourcedValue | null;
       lines: WorldBookLine[];
       net: Pick<BookExposure, "netDeltaBtc" | "netDeltaUsd" | "hedgeableDeltaBtc" | "hedgeableDeltaUsd">;
-      hedge: BookExposure["hedge"] & {
-        symbol: "BTC";
-        lotSize: number;
-        maxNotionalUsd: number;
-        suggestionOnly: true;
-      };
+      /** null when no line is eligible for a hedge. */
+      hedge:
+        | (NonNullable<BookExposure["hedge"]> & {
+            symbol: "BTC";
+            lotSize: number;
+            maxNotionalUsd: number;
+            suggestionOnly: true;
+            indicativeOnly: boolean;
+          })
+        | null;
       /** Exact arguments for the existing prepare_ticket (Phoenix leg); null when there is nothing to order. */
       prepareTicketArgs: { phoenix: PhoenixOrderInput | Omit<PhoenixOrderInput, "authority"> } | null;
       missing: string[];
@@ -859,6 +866,7 @@ export function createHandlers(
     snapshot: WorldMarketSnapshot,
     params: { stakeUsd: number; bankrollUsd?: number; kellyFraction?: number; ytdExtreme?: YtdExtreme },
     nowMs: number,
+    refSource: ReferenceSource = referenceSource,
   ): Promise<FreshEvaluation> => {
     const asset = assetFromTicker(snapshot.ticker);
     if (asset === null) return { ok: false, reason: `unsupported asset for ticker ${snapshot.ticker}` };
@@ -874,7 +882,7 @@ export function createHandlers(
     try {
       const longVol = snapshot.kind === "barrier-low" || snapshot.kind === "barrier-high";
       const bridgeFromMs = longVol ? params.ytdExtreme?.observedAtMs : undefined;
-      reference = await referenceSource(asset, nowMs, {
+      reference = await refSource(asset, nowMs, {
         openTimeMs: snapshot.openTimeSec * 1000,
         ...(longVol ? { longVol } : {}),
         ...(bridgeFromMs === undefined ? {} : { bridgeFromMs }),
@@ -1218,31 +1226,51 @@ export function createHandlers(
       const lotSize = 1 / 10 ** pinned.baseLotsDecimals;
 
       const iso = (ms: number) => new Date(ms).toISOString();
-      const lineInputs: BookLineInput[] = [];
-      const extras: Omit<WorldBookLine, keyof BookLine>[] = [];
-      let latest: PhoenixReference | undefined;
+      const phoenixLimitMs = FRESHNESS_LIMITS_MS.phoenix;
+      // One Phoenix read per asset + vol window (+ open minute / bridge start); every line and the hedge are
+      // priced from the first spot read, so the book never mixes spots.
+      const refCache = new Map<string, Promise<PhoenixReference>>();
+      let bookSpot: PhoenixReference | undefined;
+      const bookRef: ReferenceSource = async (asset, now, opts) => {
+        const key = opts?.longVol
+          ? `${asset}|long|${opts.bridgeFromMs ?? ""}`
+          : `${asset}|short|${opts?.openTimeMs ?? ""}`;
+        let pending = refCache.get(key);
+        if (pending === undefined) {
+          pending = referenceSource(asset, now, opts);
+          refCache.set(key, pending);
+        }
+        const r = await pending;
+        bookSpot ??= r;
+        return {
+          ...r,
+          spotUsd: bookSpot.spotUsd,
+          readAtMs: Math.min(r.readAtMs, bookSpot.readAtMs),
+          source: r === bookSpot ? r.source : `${r.source}; spot from ${bookSpot.source}`,
+        };
+      };
+
+      type Rec = {
+        p: (typeof book.positions)[number];
+        extra: Omit<WorldBookLine, keyof BookLine>;
+        model: BookLineModel;
+        twapSec?: number;
+        /** Oldest Phoenix read behind the line (spot or vol), re-checked at response time. */
+        refReadAtMs?: number;
+      };
+      const recs: Rec[] = [];
       for (const p of book.positions) {
         const snap = p.snapshot;
-        const timeToCloseSec = (snap.closeTimeSec * 1000 - clock()) / 1000;
         const extra: Omit<WorldBookLine, keyof BookLine> = {
           title: snap.title,
           kind: snap.kind,
-          timeToCloseSec,
+          timeToCloseSec: null,
           position: { mint: p.mint, source: p.source, readAt: iso(p.readAtMs) },
           inputs: [{ name: "contracts", value: p.contracts, source: p.source, readAt: iso(p.readAtMs) }],
           notes: [],
         };
-        const add = (model: BookLineInput["model"], twapSec?: number) => {
-          lineInputs.push({
-            id: snap.ticker,
-            side: p.side,
-            contracts: p.contracts,
-            timeToCloseSec,
-            ...(twapSec === undefined ? {} : { twapSec }),
-            model,
-          });
-          extras.push(extra);
-        };
+        const add = (model: BookLineModel, more: Partial<Rec> = {}) =>
+          recs.push({ p, extra, model, ...more });
         const asset = assetFromTicker(snap.ticker);
         if (asset !== "BTC") {
           add({
@@ -1261,13 +1289,13 @@ export function createHandlers(
           snap,
           { stakeUsd: 1, ...(ytd === undefined ? {} : { ytdExtreme: ytd }) },
           nowMs,
+          bookRef,
         );
         if (!fresh.ok) {
           add({ kind: "unpriced", reason: fresh.reason });
           continue;
         }
         const { evaluation: ev, reference: ref, evalNowMs } = fresh;
-        if (latest === undefined || ref.readAtMs >= latest.readAtMs) latest = ref;
         extra.inputs.push(
           ...ev.inputs
             .filter((i) => !i.name.startsWith("World "))
@@ -1279,30 +1307,49 @@ export function createHandlers(
             })),
         );
         if (ref.volWindow !== undefined) extra.notes.push(`volatility window: ${ref.volWindow}`);
-        for (const w of ev.stakeWithheld ?? []) extra.notes.push(`warning: ${w}`);
+        const why = ev.reasons.join("; ");
         const f = ev.fair;
         if (f === null) {
-          const why = ev.reasons.join("; ");
-          if (/probably touched/.test(why)) add({ kind: "touched", reason: why });
-          else add({ kind: "unpriced", reason: why });
+          add(
+            /probably touched/.test(why)
+              ? { kind: "touched", reason: why }
+              : { kind: "unpriced", reason: why },
+          );
+          continue;
+        }
+        if (f.method === "barrier-touch" && f.alreadyTouched) {
+          add({ kind: "touched", reason: why });
+          continue;
+        }
+        // Only a fresh, actionable evaluation with every input check passed counts toward the hedge.
+        if (ev.verdict === "stale") {
+          add({ kind: "stale", reason: `stale: ${why}` });
+          continue;
+        }
+        if (ev.verdict === "not-actionable" || ev.verdict === "unsupported") {
+          add({ kind: "unpriced", reason: `${ev.verdict}: ${why}` });
+          continue;
+        }
+        const withheld = ev.stakeWithheld ?? [];
+        if (withheld.length > 0) {
+          add({ kind: "withheld", reason: `inputs withheld: ${withheld.join("; ")}` });
           continue;
         }
         if (f.method === "barrier-touch") {
-          if (f.alreadyTouched) {
-            add({ kind: "touched", reason: ev.reasons.join("; ") });
-            continue;
-          }
-          add({
-            kind: "barrier",
-            input: {
-              direction: f.inputs.direction,
-              S: f.inputs.S,
-              B: f.inputs.B,
-              tauSec: f.inputs.tauSec,
-              sigmaAnnual: f.inputs.sigmaAnnual,
-              extremeSoFar: f.inputs.effectiveExtremeUsd,
+          add(
+            {
+              kind: "barrier",
+              input: {
+                direction: f.inputs.direction,
+                S: f.inputs.S,
+                B: f.inputs.B,
+                tauSec: f.inputs.tauSec,
+                sigmaAnnual: f.inputs.sigmaAnnual,
+                extremeSoFar: f.inputs.effectiveExtremeUsd,
+              },
             },
-          });
+            { refReadAtMs: ref.readAtMs },
+          );
         } else {
           // Delta w.r.t. raw Phoenix spot: S is raw spot, basis takes it to the adjusted spot evaluate prices with.
           add(
@@ -1317,21 +1364,50 @@ export function createHandlers(
                 basis: f.basis === null ? 0 : -f.basis.usd,
               },
             },
-            f.inputs.twapSec,
+            { twapSec: f.inputs.twapSec, refReadAtMs: ref.readAtMs },
           );
         }
       }
 
+      // Eligibility at response time: time to close (≤ 10 min / TWAP window) and Phoenix age, after every fetch.
+      const aggNowMs = clock();
+      const lineInputs: BookLineInput[] = recs.map((r) => {
+        const timeToCloseSec = (r.p.snapshot.closeTimeSec * 1000 - aggNowMs) / 1000;
+        r.extra.timeToCloseSec = timeToCloseSec;
+        let model = r.model;
+        if (r.refReadAtMs !== undefined && !(aggNowMs - r.refReadAtMs <= phoenixLimitMs)) {
+          model = {
+            kind: "stale",
+            reason: `stale: Phoenix reference ${aggNowMs - r.refReadAtMs} ms old at response time, limit ${phoenixLimitMs} ms`,
+          };
+        }
+        return {
+          id: r.p.snapshot.ticker,
+          side: r.p.side,
+          contracts: r.p.contracts,
+          timeToCloseSec,
+          ...(r.twapSec === undefined ? {} : { twapSec: r.twapSec }),
+          model,
+        };
+      });
+
+      const verified = book.raw !== undefined;
+      const completenessNote = verified
+        ? "world_positions coverage checked (history and market data available, trades not truncated); its items were not read."
+        : "BOOK COMPLETENESS UNVERIFIED: no raw world_positions coverage was passed, so positions may be missing. The hedge is indicative only and no prepare_ticket arguments are given.";
       const notes = [
+        ...(verified ? [] : [completenessNote]),
         "World positions and markets were passed by the agent and are not verified by Edge Desk; Phoenix was read live.",
-        "Deltas are per $1 move of the Phoenix BTC spot; deltaBtc is the equivalent BTC position, deltaUsd its USD value.",
+        "Deltas are per $1 move of the Phoenix BTC spot; deltaBtc is the equivalent BTC position, deltaUsd its USD value. Every line uses the same Phoenix spot.",
+        "Only fresh, actionable lines with every input check passed and more than 10 min to close count toward the hedge.",
         `Hedge capped at the ticket limit $${limits.maxNotionalUsd} at the worst price (spot + ${slip} bps), as prepare_ticket checks it.`,
         "Margin and max leverage are checked by prepare_ticket's Phoenix margin preview (live leverage tiers, your collateral); this suggestion does not know your collateral.",
+        "The Phoenix hedge is signed by phoenixAuthority, which may be a different wallet from the World wallet confirmed above.",
         "Nothing is built, signed or traded by this tool. A hedge goes through prepare_ticket and the Solflare hand-off unchanged.",
         ...book.notes,
       ];
       const missing: string[] = [];
-      const spotUsd = latest?.spotUsd ?? 1;
+      const spotUsd = bookSpot?.spotUsd ?? 1;
       // prepare_ticket checks notional at the worst price (mark ± slippage): cap with that margin.
       const exposure = bookExposure(lineInputs, {
         spotUsd,
@@ -1341,18 +1417,17 @@ export function createHandlers(
       });
       const lines: WorldBookLine[] = exposure.lines.map((l, i) => ({
         ...l,
-        ...(extras[i] as (typeof extras)[number]),
+        ...(recs[i] as Rec).extra,
       }));
-      let hedge = exposure.hedge;
-      if (latest === undefined && hedge.side !== null) {
-        hedge = { ...hedge, side: null, baseUnits: 0, notionalUsd: 0, reason: "no Phoenix reference" };
-      }
+      const hedge = exposure.hedge;
       let prepareTicketArgs: Extract<WorldBookExposureResult, { ok: true }>["prepareTicketArgs"] = null;
-      if (hedge.side !== null && latest !== undefined) {
-        const ageMs = clock() - latest.readAtMs;
-        if (!(ageMs <= FRESHNESS_LIMITS_MS.phoenix)) {
+      if (hedge !== null && hedge.side !== null && bookSpot !== undefined) {
+        const ageMs = clock() - bookSpot.readAtMs;
+        if (!verified) {
+          notes.push("No prepare_ticket arguments: book completeness unverified (pass rawPositions).");
+        } else if (!(ageMs <= phoenixLimitMs)) {
           notes.push(
-            `No prepare_ticket arguments: Phoenix spot is ${ageMs} ms old (limit ${FRESHNESS_LIMITS_MS.phoenix} ms); run again.`,
+            `No prepare_ticket arguments: Phoenix spot is ${ageMs} ms old (limit ${phoenixLimitMs} ms); run again.`,
           );
         } else {
           const order = {
@@ -1373,32 +1448,43 @@ export function createHandlers(
         wallet: {
           address: book.wallet,
           confirm: "Confirm with the user that this is the wallet they meant before acting on this book.",
+          hedgeSigner:
+            phoenixAuthority === undefined
+              ? "not given: the Phoenix hedge needs the public key of the wallet that signs it"
+              : phoenixAuthority === book.wallet
+                ? `${phoenixAuthority} (same as the World wallet)`
+                : `${phoenixAuthority} (differs from the World wallet: confirm with the user)`,
         },
+        bookCompleteness: { verified, note: completenessNote },
         positionsReadAt: iso(book.readAtMs),
         ...(book.raw === undefined ? {} : { rawPositions: book.raw }),
         spot:
-          latest === undefined
+          bookSpot === undefined
             ? null
             : {
                 name: "Phoenix BTC spot",
-                value: latest.spotUsd,
-                source: latest.source,
-                readAt: iso(latest.readAtMs),
+                value: bookSpot.spotUsd,
+                source: bookSpot.source,
+                readAt: iso(bookSpot.readAtMs),
               },
         lines,
         net: {
           netDeltaBtc: exposure.netDeltaBtc,
-          netDeltaUsd: latest === undefined ? 0 : exposure.netDeltaUsd,
+          netDeltaUsd: bookSpot === undefined ? 0 : exposure.netDeltaUsd,
           hedgeableDeltaBtc: exposure.hedgeableDeltaBtc,
-          hedgeableDeltaUsd: latest === undefined ? 0 : exposure.hedgeableDeltaUsd,
+          hedgeableDeltaUsd: bookSpot === undefined ? 0 : exposure.hedgeableDeltaUsd,
         },
-        hedge: {
-          ...hedge,
-          symbol: "BTC",
-          lotSize,
-          maxNotionalUsd: limits.maxNotionalUsd,
-          suggestionOnly: true,
-        },
+        hedge:
+          hedge === null
+            ? null
+            : {
+                ...hedge,
+                symbol: "BTC",
+                lotSize,
+                maxNotionalUsd: limits.maxNotionalUsd,
+                suggestionOnly: true,
+                indicativeOnly: !verified,
+              },
         prepareTicketArgs,
         missing,
         warning: JUMP_RISK_WARNING,

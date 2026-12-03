@@ -129,11 +129,15 @@ async function main(argv: string[]): Promise<number> {
         console.log(
           `net ${r.net.netDeltaBtc.toFixed(6)} BTC; hedgeable ${r.net.hedgeableDeltaBtc.toFixed(6)} BTC`,
         );
+        const hg = r.hedge;
         console.log(
-          r.hedge.side === null
-            ? `hedge: ${r.hedge.reason}`
-            : `suggested hedge: ${r.hedge.side} ${r.hedge.baseUnits} BTC on Phoenix${r.hedge.reason ? ` (${r.hedge.reason})` : ""}`,
+          hg === null
+            ? "hedge: none (no line is eligible)"
+            : hg.side === null
+              ? `hedge: ${hg.reason}`
+              : `${hg.indicativeOnly ? "indicative" : "suggested"} hedge: ${hg.side} ${hg.baseUnits} BTC on Phoenix${hg.reason ? ` (${hg.reason})` : ""}`,
         );
+        console.log(`# hedge signer: ${r.wallet.hedgeSigner}`);
         console.log(`# ${r.warning}`);
         for (const n of r.notes) console.log(`# ${n}`);
       });

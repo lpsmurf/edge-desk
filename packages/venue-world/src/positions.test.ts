@@ -1,12 +1,15 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { parseWorldPositions, type WorldPositionsInput } from "./positions.js";
+import { parseWorldPositions, WORLD_POSITIONS_MAX_AGE_MS, type WorldPositionsInput } from "./positions.js";
 
 const fx = (name: string): any =>
   JSON.parse(readFileSync(new URL(`../fixtures/mcp/${name}.json`, import.meta.url), "utf8"));
 
 const NOW = Date.parse("2026-12-03T16:10:00Z");
 const READ_AT = "2026-12-03T16:09:50Z";
+/** The recorded world_positions as_of is 2026-12-03T23:04:03Z: read 27 s before "now". */
+const RAW_NOW = Date.parse("2026-12-03T23:04:30Z");
+const RAW_READ_AT = "2026-12-03T23:04:03Z";
 const WALLET = "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T";
 
 /** world_filter_outcome_mints returns { markets: [market] }: composed from the verbatim market fixtures. */
@@ -54,8 +57,8 @@ describe("parseWorldPositions", () => {
 
   it("echoes the recorded empty world_positions payload (address, as_of, coverage) without reading items", () => {
     const raw = { ...fx("positions/world_positions.empty"), address: WALLET };
-    const r = parseWorldPositions(input({ rawPositions: raw, positions: [] }), {
-      nowMs: Date.parse("2026-12-04T00:00:00Z"),
+    const r = parseWorldPositions(input({ rawPositions: raw, positions: [], positionsReadAt: RAW_READ_AT }), {
+      nowMs: RAW_NOW,
     });
     if (!r.ok) throw new Error(r.reason);
     expect(r.book.raw).toMatchObject({
@@ -68,11 +71,14 @@ describe("parseWorldPositions", () => {
 
   it("refuses false or truncated coverage and missing flags", () => {
     const raw = () => ({ ...fx("positions/world_positions.empty"), address: WALLET });
-    const now = { nowMs: Date.parse("2026-12-04T00:00:00Z") };
+    const now = { nowMs: RAW_NOW };
     const cov = (c: Record<string, unknown>) => {
       const r = raw();
       r.coverage = { ...r.coverage, ...c };
-      const out = parseWorldPositions(input({ rawPositions: r, positions: [] }), now);
+      const out = parseWorldPositions(
+        input({ rawPositions: r, positions: [], positionsReadAt: RAW_READ_AT }),
+        now,
+      );
       return out.ok ? "ok" : out.reason;
     };
     expect(cov({})).toBe("ok");
@@ -81,6 +87,21 @@ describe("parseWorldPositions", () => {
     expect(cov({ market_data_available: false })).toMatch(/market data/);
     expect(cov({ market_data_available: undefined })).toMatch(/market data/);
     expect(cov({ trades_truncated: "no" })).toMatch(/booleans/);
+  });
+
+  it(`refuses a book older than ${WORLD_POSITIONS_MAX_AGE_MS / 1000} s (positionsReadAt, row readAt, as_of)`, () => {
+    expect(reason(input({ positionsReadAt: "2020-01-01T00:00:00Z" }))).toMatch(/positionsReadAt is .* old/);
+    const hourAgo = "2026-12-03T15:10:00Z";
+    expect(reason(input({ positions: [pos(HOURLY, "yes", 1, { readAt: hourAgo })] }))).toMatch(
+      /readAt is .* old/,
+    );
+    const raw = { ...fx("positions/world_positions.empty"), address: WALLET };
+    const later = Date.parse("2026-12-03T23:10:00Z");
+    const r = parseWorldPositions(
+      input({ rawPositions: raw, positions: [], positionsReadAt: "2026-12-03T23:09:50Z" }),
+      { nowMs: later },
+    );
+    expect(r.ok ? "ok" : r.reason).toMatch(/as_of is .* old/);
   });
 
   it("refuses mixed wallets", () => {

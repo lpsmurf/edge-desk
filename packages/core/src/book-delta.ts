@@ -21,6 +21,9 @@ export const JUMP_RISK_WARNING = "A delta hedge does not remove binary jump risk
  * - touched: barrier already (or probably) touched: delta 0, flagged.
  * - no-exposure: not a BTC market or not a supported one: listed, delta 0.
  * - unpriced: a BTC market that could not be priced (e.g. needs YTD extreme): listed, excluded.
+ * - stale: inputs older than their freshness limit: listed with delta 0, excluded.
+ * - withheld: priced, but an input check withheld it (open price unverified, bridge incomplete, Phoenix extreme
+ *   near the barrier): listed with delta 0, excluded.
  */
 export type BookLineModel =
   | { kind: "updown"; input: FairYesInput }
@@ -28,7 +31,9 @@ export type BookLineModel =
   | { kind: "priced"; S: number; pYes: (S: number) => number }
   | { kind: "touched"; reason: string }
   | { kind: "no-exposure"; reason: string }
-  | { kind: "unpriced"; reason: string };
+  | { kind: "unpriced"; reason: string }
+  | { kind: "stale"; reason: string }
+  | { kind: "withheld"; reason: string };
 
 export interface BookLineInput {
   /** Market ticker (or another id shown to the user). */
@@ -43,7 +48,14 @@ export interface BookLineInput {
   model: BookLineModel;
 }
 
-export type BookLineStatus = "hedged" | "high-gamma" | "touched" | "no-exposure" | "unpriced";
+export type BookLineStatus =
+  | "hedged"
+  | "high-gamma"
+  | "touched"
+  | "no-exposure"
+  | "unpriced"
+  | "stale"
+  | "inputs-withheld";
 export type DeltaMethod = "analytic-updown" | "analytic-barrier" | "finite-difference";
 
 export interface BookLine {
@@ -78,6 +90,27 @@ export function finiteDifferenceDelta(price: (S: number) => number, S: number, h
   return d;
 }
 
+/**
+ * Finite difference with an adaptive bump: start at h = {@link FD_BUMP} and halve until two successive
+ * estimates agree within `relTol` (relative, or 1e-12 absolute). Throws when it does not converge.
+ */
+export function adaptiveFiniteDifferenceDelta(
+  price: (S: number) => number,
+  S: number,
+  relTol = 1e-3,
+  maxHalvings = 20,
+): number {
+  let h = FD_BUMP;
+  let prev = finiteDifferenceDelta(price, S, h);
+  for (let i = 0; i < maxHalvings; i++) {
+    h /= 2;
+    const next = finiteDifferenceDelta(price, S, h);
+    if (Math.abs(next - prev) <= Math.max(relTol * Math.abs(next), 1e-12)) return next;
+    prev = next;
+  }
+  throw new RangeError("finite-difference delta did not converge");
+}
+
 export type BarrierDeltaResult =
   | { ok: true; delta: number; pYes: number; method: DeltaMethod; alreadyTouched: boolean }
   | { ok: false; error: string };
@@ -90,8 +123,9 @@ export type BarrierDeltaResult =
  *   high: P = Φ(a′) + (S/B)Φ(b′), a′ = (−x − s²/2)/s, b′ = (−x + s²/2)/s, ∂a′/∂S = ∂b′/∂S = 1/(S s)
  *         and again (S/B)φ(b′) = φ(a′), so ∂P/∂S = Φ(b′)/B + 2φ(a′)/(S s)  (positive)
  * B is the barrier the closed form used (shifted under discrete monitoring; the shift does not depend on S).
- * Already touched or window over → delta 0. Cases outside the closed form (one periodic observation left,
- * zero volatility) fall back to a finite difference of barrierTouch.
+ * Already touched, window over or zero volatility → delta 0 (a step has no finite hedge).
+ * One periodic observation left: barrierTouch is the terminal digital P(S_T > B) = Φ(d₂), d₂ = (ln(S/B) − s²/2)/s,
+ * so ∂P/∂S = φ(d₂)/(S s) for high and −φ(d₂)/(S s) for low.
  */
 export function barrierTouchDelta(input: BarrierTouchInput): BarrierDeltaResult {
   const r = barrierTouch(input);
@@ -100,10 +134,16 @@ export function barrierTouchDelta(input: BarrierTouchInput): BarrierDeltaResult 
   if (r.alreadyTouched || tauSec <= 0) {
     return { ok: true, delta: 0, pYes: r.pYes, method: "analytic-barrier", alreadyTouched: r.alreadyTouched };
   }
-  const closedForm = input.observationsRemaining !== 1 && sigma > 0;
-  if (!closedForm) {
-    const fd = fdBarrier(input);
-    return fd.ok ? { ...fd, alreadyTouched: false } : fd;
+  const pdf = (z: number) => Math.exp((-z * z) / 2) / Math.sqrt(2 * Math.PI);
+  if (sigma === 0)
+    return { ok: true, delta: 0, pYes: r.pYes, method: "analytic-barrier", alreadyTouched: false };
+  if (input.observationsRemaining === 1) {
+    const s1 = sigma * Math.sqrt(tauSec / SECONDS_PER_YEAR);
+    const d2 = (Math.log(S) - Math.log(input.B) - (s1 * s1) / 2) / s1;
+    const dAbove = pdf(d2) / (S * s1);
+    const delta = direction === "low" ? -dAbove : dAbove;
+    if (!Number.isFinite(delta)) return { ok: false, error: "non-finite barrier delta" };
+    return { ok: true, delta, pYes: r.pYes, method: "analytic-barrier", alreadyTouched: false };
   }
   const effB =
     input.monitoringIntervalSec === undefined
@@ -118,27 +158,12 @@ export function barrierTouchDelta(input: BarrierTouchInput): BarrierDeltaResult 
   const s = sigma * Math.sqrt(tauSec / SECONDS_PER_YEAR);
   const x = Math.log(effB) - Math.log(S);
   const half = (s * s) / 2;
-  const pdf = (z: number) => Math.exp((-z * z) / 2) / Math.sqrt(2 * Math.PI);
   const delta =
     direction === "low"
       ? normCdf((x - half) / s) / effB - (2 * pdf((x + half) / s)) / (S * s)
       : normCdf((-x + half) / s) / effB + (2 * pdf((-x - half) / s)) / (S * s);
   if (!Number.isFinite(delta)) return { ok: false, error: "non-finite barrier delta" };
   return { ok: true, delta, pYes: r.pYes, method: "analytic-barrier", alreadyTouched: false };
-}
-
-function fdBarrier(input: BarrierTouchInput): BarrierDeltaResult {
-  const p = (S: number) => {
-    const r = barrierTouch({ ...input, S });
-    if (!r.ok) throw new RangeError(r.error);
-    return r.pYes;
-  };
-  try {
-    const delta = finiteDifferenceDelta(p, input.S);
-    return { ok: true, delta, pYes: p(input.S), method: "finite-difference", alreadyTouched: false };
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) };
-  }
 }
 
 function highGamma(l: BookLineInput): string | null {
@@ -166,13 +191,15 @@ export function bookLineDelta(l: BookLineInput, spotUsd: number): BookLine {
     deltaBtc: 0,
     deltaUsd: 0,
     includedInHedge: false,
-    flags: status === "touched" ? ["touched"] : [],
+    flags: status === "touched" || status === "stale" || status === "inputs-withheld" ? [status] : [],
     reason,
   });
   const m = l.model;
   if (m.kind === "no-exposure") return flat("no-exposure", `no BTC exposure: ${m.reason}`);
   if (m.kind === "unpriced") return flat("unpriced", m.reason);
   if (m.kind === "touched") return flat("touched", m.reason);
+  if (m.kind === "stale") return flat("stale", m.reason);
+  if (m.kind === "withheld") return flat("inputs-withheld", m.reason);
 
   let yesDelta: number;
   let pYes: number;
@@ -191,7 +218,7 @@ export function bookLineDelta(l: BookLineInput, spotUsd: number): BookLine {
       pYes = r.pYes;
       method = r.method;
     } else {
-      yesDelta = finiteDifferenceDelta(m.pYes, m.S);
+      yesDelta = adaptiveFiniteDifferenceDelta(m.pYes, m.S);
       pYes = m.pYes(m.S);
       method = "finite-difference";
     }
@@ -248,7 +275,8 @@ export interface BookExposure {
   /** Sum over lines included in the hedge. */
   hedgeableDeltaBtc: number;
   hedgeableDeltaUsd: number;
-  hedge: BookHedge;
+  /** null when no line is eligible for the hedge (nothing valid to offset). */
+  hedge: BookHedge | null;
   warning: typeof JUMP_RISK_WARNING;
 }
 
@@ -322,7 +350,7 @@ export function bookExposure(lines: readonly BookLineInput[], p: BookHedgeParams
     netDeltaUsd: netDeltaBtc * p.spotUsd,
     hedgeableDeltaBtc,
     hedgeableDeltaUsd: hedgeableDeltaBtc * p.spotUsd,
-    hedge: bookHedge(hedgeableDeltaBtc, p),
+    hedge: out.some((l) => l.includedInHedge) ? bookHedge(hedgeableDeltaBtc, p) : null,
     warning: JUMP_RISK_WARNING,
   };
 }
