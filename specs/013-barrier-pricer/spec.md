@@ -29,7 +29,7 @@ form agrees within 0.5 percentage points for 20 parameter sets; already-touched 
 ## Requirements *(mandatory)*
 - **FR-001**: Touch probability for a driftless price (log drift −σ²/2) MUST use the reflection-principle closed form for a lower barrier and an upper barrier; terminal markets use the log-normal CDF. Pure, in `packages/core/barrier.ts`.
 - **FR-002**: Volatility for horizons over 1 day MUST use a long window (e.g. 14 days of hourly Phoenix candles, annualised), not the 120-minute Up/Down window. Window and value shown.
-- **FR-003**: The market's settlement rule (price index, touch vs daily close, timezone, end time) MUST be parsed from World market data when present. [NEEDS CLARIFICATION: World's MCP returns title and close time; if rules text is not returned, the user confirms the rule per series from world.xyz.]
+- **FR-003**: The settlement rule MUST be parsed from World market data (`rulesPrimary` / `rulesSecondary`). Verified 2026-12-03 for `WXBTCYR-26LOW-B45K`: YES if Chainlink on-chain BTC/USD trades below the threshold at any point during 2026 (continuous touch, not daily close). Markets whose rules don't parse are unsupported.
 - **FR-004**: Year-to-date extreme MUST be an explicit input with source and time (World market metadata, a public price API, or user-confirmed), never inferred from 14 days of candles.
 - **FR-005**: Discrete monitoring correction (barrier shift by 0.5826·σ·√Δt) when settlement uses periodic closes.
 - **FR-006**: agent writes the maths; Codex reviews it.

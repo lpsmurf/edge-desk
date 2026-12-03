@@ -47,14 +47,12 @@ Spec numbers start at 011 because `009-*` and `010-pitch` are already branch nam
 
 Cut line: 011 and 012 are the demo. 013 is the strongest "new edge" story. 014–016 drop in that order if time runs out.
 
-## Decisions the user owns
+## Decisions (2026-12-03)
 
-1. **Constitution V and spec 012.** Is "Edge Desk prepares, the user's own agent submits to PayBox's
-   approval queue, the user approves in PayBox" allowed under "agents never submit"? Proposed: yes, with
-   a v1.1.0 amendment limited to approval-gated grants. Autonomous grants stay out of scope.
-2. **Odds source for 016.** Which bookmaker odds API and who gets the key.
-3. **Barrier settlement rules for 013.** Read from each market's rules text. If World doesn't expose
-   them through the MCP, the user confirms them from world.xyz.
+1. **Constitution V**: amendment approved by the user; ratified as v1.1.0 (approval-gated submit only).
+2. **Odds for 016**: no free open-source live sharp-odds feed exists. The Odds API free tier, cached, after
+   written retention terms (Gate VI); Polymarket/Kalshi as a cross-check.
+3. **Barrier rules for 013**: World's MCP returns them. Continuous touch on Chainlink BTC/USD during 2026.
 
 ## Fixed limits
 

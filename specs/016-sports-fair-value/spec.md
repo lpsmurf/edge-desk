@@ -27,7 +27,7 @@ P3 only because it needs an outside odds key.
 - Odds older than 60 s → stale.
 
 ## Requirements *(mandatory)*
-- **FR-001**: Odds API key server-side only (constitution security). [NEEDS CLARIFICATION: which odds provider, and the user obtains the key.]
+- **FR-001**: Odds API key server-side only (constitution security). Decided 2026-12-03: no free open-source live sharp-odds source exists (Pinnacle closed its public API on 2025-07-23). Use The Odds API free tier (500 credits/month, cached to disk) after its data-retention terms are confirmed in writing (Gate VI); cross-check against Polymarket/Kalshi public prices. The user signs up and stores the key in Keychain.
 - **FR-002**: Matching (teams, kickoff, league) with a confidence score; only above threshold is priced.
 - **FR-003**: De-vig with the existing proportional method; method named in the output.
 

@@ -20,8 +20,16 @@ Any performance statement (hit rate, PnL, CLV, "skill") must be computed from th
 and link to the entries behind it. Backtests are labelled as backtests.
 
 ### V. Agents prepare, humans approve
-Agent surfaces (MCP, CLI, skill) may list ideas, explain them and prepare tickets. They never sign,
-submit or auto-execute. Every ticket has a max size, max slippage and an expiry.
+Agent surfaces (MCP, CLI, skill) may list ideas, explain them and prepare tickets. They never sign or
+auto-execute. Every ticket has a max size, max slippage and an expiry.
+
+One exception to "never submit" (v1.1.0): the user's own agent session may submit an Edge Desk ticket into
+a wallet provider's **approval queue** (for example a PayBox approval-gated grant), only when all hold:
+- the user created the grant themselves, in the provider's interface, and it requires their approval per order;
+- the user gave an explicit go-ahead for that ticket in the session, and the ticket passed a fresh re-check;
+- the ticket is submitted once, and the user approves or denies it in the provider, not in Edge Desk.
+Edge Desk's own code never calls a provider's trading tool and never holds a provider credential.
+Autonomous grants (no per-order approval) are not allowed.
 
 ### VI. Pure core, thin edges
 `packages/core` is pure TypeScript with no network, filesystem, env or wallet access, and is unit
@@ -48,4 +56,4 @@ tested. Venue packages never import each other; only `packages/ticket` combines 
 This constitution overrides other practices in this repo. Every PR description states which principles
 it touches. Amendments need a PR that updates this file and bumps the version.
 
-**Version**: 1.0.0 | **Ratified**: 2026-12-02 | **Last Amended**: 2026-12-02
+**Version**: 1.1.0 | **Ratified**: 2026-12-02 | **Last Amended**: 2026-12-03
