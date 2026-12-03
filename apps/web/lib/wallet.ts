@@ -15,6 +15,15 @@ export const CONNECT = "standard:connect";
 export const DISCONNECT = "standard:disconnect";
 export const EVENTS = "standard:events";
 export const SIGN_AND_SEND = "solana:signAndSendTransaction";
+export const SIGN_MESSAGE = "solana:signMessage";
+
+/** The slice of `solana:signMessage` we use. Some wallets also return the `signedMessage`. */
+export interface SignMessageFeature {
+  version: string;
+  signMessage(
+    ...inputs: { account: WalletAccount; message: Uint8Array }[]
+  ): Promise<readonly { signedMessage: Uint8Array; signature: Uint8Array }[]>;
+}
 
 /** The slice of `solana:signAndSendTransaction` we use (types kept local; no extra dependency). */
 export interface SignAndSendFeature {
@@ -183,6 +192,31 @@ export async function signAndSend(
   const text = sig ? encodeBase58(sig) : "";
   if (!isSignature(text)) throw new WalletError("wallet-error");
   return text;
+}
+
+export const canSignMessage = (wallet: Wallet): boolean =>
+  typeof feature<SignMessageFeature>(wallet, SIGN_MESSAGE)?.signMessage === "function";
+
+/**
+ * Ask the wallet to sign a plain message (no transaction, no funds). Throws WalletError
+ * "unsupported-wallet" without the feature, "rejected" on user rejection, else "wallet-error".
+ */
+export async function signMessage(
+  wallet: Wallet,
+  account: WalletAccount,
+  message: Uint8Array,
+): Promise<{ signature: Uint8Array; signedMessage?: Uint8Array }> {
+  const f = feature<SignMessageFeature>(wallet, SIGN_MESSAGE);
+  if (!f || typeof f.signMessage !== "function") throw new WalletError("unsupported-wallet");
+  let out: Awaited<ReturnType<SignMessageFeature["signMessage"]>>;
+  try {
+    out = await f.signMessage({ account, message });
+  } catch (err) {
+    throw new WalletError(isRejection(err) ? "rejected" : "wallet-error");
+  }
+  const first = out[0];
+  if (!first?.signature) throw new WalletError("wallet-error");
+  return { signature: first.signature, signedMessage: first.signedMessage };
 }
 
 export const shortAddress = (address: string): string =>
