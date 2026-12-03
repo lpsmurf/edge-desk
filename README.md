@@ -17,6 +17,17 @@ Built for the Solana **Perps and Prediction Markets** hackathon (Dec 2026).
 
 Day 1 of the build. See [docs/PLAN.md](docs/PLAN.md) for scope, schedule and architecture.
 
+## Use with the MCP client
+
+```bash
+pnpm install && pnpm build
+your MCP client's add command: node apps/mcp/dist/index.js
+```
+
+Tools: `list_ideas`, `explain_idea`, `prepare_ticket`, `ledger_summary`. Without `WORLD_API_KEY` they return
+fixture data, clearly labelled and never tradable. No tool signs or submits; agents prepare, you sign.
+The same engine runs from the terminal: `node apps/mcp/dist/cli.js ideas --json`. See [skill/SKILL.md](skill/SKILL.md).
+
 ## Built during the hackathon
 
 Everything in this repository was written during the hackathon (2–8 Dec 2026), except code ported from
