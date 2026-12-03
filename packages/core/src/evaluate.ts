@@ -130,6 +130,8 @@ function evalSide(
   const top = asks[0];
   if (top === undefined) return null;
   const fill = m.fractionalTrading ? walkBook(asks, p.stakeUsd) : walkBookWhole(asks, p.stakeUsd);
+  // A side where not even one contract fills is not executable: it must never win the verdict.
+  if (!(fill.contracts > 0)) return null;
   const price = fill.avgPrice ?? top.price;
   const fees = feeBreakdown({ price, platformFeeScale, protocolFeePerContract: p.protocolFeePerContract });
   const netEdgePerContract = fairSide - price - fees.total;
@@ -277,7 +279,7 @@ export function evaluateWorldMarket(
     if (unverified.length > 0) reasons.push(`${s.toUpperCase()} fees unverified: ${unverified.join(", ")}`);
   }
   if (sides.yes === null && sides.no === null) {
-    reasons.unshift("no liquidity: no ask on either side");
+    reasons.unshift("no liquidity: no side can fill one contract");
     return result(stale ? "stale" : "no-liquidity", reasons, { fair, sides });
   }
   const best: "yes" | "no" =
