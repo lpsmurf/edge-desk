@@ -334,3 +334,18 @@ describe("parseWorldMcpSnapshot", () => {
     expect(reason(i)).toMatch(/settlement source is too long/);
   });
 });
+
+describe("barrier threshold grouping (spec 013 review)", () => {
+  it("treats malformed thousands grouping as unsupported", () => {
+    for (const v of ["below $1,2,3", "below $1,23,456", "below $,500", "below $70,00"]) {
+      const b = barrier();
+      b.market.rulesPrimary.tokens.threshold.value = v;
+      const r = parseWorldMcpSnapshot(b, { nowMs: NOW });
+      expect(r.ok && r.snapshot.kind, v).toBe("unsupported");
+    }
+    const ok = barrier();
+    ok.market.rulesPrimary.tokens.threshold.value = "below $70000.5";
+    const r = parseWorldMcpSnapshot(ok, { nowMs: NOW });
+    expect(r.ok && r.snapshot.kind).toBe("barrier-low");
+  });
+});

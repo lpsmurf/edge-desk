@@ -149,6 +149,8 @@ export interface BarrierFair {
     bridgedExtremeUsd: number | null;
     /** Extreme passed to the model: the more extreme of the YTD value and the bridge. */
     effectiveExtremeUsd: number;
+    /** Candles behind the bridge: source, count and the gap window (ms); null when none were read. */
+    bridge: { source: string; bars: number; fromMs: number; toMs: number } | null;
   };
 }
 
@@ -563,6 +565,10 @@ export function evaluateWorldMarket(
         ytdObservedAt: new Date(ytd.observedAtMs).toISOString(),
         bridgedExtremeUsd: bridged,
         effectiveExtremeUsd: effectiveExtreme,
+        bridge:
+          bridge === undefined
+            ? null
+            : { source: bridge.source, bars: bridge.bars, fromMs: bridge.fromMs, toMs: bridge.toMs },
       },
     };
     if (r.alreadyTouched) {

@@ -231,7 +231,7 @@ function classify(m: z.infer<typeof marketSchema>): {
       return { kind: "unsupported", unsupportedReason: "barrier settlement description not recognised" };
     }
     const th = tokenString(m.rulesPrimary, "threshold");
-    const hit = th ? /^(below|above) \$([0-9,]+(?:\.[0-9]+)?)$/.exec(th.trim()) : null;
+    const hit = th ? /^(below|above) \$(\d{1,3}(?:,\d{3})*(?:\.\d+)?|\d+(?:\.\d+)?)$/.exec(th.trim()) : null;
     if (!hit?.[1] || !hit[2])
       return { kind: "unsupported", unsupportedReason: "barrier threshold not parseable" };
     // "below" must be settled on the year's lowest price, "above" on the highest.

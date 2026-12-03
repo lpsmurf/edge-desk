@@ -376,6 +376,8 @@ export function pricingMethod(ev: Evaluation): string {
   return `${f.method}; ${f.basis === null ? "no basis" : `basis: ${f.basis.method}`}`;
 }
 
+const ISO_WITH_ZONE = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$/;
+
 /** Validates the agent-passed YTD extreme; returns it in core's shape or a refusal reason. */
 export function parseYtdExtreme(
   y: YtdExtremeInput | undefined,
@@ -391,9 +393,17 @@ export function parseYtdExtreme(
   if (typeof y.source !== "string" || y.source.trim() === "" || y.source.length > 200) {
     return { ok: false, reason: "ytdExtreme.source must be 1-200 characters" };
   }
-  const observedAtMs = typeof y.observedAt === "string" ? Date.parse(y.observedAt) : Number.NaN;
+  // Strict ISO 8601 with Z or an explicit offset: Date.parse alone accepts machine-local and loose forms.
+  const observedAtMs =
+    typeof y.observedAt === "string" && ISO_WITH_ZONE.test(y.observedAt)
+      ? Date.parse(y.observedAt)
+      : Number.NaN;
   if (!Number.isFinite(observedAtMs)) {
-    return { ok: false, reason: "ytdExtreme.observedAt must be an ISO 8601 time" };
+    return {
+      ok: false,
+      reason:
+        "ytdExtreme.observedAt must be ISO 8601 with Z or an explicit offset, e.g. 2026-12-03T09:30:00Z",
+    };
   }
   return { ok: true, value: { kind: y.kind, valueUsd: y.valueUsd, source: y.source.trim(), observedAtMs } };
 }

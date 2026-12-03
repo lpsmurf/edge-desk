@@ -56,7 +56,15 @@ export function evaluationText(e: Evaluation): string[] {
       `  model: ${f.model}${f.nearZero ? "  (fair ≈0)" : ""}`,
       `  barrier ${f.inputs.direction} ${f.inputs.B}, spot ${f.inputs.S}, ${(f.inputs.tauSec / 86_400).toFixed(1)} d to ${f.inputs.windowEnd}`,
       `  sigma ${f.inputs.sigmaAnnual.toFixed(4)} from ${f.inputs.volWindow}`,
-      `  YTD ${f.inputs.direction} ${f.inputs.ytdExtremeUsd} [${f.inputs.ytdSource}, ${f.inputs.ytdObservedAt}]`,
+      `  YTD ${f.inputs.direction} $${f.inputs.ytdExtremeUsd} USD [${f.inputs.ytdSource}, ${f.inputs.ytdObservedAt}]`,
+      `  effective ${f.inputs.direction} used by model $${f.inputs.effectiveExtremeUsd} USD (more extreme of YTD and Phoenix bridge)`,
+      `  Phoenix bridged ${f.inputs.direction} ${f.inputs.bridgedExtremeUsd === null ? "none" : `$${f.inputs.bridgedExtremeUsd} USD`}`,
+    );
+    const br = f.inputs.bridge;
+    lines.push(
+      br
+        ? `  bridge: ${br.source}, ${br.bars} bars, ${new Date(br.fromMs).toISOString()} to ${new Date(br.toMs).toISOString()}`
+        : "  bridge: none (no Phoenix candles since the YTD reading)",
     );
   }
   lines.push("sides:", ...sideLines("YES", e.sides.yes), ...sideLines("NO", e.sides.no));
