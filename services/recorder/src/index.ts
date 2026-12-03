@@ -6,6 +6,7 @@ export {
   CALIBRATE_COMMAND,
   calibrationLedgerPath,
   DATA_DIR,
+  displayPath,
   LEADERBOARD_COMMAND,
   leaderboardPath,
   paperLedgerPath,

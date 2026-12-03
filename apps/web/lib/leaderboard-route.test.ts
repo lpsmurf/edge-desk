@@ -47,7 +47,11 @@ describe("handleLeaderboardRequest", () => {
     writeFileSync(f, JSON.stringify(fixture));
     const r = await handleLeaderboardRequest(f);
     expect(r.status).toBe(200);
-    expect(r.body).toMatchObject({ available: true, generatedAt: fixture.generatedAt, source: f });
+    expect(r.body).toMatchObject({
+      available: true,
+      generatedAt: fixture.generatedAt,
+      source: "leaderboard.json",
+    });
     if (r.body.available) {
       expect(r.body.rows).toHaveLength(1);
       expect(r.body.marketMakers).toHaveLength(1);
@@ -57,8 +61,10 @@ describe("handleLeaderboardRequest", () => {
   it("returns 404 with the generate command when the file is missing", async () => {
     const r = await handleLeaderboardRequest(join(dir, "nope.json"));
     expect(r.status).toBe(404);
+    expect(JSON.stringify(r.body)).not.toContain(dir);
     expect(r.body).toMatchObject({
       available: false,
+      reason: "No leaderboard file at nope.json.",
       command: "pnpm --filter @edge-desk/recorder leaderboard",
     });
   });
