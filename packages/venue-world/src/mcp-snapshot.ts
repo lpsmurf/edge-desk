@@ -255,8 +255,21 @@ function build(input: unknown, nowMs: number): WorldMarketSnapshot {
   if (readAtMs > nowMs + MAX_FUTURE_SKEW_MS) return fail("read_at is in the future");
 
   const cls = classify(m);
+  if (cls.kind === "updown") {
+    const ruleOpen = tokenString(m.rulesPrimary, "openTime");
+    const ruleClose = tokenString(m.rulesPrimary, "closeTime");
+    if (ruleOpen !== String(openTimeSec) || ruleClose !== String(closeTimeSec)) {
+      return fail("rule openTime/closeTime disagree with the market's openTime/closeTime");
+    }
+  }
   const twap = tokenString(m.rulesSecondary, "window");
-  const twapNum = twap !== null && /^[0-9]{1,6}$/.test(twap) ? Number(twap) : undefined;
+  let twapNum: number | undefined;
+  if (twap !== null) {
+    if (!/^[0-9]{1,4}$/.test(twap) || Number(twap) < 1 || Number(twap) > 3600) {
+      return fail("rules window must be an integer number of seconds in [1, 3600]");
+    }
+    twapNum = Number(twap);
+  }
   const source =
     tokenString(m.rulesPrimary, "source") ??
     tokenString(m.rulesSecondary, "source") ??

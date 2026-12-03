@@ -31,6 +31,13 @@ function sideLines(name: string, s: SideEval | null): string[] {
   ];
 }
 
+/** Timestamps (names ending in "ts" or "read_at", epoch ms) as ISO; other numbers to 8 significant digits. */
+function inputValue(name: string, v: unknown): string {
+  if (typeof v !== "number") return String(v);
+  if (/(\bts|read_at)$/.test(name) && v > 1e12) return new Date(v).toISOString();
+  return Number.isInteger(v) ? String(v) : String(Number(v.toPrecision(8)));
+}
+
 /** Human-readable evaluation: verdict, fair value, each side, reasons, inputs with source and age. */
 export function evaluationText(e: Evaluation): string[] {
   const lines = [`${e.ticker}: ${e.verdict.toUpperCase()}`];
@@ -42,7 +49,10 @@ export function evaluationText(e: Evaluation): string[] {
   if (e.reasons.length > 0) lines.push("reasons:", ...e.reasons.map((r) => `  - ${r}`));
   lines.push(
     "inputs:",
-    ...e.inputs.map((i) => `  ${i.name} = ${i.value}  [${i.source}, ${Math.round(i.ageMs / 1000)}s old]`),
+    ...e.inputs.map(
+      (i) =>
+        `  ${i.name} = ${inputValue(i.name, i.value)}  [${i.source}, ${Math.round(i.ageMs / 1000)}s old]`,
+    ),
   );
   return lines;
 }

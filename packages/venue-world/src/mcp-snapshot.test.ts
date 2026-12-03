@@ -261,4 +261,16 @@ describe("parseWorldMcpSnapshot", () => {
     );
     expect(reason(JSON.parse(raw))).toMatch(/exactly one account mint pair/);
   });
+  it("rejects up/down rules whose open and close times are swapped", () => {
+    const i = hourly();
+    const t = i.market.rulesPrimary.tokens;
+    [t.openTime.value, t.closeTime.value] = [t.closeTime.value, t.openTime.value];
+    expect(reason(i)).toMatch(/disagree with the market/);
+  });
+
+  it.each([["120.0"], ["0"], ["9999"], ["abc"]])("rejects a malformed settlement window %s", (w) => {
+    const i = hourly();
+    i.market.rulesSecondary.tokens.window.value = w;
+    expect(reason(i)).toMatch(/rules window/);
+  });
 });

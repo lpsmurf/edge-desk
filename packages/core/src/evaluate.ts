@@ -102,7 +102,6 @@ export interface Evaluation {
   assumptions: string[];
 }
 
-const DEFAULT_TWAP_SEC = 60;
 const DEFAULT_MIN_NET_EDGE = 0.02;
 const DEFAULT_KELLY_FRACTION = 0.25;
 /** World freshness limits (spec 011 FR-007). */
@@ -112,7 +111,8 @@ const NEAR_CLOSE_SEC = 3600;
 
 function bookTsMs(book: TopOfBookWithTs): number | null {
   const ts = [book.yes?.tsSec, book.no?.tsSec].filter((t): t is number => typeof t === "number");
-  return ts.length > 0 ? Math.max(...ts) * 1000 : null;
+  // Oldest side: a fresh quote on one side must never make a stale quote on the other look fresh.
+  return ts.length > 0 ? Math.min(...ts) * 1000 : null;
 }
 
 function evalSide(
@@ -146,7 +146,8 @@ export function evaluateWorldMarket(
   const { nowMs } = p;
   const minNetEdge = p.minNetEdge ?? DEFAULT_MIN_NET_EDGE;
   const platformFeeScale = p.platformFeeScale ?? 0;
-  const twapSec = m.twapSeconds ?? DEFAULT_TWAP_SEC;
+  // No silent default: a missing settlement window could let a ticket through inside it.
+  const twapSec = m.twapSeconds ?? Number.NaN;
   const assumptions: string[] = [
     `World book is top of book only; anything beyond the top ask is unfillable`,
     m.fractionalTrading
@@ -213,6 +214,9 @@ export function evaluateWorldMarket(
   if (m.kind !== "updown") {
     return result("unsupported", [`unsupported market type: ${m.unsupportedReason ?? "unknown"}`]);
   }
+  if (!(Number.isInteger(twapSec) && twapSec > 0)) {
+    return result("not-actionable", ["missing input: settlement TWAP window"]);
+  }
 
   // 2. closed or past close
   const closeMs = m.closeTimeSec * 1000;
@@ -276,7 +280,9 @@ export function evaluateWorldMarket(
   const bestSide = sides[best] as SideEval;
   if (stale) return result("stale", reasons, { fair, sides, best });
   if (!(bestSide.netEdgePerContract >= minNetEdge)) {
-    reasons.unshift(`best net edge ${bestSide.netEdgePerContract} below minimum ${minNetEdge}`);
+    reasons.unshift(
+      `best net edge ${bestSide.netEdgePerContract.toFixed(4)} below minimum ${minNetEdge.toFixed(4)}`,
+    );
     return result("no-edge", reasons, { fair, sides, best });
   }
 
@@ -296,9 +302,16 @@ export function evaluateWorldMarket(
   const feesVerified = bestSide.fees.unverified.length === 0;
   if (!feesVerified)
     reasons.push("stake withheld: fees unverified (pass protocolFeePerContract once confirmed)");
-  const suggestedStakeUsd = feesVerified
+  let suggestedStakeUsd = feesVerified
     ? Math.max(0, Math.min(sized.stake, p.stakeUsd, bestSide.fill.filledUsd))
     : 0;
+  if (suggestedStakeUsd > 0 && !m.fractionalTrading) {
+    // Whole contracts only: round down using the fee-inclusive cost per contract.
+    const costPerContract = bestSide.price + bestSide.fees.total;
+    const contracts = Math.floor((suggestedStakeUsd + 1e-9) / costPerContract);
+    suggestedStakeUsd = contracts * bestSide.price;
+    if (contracts === 0) reasons.push("Kelly stake is below one whole contract: nothing suggested");
+  }
   if (bestSide.fill.unfilledUsd > 0) {
     reasons.push(`book fills $${bestSide.fill.filledUsd} of $${p.stakeUsd}; the rest is unfillable`);
   }

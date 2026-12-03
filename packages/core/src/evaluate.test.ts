@@ -249,3 +249,45 @@ describe("evaluateWorldMarket verdicts", () => {
     );
   });
 });
+
+describe("Codex review fixes", () => {
+  it("a fresh NO quote does not make a stale YES quote fresh", () => {
+    const m = market();
+    const yes = m.book.yes ? { ...m.book.yes, tsSec: BOOK_TS - 301 } : null;
+    const e = evaluateWorldMarket(
+      market({ book: { yes, no: m.book.no } }),
+      ref({ spotUsd: 55200 }),
+      params({ bankrollUsd: 1000, protocolFeePerContract: 0 }),
+    );
+    expect(e.verdict).toBe("stale");
+    expect(e.suggestedStakeUsd).toBe(0);
+  });
+
+  it("refuses when the settlement window is missing instead of assuming 60 s", () => {
+    const { twapSeconds: _drop, ...rest } = market();
+    const e = evaluateWorldMarket(
+      rest as WorldEvalMarket,
+      ref({ spotUsd: 55200 }),
+      params({ protocolFeePerContract: 0 }),
+    );
+    expect(e.verdict).toBe("not-actionable");
+    expect(e.reasons.join(" ")).toContain("settlement TWAP window");
+  });
+
+  it("rounds the Kelly stake down to whole contracts", () => {
+    const e = evaluateWorldMarket(
+      market(),
+      ref({ spotUsd: 55200 }),
+      params({ bankrollUsd: 1, protocolFeePerContract: 0 }),
+    );
+    expect(e.suggestedStakeUsd).toBe(0);
+    expect(e.reasons.join(" ")).toContain("below one whole contract");
+    const big = evaluateWorldMarket(
+      market(),
+      ref({ spotUsd: 55200 }),
+      params({ bankrollUsd: 1000, protocolFeePerContract: 0 }),
+    );
+    const contracts = big.suggestedStakeUsd / 0.71495507;
+    expect(Math.abs(contracts - Math.round(contracts))).toBeLessThan(1e-9);
+  });
+});
