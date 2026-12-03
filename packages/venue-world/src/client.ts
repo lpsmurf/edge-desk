@@ -27,8 +27,8 @@ export interface WorldClientOptions {
   baseUrl?: string;
   /** Injectable for tests; must honour `init.signal`. */
   fetchImpl?: typeof fetch;
-  /** Backoff sleep; injectable for tests. */
-  sleep?: (ms: number) => Promise<void>;
+  /** Backoff sleep; injectable for tests. Should reject when `signal` aborts. */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   now?: () => Date;
 }
 
@@ -54,7 +54,23 @@ export interface WorldClient {
   getQuote(mint: string, opts?: ReadOptions): Promise<Quote>;
 }
 
-const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/** Rejects with the abort reason; clears its timer and listener on settle; the timer never holds the process. */
+export function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  const reason = () => (signal?.reason instanceof Error ? signal.reason : new Error("aborted"));
+  if (signal?.aborted) return Promise.reject(reason());
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(reason());
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    timer.unref?.();
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
 
 /** Rejects with `toError()` as soon as `signal` aborts; the listener is removed when `p` settles. */
 function untilAborted<T>(p: Promise<T>, signal: AbortSignal, toError: () => Error): Promise<T> {
@@ -71,7 +87,7 @@ export function createWorldClient(options: WorldClientOptions = {}): WorldClient
   const apiKey = options.apiKey ?? process.env.WORLD_API_KEY;
   const baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
   const fetchImpl = options.fetchImpl ?? fetch;
-  const sleep = options.sleep ?? defaultSleep;
+  const sleep = options.sleep ?? abortableSleep;
   const now = options.now ?? (() => new Date());
 
   const abortedError = (path: string, reason: unknown) =>
@@ -142,8 +158,12 @@ export function createWorldClient(options: WorldClientOptions = {}): WorldClient
     }
     let res = await attempt(path, apiKey, signal);
     if (res.status === 429 || res.status >= 500) {
-      const backoff = sleep(RETRY_DELAY_MS);
-      await (signal ? untilAborted(backoff, signal, () => abortedError(path, signal.reason)) : backoff);
+      try {
+        await sleep(RETRY_DELAY_MS, signal);
+      } catch (err) {
+        throw signal?.aborted ? abortedError(path, signal.reason) : err;
+      }
+      // attempt() refuses to start once aborted, also when an injected sleep ignored the signal.
       res = await attempt(path, apiKey, signal);
     }
     if (res.status < 200 || res.status >= 300) {

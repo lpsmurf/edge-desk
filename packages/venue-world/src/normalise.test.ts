@@ -6,6 +6,7 @@ import {
   mapStatus,
   normaliseEvent,
   normaliseEventLenient,
+  normaliseEventsLenient,
   normaliseQuote,
   parseSeriesTicker,
   priceToUsd,
@@ -259,6 +260,40 @@ describe("normaliseEventLenient", () => {
         skipped: false,
       },
     ]);
+  });
+});
+
+describe("normaliseEventsLenient garbage entries", () => {
+  it("[valid, null, 42, {}] keeps the valid market and skips three", () => {
+    const ev = firstEvent("events-updown-open-price");
+    const valid = ev.markets?.[0];
+    const garbage = { ...ev, markets: [valid, null, 42, {}] as unknown as WorldEvent["markets"] };
+    const list = normaliseEventsLenient([garbage]);
+    expect(list.markets.map((m) => m.ticker)).toEqual([valid?.ticker]);
+    expect(list.skipped).toBe(3);
+    expect(list.issues.map((i) => i.ticker)).toEqual([`${ev.ticker}#1`, `${ev.ticker}#2`, `${ev.ticker}#3`]);
+    expect(list.skipReason).toContain("not an object with a string ticker");
+  });
+});
+
+describe("createWorldClient backoff", () => {
+  it("abort during the retry backoff rejects and leaves no pending timers", async () => {
+    vi.useFakeTimers();
+    try {
+      const c = createWorldClient({
+        apiKey: "k",
+        fetchImpl: (async () => new Response("busy", { status: 503 })) as unknown as typeof fetch,
+      });
+      const ctrl = new AbortController();
+      const p = c.getOrderbook("T", { signal: ctrl.signal }).catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(10); // first attempt done, now sleeping 300 ms
+      expect(vi.getTimerCount()).toBe(1);
+      ctrl.abort(new Error("deadline"));
+      expect(await p).toMatchObject({ kind: "aborted" });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
