@@ -303,3 +303,17 @@ describe("not yet open", () => {
     expect(e.reasons.join(" ")).toContain("has not opened");
   });
 });
+
+describe("unfillable side", () => {
+  it("a side that fills zero whole contracts cannot produce an edge", () => {
+    const m = market();
+    const yes = m.book.yes ? { ...m.book.yes, ask: 0.2, askQty: 0.5 } : null;
+    const e = evaluateWorldMarket(
+      market({ book: { yes, no: null } }),
+      ref({ spotUsd: 55200 }),
+      params({ stakeUsd: 10, protocolFeePerContract: 0 }),
+    );
+    expect(e.verdict).toBe("no-liquidity");
+    expect(e.suggestedStakeUsd).toBe(0);
+  });
+});
