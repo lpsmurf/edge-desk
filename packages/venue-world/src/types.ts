@@ -24,6 +24,9 @@ export interface WorldMarket {
   /** `initialized | active | inactive | determined | finalized` */
   status: string;
   result?: string;
+  /** Basis points YES redeems for once finalized: 10000 = YES won, 0 = NO won, between = scalar. */
+  yes_redemption_value?: number | string | null;
+  yesRedemptionValue?: number | string | null;
   yesBid?: string | null;
   yesAsk?: string | null;
   noBid?: string | null;
