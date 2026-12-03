@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   type Candle1m,
   fairYes,
+  openBasisUsd,
   realizedVolAnnualized,
   WIDE_SPREAD,
   type WorldCalibrationRow,
@@ -69,12 +70,13 @@ const finite = (x: unknown): x is number => typeof x === "number" && Number.isFi
 /**
  * Rows for every 5-minute quote of every market that lies before close. A row has a World mid
  * when yes bid and ask are present, and a model value when spot candle and the 120 prior candles
- * are all present and consecutive. `basisUsd` is added to spot (Phoenix minus Chainlink, default 0). Spot = close of the 1m candle containing the row time.
+ * are all present and consecutive. `basisUsd` is Phoenix minus Chainlink: spot is adjusted by minus basis; a function gives a per-market value,
+ * undefined = unknown, no model. Spot = close of the 1m candle containing the row time.
  */
 export function buildRows(
   markets: WorldMarketFile[],
   candles: Candle1m[],
-  basisUsd = 0,
+  basisUsd: number | ((m: WorldMarketFile) => number | undefined) = 0,
 ): WorldCalibrationRow[] {
   const byT = new Map<number, Candle1m>();
   for (const c of candles) if (c.isFinal) byT.set(c.t, c);
@@ -83,6 +85,7 @@ export function buildRows(
     const closeSec = m.market.closeTime;
     const openUsd = m.market.metadata.open_price * PRICE_SCALE;
     const twapSec = Number(m.market.rulesSecondary?.tokens?.window?.value ?? 60);
+    const basis = typeof basisUsd === "number" ? basisUsd : basisUsd(m);
     const outcomeUp = m.market.result === "yes";
     for (const q of m.prices.yes) {
       if (q.ts >= closeSec) continue;
@@ -92,7 +95,7 @@ export function buildRows(
       let modelYes: number | null = null;
       const minuteMs = Math.floor(q.ts / 60) * MIN_MS;
       const spot = byT.get(minuteMs);
-      if (spot) {
+      if (spot && basis !== undefined) {
         const closes: number[] = [];
         for (let k = VOL_LOOKBACK; k >= 1; k--) {
           const c = byT.get(minuteMs - k * MIN_MS);
@@ -106,7 +109,7 @@ export function buildRows(
             tauSec: closeSec - q.ts,
             sigmaAnnual: realizedVolAnnualized(closes, 1),
             twapSec,
-            basis: basisUsd,
+            basis: -basis,
           }).pYes;
         }
       }
@@ -114,4 +117,16 @@ export function buildRows(
     }
   }
   return rows;
+}
+
+/** Per-market open basis: Phoenix close of the minute ending at openTime minus World open price (same candle as openRef in apps/mcp). */
+export function openBases(markets: WorldMarketFile[], candles: Candle1m[]): Map<string, number> {
+  const byT = new Map<number, Candle1m>();
+  for (const c of candles) if (c.isFinal) byT.set(c.t, c);
+  const out = new Map<string, number>();
+  for (const m of markets) {
+    const c = byT.get(m.market.openTime * 1000 - MIN_MS);
+    if (c) out.set(m.ticker, openBasisUsd(c.c, m.market.metadata.open_price * PRICE_SCALE));
+  }
+  return out;
 }

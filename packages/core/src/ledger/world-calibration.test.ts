@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { scoreWorldCalibration, type WorldCalibrationRow } from "./world-calibration.js";
+import {
+  basisStats,
+  leaveOneOutMeans,
+  openBasisUsd,
+  scoreWorldCalibration,
+  type WorldCalibrationRow,
+} from "./world-calibration.js";
 
 const row = (over: Partial<WorldCalibrationRow>): WorldCalibrationRow => ({
   ticker: "A",
@@ -80,5 +86,25 @@ describe("scoreWorldCalibration", () => {
     const r = scoreWorldCalibration(many);
     expect(r.smallSample).toBe(false);
     expect(r.sampleNote).toContain("no significance is claimed");
+  });
+});
+
+describe("basis helpers", () => {
+  it("open basis is Phoenix minus World", () => {
+    expect(openBasisUsd(54_060, 53_984)).toBe(76);
+  });
+  it("stats by hand", () => {
+    const s = basisStats([70, 80, 90]);
+    expect(s).toEqual({ n: 3, mean: 80, sd: 10, min: 70, max: 90 });
+    expect(() => basisStats([])).toThrow(RangeError);
+  });
+  it("leave-one-out excludes the held-out value", () => {
+    expect(leaveOneOutMeans([10, 20, 60])).toEqual([40, 35, 15]);
+    expect(() => leaveOneOutMeans([1])).toThrow(RangeError);
+  });
+  it("label names the basis method", () => {
+    expect(scoreWorldCalibration([], "open").label).toBe(
+      "recorded World quotes, 0 markets, no data; basis open",
+    );
   });
 });

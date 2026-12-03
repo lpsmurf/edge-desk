@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { scoreWorldCalibration } from "@edge-desk/core";
 import { describe, expect, it } from "vitest";
 import { formatWorldCalibration } from "./world-calibration.js";
-import { buildRows, loadMarkets, loadPhoenix, PHOENIX_FILE } from "./world-calibration-lib.js";
+import { buildRows, loadMarkets, loadPhoenix, openBases, PHOENIX_FILE } from "./world-calibration-lib.js";
 
 const DIR = join(dirname(fileURLToPath(import.meta.url)), "../fixtures/world-history");
 
@@ -43,5 +43,22 @@ describe("world-calibration on the saved fixtures", () => {
       phoenix.candles.filter((c) => c.t % 3_600_000 !== 0),
     );
     expect(scoreWorldCalibration(gappy).rowsSkipped.missingModel).toBeGreaterThan(0);
+  });
+
+  it("open basis: one value per market, and removing it changes the model", async () => {
+    const markets = await loadMarkets(DIR);
+    const phoenix = await loadPhoenix(join(DIR, PHOENIX_FILE));
+    const bases = openBases(markets, phoenix.candles);
+    expect(bases.size).toBe(36);
+    const plain = buildRows(markets, phoenix.candles);
+    const adj = buildRows(markets, phoenix.candles, (m) => bases.get(m.ticker));
+    expect(adj).toHaveLength(plain.length);
+    const first = markets[0];
+    // Phoenix runs above Chainlink, so adjusting lowers YES while the spot is above the open.
+    const meanYes = (rs: typeof plain) => rs.reduce((a, r) => a + (r.modelYes ?? 0), 0) / rs.length;
+    expect(meanYes(adj)).toBeLessThan(meanYes(plain));
+    expect(first && bases.get(first.ticker)).toBeGreaterThan(0);
+    // unknown basis for a market means no model for its rows
+    expect(buildRows(markets, phoenix.candles, () => undefined).every((r) => r.modelYes === null)).toBe(true);
   });
 });

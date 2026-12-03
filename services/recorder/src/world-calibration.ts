@@ -3,13 +3,15 @@
 //   pnpm --filter @edge-desk/recorder world-calibration --fetch-phoenix [--in <dir>]
 // Report (offline, reproducible from the saved files):
 //   pnpm --filter @edge-desk/recorder world-calibration --in services/recorder/fixtures/world-history
-//        [--ledger <path>] (default <repo>/data/world-calibration.jsonl) [--no-write] [--json] [--basis <usd>]
+//        [--ledger <path>] (default <repo>/data/world-calibration.jsonl) [--no-write] [--json] [--basis <usd>|open|loo]
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
+  basisStats,
   type Candle1m,
   type ClvStats,
+  leaveOneOutMeans,
   type SubsetScore,
   scoreWorldCalibration,
   type WorldCalibrationEvent,
@@ -23,8 +25,10 @@ import {
   loadMarkets,
   loadPhoenix,
   neededSpanMs,
+  openBases,
   PHOENIX_FILE,
   type PhoenixFile,
+  type WorldMarketFile,
 } from "./world-calibration-lib.js";
 
 const MIN_MS = 60_000;
@@ -51,14 +55,14 @@ function subsetText(name: string, s: SubsetScore): string[] {
   return lines;
 }
 
-export function formatWorldCalibration(r: WorldCalibrationReport, phoenix: PhoenixFile, basis = 0): string {
+export function formatWorldCalibration(r: WorldCalibrationReport, phoenix: PhoenixFile, basis = "0"): string {
   const cov = phoenix.coverage;
   return [
     `World calibration (backtest) - ${r.label}`,
     `Note: ${r.sampleNote}`,
     `Rows: ${r.rowsTotal} before close, ${r.rowsScored} scored, skipped ${r.rowsSkipped.missingQuote} without quotes and ${r.rowsSkipped.missingModel} without a full 120-candle Phoenix history`,
     `Phoenix: ${phoenix.symbol} 1m candles, ${cov.count} saved (${cov.firstMs ? new Date(cov.firstMs).toISOString() : "none"} to ${cov.lastMs ? new Date(cov.lastMs).toISOString() : "none"}), fetched ${phoenix.fetchedAt}`,
-    `Model: fairYes with Phoenix spot vs World open price, realised vol of the 120 prior 1m candles, 60 s TWAP; Phoenix-to-Chainlink basis ${basis === 0 ? "not applied" : `${basis} USD applied to spot`}.`,
+    `Model: fairYes with Phoenix spot vs World open price, realised vol of the 120 prior 1m candles, 60 s TWAP; Phoenix-to-Chainlink basis ${basis === "0" ? "not applied" : r.basisMethod}.`,
     "",
     ...subsetText("All rows", r.all),
     "",
@@ -111,12 +115,39 @@ async function main(): Promise<void> {
   const dir = resolve(values.in);
   if (values["fetch-phoenix"]) return fetchPhoenix(dir);
 
-  const basis = Number(values.basis);
-  if (!Number.isFinite(basis)) throw new Error("--basis must be a number (USD added to Phoenix spot)");
+  const basisArg = String(values.basis);
   const markets = await loadMarkets(dir);
   const phoenix = await loadPhoenix(join(dir, PHOENIX_FILE));
-  const report = scoreWorldCalibration(buildRows(markets, phoenix.candles, basis));
-  console.log(values.json ? JSON.stringify(report, null, 2) : formatWorldCalibration(report, phoenix, basis));
+  // basis = Phoenix minus Chainlink, USD; spot is adjusted by minus basis.
+  let basisFor: number | ((m: WorldMarketFile) => number | undefined) = 0;
+  let method = "none";
+  let distribution = "";
+  if (basisArg === "open" || basisArg === "loo") {
+    const bases = openBases(markets, phoenix.candles);
+    const tickers = markets.map((m) => m.ticker).filter((t) => bases.has(t));
+    const vals = tickers.map((t) => bases.get(t) as number);
+    const st = basisStats(vals);
+    distribution = `Per-market open basis (Phoenix minus World open, USD): n=${st.n}, mean ${st.mean.toFixed(1)}, sd ${st.sd.toFixed(1)}, min ${st.min.toFixed(1)}, max ${st.max.toFixed(1)}`;
+    if (basisArg === "open") {
+      basisFor = (m) => bases.get(m.ticker);
+      method = "open-minute (per market, known at open)";
+    } else {
+      const loo = new Map(tickers.map((t, i) => [t, leaveOneOutMeans(vals)[i] as number]));
+      basisFor = (m) => loo.get(m.ticker);
+      method = "fixed, leave-one-out mean of the other markets' open basis";
+    }
+  } else {
+    const fixed = Number(basisArg);
+    if (!Number.isFinite(fixed)) throw new Error("--basis must be a USD number, 'open' or 'loo'");
+    basisFor = fixed;
+    if (fixed !== 0) method = `fixed ${fixed} USD (in-sample)`;
+  }
+  const report = scoreWorldCalibration(buildRows(markets, phoenix.candles, basisFor), method);
+  console.log(
+    values.json
+      ? JSON.stringify(report, null, 2)
+      : `${formatWorldCalibration(report, phoenix, basisArg)}${distribution ? `\n${distribution}` : ""}`,
+  );
 
   if (!values["no-write"] && report.all.brierModel !== null && report.all.brierWorld !== null) {
     const event: WorldCalibrationEvent = {

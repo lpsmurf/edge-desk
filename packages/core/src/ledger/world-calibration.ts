@@ -49,6 +49,8 @@ export interface SubsetScore {
 
 export interface WorldCalibrationReport {
   label: string;
+  /** How Phoenix spot was adjusted toward Chainlink: none, fixed, open-minute, leave-one-out. */
+  basisMethod: string;
   /** "small sample, no claim" when under 30 markets, else "N >= 30 markets; rows within a market are correlated, no significance claimed". */
   sampleNote: string;
   smallSample: boolean;
@@ -131,7 +133,10 @@ function scoreSubset(rows: WorldCalibrationRow[], keep: (r: WorldCalibrationRow)
  * counted and left out of every score. The effective sample is the number of markets, not rows:
  * rows inside one market share one outcome and are strongly correlated, so no significance is claimed.
  */
-export function scoreWorldCalibration(rows: WorldCalibrationRow[]): WorldCalibrationReport {
+export function scoreWorldCalibration(
+  rows: WorldCalibrationRow[],
+  basisMethod = "none",
+): WorldCalibrationReport {
   const missingQuote = rows.filter((r) => r.worldMid === null).length;
   const missingModel = rows.filter((r) => r.worldMid !== null && r.modelYes === null).length;
   const all = scoreSubset(rows, () => true);
@@ -144,7 +149,8 @@ export function scoreWorldCalibration(rows: WorldCalibrationRow[]): WorldCalibra
   const smallSample = markets < MIN_MARKETS;
   const dates = dataFrom === null ? "no data" : dataFrom === dataTo ? dataFrom : `${dataFrom} to ${dataTo}`;
   return {
-    label: `recorded World quotes, ${markets} markets, ${dates}`,
+    label: `recorded World quotes, ${markets} markets, ${dates}${basisMethod === "none" ? "" : `; basis ${basisMethod}`}`,
+    basisMethod,
     sampleNote: smallSample
       ? "small sample, no claim"
       : `${markets} markets; rows within a market are correlated, so the market count is the effective sample and no significance is claimed`,
@@ -158,4 +164,32 @@ export function scoreWorldCalibration(rows: WorldCalibrationRow[]): WorldCalibra
     all,
     nonWide,
   };
+}
+
+/** Phoenix minus Chainlink at a market's open: Phoenix close of the minute ending at open, minus World open price. Known at open. */
+export const openBasisUsd = (phoenixCloseAtOpen: number, worldOpenUsd: number): number =>
+  phoenixCloseAtOpen - worldOpenUsd;
+
+export interface BasisStats {
+  n: number;
+  mean: number;
+  sd: number;
+  min: number;
+  max: number;
+}
+
+/** Mean, sample sd, min and max of per-market basis values. Throws on no values. */
+export function basisStats(values: number[]): BasisStats {
+  if (values.length === 0) throw new RangeError("basisStats: no values");
+  const n = values.length;
+  const mean = values.reduce((a, b) => a + b, 0) / n;
+  const sd = n > 1 ? Math.sqrt(values.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1)) : 0;
+  return { n, mean, sd, min: Math.min(...values), max: Math.max(...values) };
+}
+
+/** Leave-one-out fixed basis: for each index, the mean of all the other values. Needs at least 2 values. */
+export function leaveOneOutMeans(values: number[]): number[] {
+  if (values.length < 2) throw new RangeError("leaveOneOutMeans: need at least 2 values");
+  const total = values.reduce((a, b) => a + b, 0);
+  return values.map((v) => (total - v) / (values.length - 1));
 }
