@@ -110,7 +110,11 @@ describe("evaluateWorldMarket on the live fixture", () => {
 
 describe("evaluateWorldMarket verdicts", () => {
   it("edge-yes with a stake capped by the stake and the filled amount", () => {
-    const e = evaluateWorldMarket(market(), ref({ spotUsd: 55200 }), params({ bankrollUsd: 1000, protocolFeePerContract: 0 }));
+    const e = evaluateWorldMarket(
+      market(),
+      ref({ spotUsd: 55200 }),
+      params({ bankrollUsd: 1000, protocolFeePerContract: 0 }),
+    );
     expect(e.verdict).toBe("edge-yes");
     expect(e.best).toBe("yes");
     expect(e.suggestedStakeUsd).toBeGreaterThan(0);
@@ -133,7 +137,11 @@ describe("evaluateWorldMarket verdicts", () => {
   });
 
   it("Kelly can size below the stake", () => {
-    const e = evaluateWorldMarket(market(), ref({ spotUsd: 55200 }), params({ bankrollUsd: 10, protocolFeePerContract: 0 }));
+    const e = evaluateWorldMarket(
+      market(),
+      ref({ spotUsd: 55200 }),
+      params({ bankrollUsd: 10, protocolFeePerContract: 0 }),
+    );
     expect(e.verdict).toBe("edge-yes");
     expect(e.suggestedStakeUsd).toBeGreaterThan(0);
     expect(e.suggestedStakeUsd).toBeLessThan(e.sides.yes?.fill.filledUsd ?? 0);
