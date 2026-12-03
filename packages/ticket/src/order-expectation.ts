@@ -1,3 +1,5 @@
+import { pinnedPhoenixMarket } from "@edge-desk/venue-phoenix/markets";
+import { isPublicKey } from "./base58.js";
 import type { TicketRequest } from "./state.js";
 import { type ExpectedMarketOrder, TxCheckError } from "./verify-tx.js";
 
@@ -7,7 +9,11 @@ import { type ExpectedMarketOrder, TxCheckError } from "./verify-tx.js";
  * before returning a ticket and in the browser before the wallet prompt: the browser does not
  * trust the summary either, so side, market symbol, size and slippage must match the user's own
  * request, and the tick price limit must be the displayed worst price inside the slippage bound.
- * Pure and SDK-free. Throws {@link TxCheckError} "order-params".
+ * The market account, lot decimals and tick size come from the pinned table (venue-phoenix
+ * markets.ts), never from the summary: the summary must equal it, and lots/ticks are converted
+ * with the pinned values. A symbol with no pinned market is refused ("unknown-market"), and the
+ * blockhash is required ("blockhash").
+ * Pure and SDK-free. Throws {@link TxCheckError}.
  */
 
 /** The summary fields this check reads (a subset of venue-phoenix's MarketOrderSummary). */
@@ -42,6 +48,10 @@ export function expectedOrderFromSummary(
 ): { order: ExpectedMarketOrder; recentBlockhash: string } {
   const bad = () => new TxCheckError("order-params");
   if (s.symbol !== request.symbol || s.side !== request.side || s.flight !== false) throw bad();
+  const market = pinnedPhoenixMarket(request.symbol);
+  if (!market) throw new TxCheckError("unknown-market");
+  // A blockhash is 32 bytes of base58, the same shape as a public key.
+  if (!isPublicKey(s.recentBlockhash)) throw new TxCheckError("blockhash");
   if (
     !Number.isInteger(s.maxSlippageBps) ||
     s.maxSlippageBps < 1 ||
@@ -50,17 +60,23 @@ export function expectedOrderFromSummary(
     throw bad();
   }
   if (!intString(s.baseLots) || !intString(s.priceInTicks)) throw bad();
-  if (!Number.isInteger(s.baseLotsDecimals) || Math.abs(s.baseLotsDecimals) > 18) throw bad();
-  if (!positive(s.tickSize) || !positive(s.markPriceUsd) || !positive(s.worstPriceUsd)) throw bad();
-  if (typeof s.marketAccount !== "string" || s.marketAccount.length === 0) throw bad();
+  if (!positive(s.markPriceUsd) || !positive(s.worstPriceUsd)) throw bad();
+  // The summary's market claims must be the pinned ones; only the pinned values are used below.
+  if (
+    s.marketAccount !== market.marketAccount ||
+    s.baseLotsDecimals !== market.baseLotsDecimals ||
+    s.tickSize !== market.tickSize
+  ) {
+    throw bad();
+  }
 
   // Size: the lots are the displayed size, rounded down from (never above) the requested size.
-  const scale = 10 ** s.baseLotsDecimals;
+  const scale = 10 ** market.baseLotsDecimals;
   const units = Number(s.baseLots) / scale;
   if (!near(units, s.baseUnits) || units > request.baseUnits * (1 + REL_EPS)) throw bad();
 
   // Price: the ticks are the displayed worst price, and that is inside the slippage bound.
-  const worst = (Number(s.priceInTicks) * s.tickSize * scale) / QUOTE_LOTS_PER_USD;
+  const worst = (Number(s.priceInTicks) * market.tickSize * scale) / QUOTE_LOTS_PER_USD;
   if (!near(worst, s.worstPriceUsd)) throw bad();
   const bps = s.maxSlippageBps / 10_000;
   const inBound =
@@ -74,7 +90,7 @@ export function expectedOrderFromSummary(
       side: s.side,
       baseLots: s.baseLots,
       priceInTicks: s.priceInTicks,
-      marketAccount: s.marketAccount,
+      marketAccount: market.marketAccount,
     },
     recentBlockhash: s.recentBlockhash,
   };

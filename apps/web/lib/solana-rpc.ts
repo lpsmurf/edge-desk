@@ -109,3 +109,29 @@ export async function getSignatureStatus(signature: string, opts: RpcOptions): P
   const c = s.confirmationStatus;
   return c === "processed" || c === "confirmed" || c === "finalized" ? c : "pending";
 }
+
+/**
+ * Like {@link getSignatureStatus}, but searching the full transaction history and telling "not
+ * found" apart from "found, not yet confirmed". Used to decide that an expired order did not land.
+ */
+export async function lookupSignature(
+  signature: string,
+  opts: RpcOptions,
+): Promise<{ found: boolean; status: SignatureStatus }> {
+  const result = await rpcCall<{
+    value: ({ err: unknown; confirmationStatus?: string | null } | null)[];
+  }>("getSignatureStatuses", [[signature], { searchTransactionHistory: true }], opts);
+  const s = result.value[0];
+  if (!s) return { found: false, status: "pending" };
+  if (s.err !== null && s.err !== undefined) return { found: true, status: "failed" };
+  const c = s.confirmationStatus;
+  // Found in history without a commitment level: old enough to be rooted.
+  return { found: true, status: c === "processed" || c === "confirmed" ? c : "finalized" };
+}
+
+/** Current block height at "finalized" commitment. */
+export async function getFinalizedBlockHeight(opts: RpcOptions): Promise<number> {
+  const h = await rpcCall<unknown>("getBlockHeight", [{ commitment: "finalized" }], opts);
+  if (typeof h !== "number" || !Number.isSafeInteger(h) || h < 0) throw new RpcError("rpc-error");
+  return h;
+}

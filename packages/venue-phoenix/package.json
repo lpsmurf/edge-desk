@@ -14,6 +14,10 @@
     "./fresh": {
       "types": "./dist/fresh.d.ts",
       "default": "./dist/fresh.js"
+    },
+    "./markets": {
+      "types": "./dist/markets.d.ts",
+      "default": "./dist/markets.js"
     }
   },
   "scripts": {
