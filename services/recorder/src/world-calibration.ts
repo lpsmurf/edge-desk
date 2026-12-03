@@ -62,7 +62,7 @@ export function formatWorldCalibration(r: WorldCalibrationReport, phoenix: Phoen
     `Note: ${r.sampleNote}`,
     `Rows: ${r.rowsTotal} before close, ${r.rowsScored} scored, skipped ${r.rowsSkipped.missingQuote} without quotes and ${r.rowsSkipped.missingModel} without a full 120-candle Phoenix history`,
     `Phoenix: ${phoenix.symbol} 1m candles, ${cov.count} saved (${cov.firstMs ? new Date(cov.firstMs).toISOString() : "none"} to ${cov.lastMs ? new Date(cov.lastMs).toISOString() : "none"}), fetched ${phoenix.fetchedAt}`,
-    `Model: fairYes with Phoenix spot vs World open price, realised vol of the 120 prior 1m candles, 60 s TWAP; Phoenix-to-Chainlink basis ${basis === "0" ? "not applied" : r.basisMethod}.`,
+    `Model: fairYes with Phoenix spot (latest 1m close known by the quote time, ≤1 s) vs World open price, realised vol of the 120 prior 1m candles, 60 s TWAP; Phoenix-to-Chainlink basis ${basis === "0" ? "not applied" : r.basisMethod}.`,
     "",
     ...subsetText("All rows", r.all),
     "",

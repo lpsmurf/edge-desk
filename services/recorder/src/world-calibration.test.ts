@@ -19,6 +19,23 @@ describe("world-calibration on the saved fixtures", () => {
     expect(await run()).toBe(await run());
   });
 
+  it("pins the published headline (basis=open, no look-ahead beyond 1 s)", async () => {
+    const markets = await loadMarkets(DIR);
+    const phoenix = await loadPhoenix(join(DIR, PHOENIX_FILE));
+    const bases = openBases(markets, phoenix.candles);
+    const r = scoreWorldCalibration(buildRows(markets, phoenix.candles, (m) => bases.get(m.ticker)));
+    expect(r.rowsScored).toBe(432);
+    expect(r.all.brierModel).toBeCloseTo(0.1299, 4);
+    expect(r.all.brierWorld).toBeCloseTo(0.1329, 4);
+  });
+
+  it("rejects a market whose result is neither yes nor no", async () => {
+    const [m] = await loadMarkets(DIR);
+    const phoenix = await loadPhoenix(join(DIR, PHOENIX_FILE));
+    const bad = { ...m, market: { ...m.market, result: "void" } };
+    expect(() => buildRows([bad], phoenix.candles)).toThrow(/unsupported result/);
+  });
+
   it("scores all 36 markets and labels the sample", async () => {
     const markets = await loadMarkets(DIR);
     const phoenix = await loadPhoenix(join(DIR, PHOENIX_FILE));

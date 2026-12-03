@@ -13,6 +13,8 @@ import {
 
 export const PHOENIX_FILE = "phoenix-btc-1m.json";
 const MIN_MS = 60_000;
+/** A candle counts as known at the quote time if it closed at most this long after it. */
+const SPOT_TOLERANCE_MS = 1_000;
 /** Realised-vol lookback, same as the scan (VOL_LOOKBACK in apps/mcp). */
 export const VOL_LOOKBACK = 120;
 /** World prices are in 1e-11 USD. */
@@ -71,7 +73,8 @@ const finite = (x: unknown): x is number => typeof x === "number" && Number.isFi
  * Rows for every 5-minute quote of every market that lies before close. A row has a World mid
  * when yes bid and ask are present, and a model value when spot candle and the 120 prior candles
  * are all present and consecutive. `basisUsd` is Phoenix minus Chainlink: spot is adjusted by minus basis; a function gives a per-market value,
- * undefined = unknown, no model. Spot = close of the 1m candle containing the row time.
+ * undefined = unknown, no model. Spot = close of the latest 1m candle that closed by the row time
+ * (at most 1 s after it); the vol window is the 120 candles before that one.
  */
 export function buildRows(
   markets: WorldMarketFile[],
@@ -86,6 +89,9 @@ export function buildRows(
     const openUsd = m.market.metadata.open_price * PRICE_SCALE;
     const twapSec = Number(m.market.rulesSecondary?.tokens?.window?.value ?? 60);
     const basis = typeof basisUsd === "number" ? basisUsd : basisUsd(m);
+    if (m.market.result !== "yes" && m.market.result !== "no") {
+      throw new Error(`${m.ticker}: unsupported result ${String(m.market.result)} (expected yes or no)`);
+    }
     const outcomeUp = m.market.result === "yes";
     for (const q of m.prices.yes) {
       if (q.ts >= closeSec) continue;
@@ -93,7 +99,9 @@ export function buildRows(
       const mid = hasQuote ? ((q.bid as number) + (q.ask as number)) / 2 : null;
       const wide = hasQuote ? (q.ask as number) - (q.bid as number) > WIDE_SPREAD : false;
       let modelYes: number | null = null;
-      const minuteMs = Math.floor(q.ts / 60) * MIN_MS;
+      // Spot = latest 1m candle closed by the quote time (1 s tolerance: rows at :59 use the candle
+      // closing at the next second; others use the previous minute). No look-ahead beyond 1 s.
+      const minuteMs = Math.floor((q.ts * 1000 + SPOT_TOLERANCE_MS) / MIN_MS) * MIN_MS - MIN_MS;
       const spot = byT.get(minuteMs);
       if (spot && basis !== undefined) {
         const closes: number[] = [];
