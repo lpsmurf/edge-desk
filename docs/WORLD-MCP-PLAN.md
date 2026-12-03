@@ -32,6 +32,7 @@ the agent reads World through World's MCP, Edge Desk says what it is worth, and 
 | [013](../specs/013-barrier-pricer/spec.md) | Price year-high / year-low / above-$X touch markets | P2 | 011 | agent |
 | [014](../specs/014-world-book-hedge/spec.md) | Read World positions, compute BTC exposure, suggest a Phoenix hedge | P2 | 011, 013 | agent |
 | [015](../specs/015-world-calibration/spec.md) | Is World calibrated? Model vs World quotes vs outcomes from World's own history | P3 | 011 | agent |
+| [017](../specs/017-world-liquidity-desk/spec.md) | Liquidity desk: suggested tight quotes + paper market maker on recorded World data (no real quoting: World has no public maker access) | P2 | 011, 015 recordings | agent / agent |
 | [016](../specs/016-sports-fair-value/spec.md) | Sports markets priced from a de-vigged bookmaker line | P3 | 011, odds key | agent |
 
 Spec numbers start at 011 because `009-*` and `010-pitch` are already branch names.
