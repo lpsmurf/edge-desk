@@ -73,7 +73,7 @@ function walk(fn: string, asks: readonly BookLevel[], stakeUsd: number, whole: b
       take = Math.min(cap, Math.floor(affordable * (1 + REL_EPS)));
       if (take * level.price > remaining + tol) take -= 1;
     } else {
-      take = cap * level.price <= remaining + tol ? cap : affordable;
+      take = cap * level.price <= remaining ? cap : affordable;
     }
     if (take > 0) {
       const cost = take * level.price;

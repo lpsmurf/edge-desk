@@ -2,6 +2,7 @@ export * from "./copy/index.js";
 export * from "./depth.js";
 export * from "./devig.js";
 export * from "./edge.js";
+export * from "./evaluate.js";
 export * from "./fees.js";
 export * from "./freshness.js";
 export * from "./hedge.js";

@@ -27,11 +27,15 @@ export interface WorldMarketSnapshot {
   yesMint: string;
   noMint: string;
   openPriceUsd?: number;
+  /** true when metadata.open_price matched the "Price to beat" subtitle to the cent. */
+  openPriceVerified?: boolean;
   barrierUsd?: number;
   settlementSource: string | null;
   twapSeconds?: number;
   openTimeSec: number;
   closeTimeSec: number;
+  /** market.fractionalTradingEnabled; anything but literal `true` means whole contracts only */
+  fractionalTrading: boolean;
   book: { yes: WorldBookSide | null; no: WorldBookSide | null };
   readAtMs: number;
   source: "World MCP (via PayBox), passed by agent";
@@ -61,6 +65,7 @@ const marketSchema = z
     openTime: numLike,
     closeTime: numLike,
     yesSubTitle: str.optional(),
+    fractionalTradingEnabled: z.unknown().optional(),
     accounts: z.record(z.string(), z.object({ yesMint: str.min(1), noMint: str.min(1) }).passthrough()),
     metadata: z.record(z.string(), z.unknown()).nullish(),
     rulesPrimary: rulesSchema.nullish(),
@@ -97,12 +102,19 @@ const BASE58_KEY = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 /** Unix seconds sanity bound (year 2100). Rejects millisecond timestamps passed by mistake. */
 const MAX_UNIX_SEC = 4_102_444_800;
 
+/** World's exact Up/Down rule (2026-12-03). Exact match keeps YES = "close ≥ open"; anything else is unsupported. */
+const UPDOWN_TEMPLATE =
+  "If the {source} price at {closeTime} is at least the {source} price at {openTime}, then the market resolves to Yes.";
+
 const trunc = (s: string): string => (s.length > MAX_STR ? s.slice(0, MAX_STR) : s);
 
+/** Plain decimal only: rejects hex, binary, octal, exponents, whitespace and leading dots. */
+const DECIMAL = /^-?[0-9]{1,20}(\.[0-9]{1,20})?$/;
+
 function toNum(v: unknown, what: string): number {
-  const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : Number.NaN;
+  const n = typeof v === "number" ? v : typeof v === "string" && DECIMAL.test(v) ? Number(v) : Number.NaN;
   if (!Number.isFinite(n)) return fail(`${what} is not a finite number`);
-  return n;
+  return n === 0 ? 0 : n; // normalise -0
 }
 
 function toInt(v: unknown, what: string): number {
@@ -142,7 +154,7 @@ function parseSide(raw: z.infer<typeof sideSchema> | null | undefined, label: st
     if (q < 0) return fail(`${label}.${n} must be >= 0`);
     return q;
   };
-  return {
+  const side = {
     bid: price(raw.bid, "bid"),
     ask: price(raw.ask, "ask"),
     bidQty: qty(raw.bidQty, "bidQty"),
@@ -150,6 +162,13 @@ function parseSide(raw: z.infer<typeof sideSchema> | null | undefined, label: st
     tsSec: boundedTs(raw.ts, `${label}.ts`),
     slotId: toInt(raw.slotId, `${label}.slotId`),
   };
+  if (side.bid !== null && side.ask !== null && side.bid > side.ask)
+    return fail(`${label} book is crossed (bid > ask)`);
+  if ((side.ask === null) !== (side.askQty === null))
+    return fail(`${label}.ask and askQty must both be present or both null`);
+  if ((side.bid === null) !== (side.bidQty === null))
+    return fail(`${label}.bid and bidQty must both be present or both null`);
+  return side;
 }
 
 function boundedTs(v: unknown, what: string): number {
@@ -168,21 +187,23 @@ function classify(m: z.infer<typeof marketSchema>): {
   unsupportedReason?: string;
   barrierUsd?: number;
   openPriceUsd?: number;
+  openPriceVerified?: boolean;
 } {
   const template = m.rulesPrimary?.template ?? "";
   const open = m.metadata?.open_price;
-  if (/at least the .*price at \{openTime\}/.test(template) && /\{closeTime\}/.test(template)) {
+  if (template.replace(/\s+/g, " ").trim() === UPDOWN_TEMPLATE) {
     if (open === undefined || open === null)
       return { kind: "unsupported", unsupportedReason: "up/down market without metadata.open_price" };
     const openPriceUsd = openPriceToUsd(open);
-    const sub = /Price to beat: \$([0-9,]+(?:\.[0-9]+)?)/.exec(m.yesSubTitle ?? "");
-    if (sub?.[1]) {
+    const sub = /^Price to beat: \$([0-9,]+(?:\.[0-9]+)?)$/.exec((m.yesSubTitle ?? "").trim());
+    if (!sub?.[1]) return { kind: "updown", openPriceUsd, openPriceVerified: false };
+    {
       const beat = Number(sub[1].replace(/,/g, ""));
       if (!Number.isFinite(beat) || Math.abs(beat - openPriceUsd) > 0.01) {
         return fail("open price disagrees with 'Price to beat' subtitle");
       }
     }
-    return { kind: "updown", openPriceUsd };
+    return { kind: "updown", openPriceUsd, openPriceVerified: true };
   }
   if (template.includes("at any point")) {
     const th = tokenString(m.rulesPrimary, "threshold");
@@ -207,6 +228,12 @@ function build(input: unknown, nowMs: number): WorldMarketSnapshot {
   if (!ob.success) return fail(`orderbook invalid: ${ob.error.issues[0]?.path.join(".") || "root"}`);
   const m = mk.data;
   const o = ob.data;
+
+  // Count raw own keys: schema parsing silently drops a `__proto__` key, which would hide a second account.
+  const rawAccounts = (top.data.market as { accounts?: unknown }).accounts;
+  const rawKeys =
+    rawAccounts && typeof rawAccounts === "object" ? Reflect.ownKeys(rawAccounts as object).length : 0;
+  if (rawKeys !== 1) return fail(`market must have exactly one account mint pair (found ${rawKeys})`);
 
   const pairs = new Set(Object.values(m.accounts).map((a) => `${a.yesMint}|${a.noMint}`));
   if (pairs.size !== 1) return fail(`market must have exactly one account mint pair (found ${pairs.size})`);
@@ -248,12 +275,14 @@ function build(input: unknown, nowMs: number): WorldMarketSnapshot {
     settlementSource: source === null ? null : trunc(source),
     openTimeSec,
     closeTimeSec,
+    fractionalTrading: m.fractionalTradingEnabled === true,
     book: { yes: parseSide(o.yes, "yes"), no: parseSide(o.no, "no") },
     readAtMs,
     source: "World MCP (via PayBox), passed by agent",
   };
   if (cls.unsupportedReason !== undefined) snap.unsupportedReason = cls.unsupportedReason;
   if (cls.openPriceUsd !== undefined) snap.openPriceUsd = cls.openPriceUsd;
+  if (cls.openPriceVerified !== undefined) snap.openPriceVerified = cls.openPriceVerified;
   if (cls.barrierUsd !== undefined) snap.barrierUsd = cls.barrierUsd;
   if (twapNum !== undefined) snap.twapSeconds = twapNum;
   return snap;

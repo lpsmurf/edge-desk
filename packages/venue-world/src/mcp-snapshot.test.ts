@@ -155,6 +155,22 @@ describe("parseWorldMcpSnapshot", () => {
       slotId: 477030574,
     });
     expect(s.book.no?.ask).toBe(0.57681542);
+    expect(s.fractionalTrading).toBe(false);
+  });
+
+  it("reads fractionalTradingEnabled as a strict boolean", () => {
+    const parse = (v: unknown) => {
+      const market = { ...fx("WXBTC60M-26DEC031600-60.market"), fractionalTradingEnabled: v };
+      const orderbook = fx("WXBTC60M-26DEC031600-60.orderbook");
+      const r = parseWorldMcpSnapshot({ market, orderbook, read_at: READ_AT }, { nowMs: NOW });
+      if (!r.ok) throw new Error(r.reason);
+      return r.snapshot.fractionalTrading;
+    };
+    expect(parse(true)).toBe(true);
+    expect(parse(false)).toBe(false);
+    expect(parse("true")).toBe(false);
+    expect(parse(1)).toBe(false);
+    expect(parse(undefined)).toBe(false);
   });
 
   it("falls back to the secondary rules text for the barrier settlement source", () => {
@@ -186,5 +202,63 @@ describe("parseWorldMcpSnapshot", () => {
     const j = barrier();
     j.market.closeTime = 1798750800000;
     expect(reason(j)).toMatch(/Unix-seconds/);
+  });
+  it.each([["0x1"], ["1e-1"], [" 0.5 "], [".5"], ["0b1"], ["Infinity"]])(
+    "rejects non-decimal numeric string %s",
+    (v) => {
+      const i = barrier();
+      i.orderbook.yes.ask = v;
+      expect(reason(i)).toMatch(/not a finite number/);
+    },
+  );
+
+  it("normalises -0 to 0", () => {
+    const i = barrier();
+    i.orderbook.yes.bidQty = "-0";
+    i.orderbook.yes.askQty = "-0";
+    const r = parseWorldMcpSnapshot(i, { nowMs: NOW });
+    if (!r.ok) throw new Error(r.reason);
+    expect(Object.is(r.snapshot.book.yes?.askQty, 0)).toBe(true);
+  });
+
+  it("rejects a crossed side", () => {
+    const i = barrier();
+    i.orderbook.yes.bid = 0.3;
+    i.orderbook.yes.ask = 0.25;
+    expect(reason(i)).toMatch(/crossed/);
+  });
+
+  it("rejects a price without its quantity", () => {
+    const i = barrier();
+    i.orderbook.no.askQty = null;
+    expect(reason(i)).toMatch(/both be present or both null/);
+  });
+
+  it("treats a reworded up/down rule as unsupported (YES must mean close >= open)", () => {
+    const i = hourly();
+    i.market.rulesPrimary.template =
+      "If the {source} price at {closeTime} is below the {source} price at {openTime}, then the market resolves to Yes. at least the price at {openTime}";
+    const r = parseWorldMcpSnapshot(i, { nowMs: NOW });
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.snapshot.kind).toBe("unsupported");
+  });
+
+  it("marks the open price unverified when the subtitle is missing", () => {
+    const i = hourly();
+    delete i.market.yesSubTitle;
+    const r = parseWorldMcpSnapshot(i, { nowMs: NOW });
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.snapshot.openPriceVerified).toBe(false);
+    const ok = parseWorldMcpSnapshot(hourly(), { nowMs: NOW });
+    expect(ok.ok && ok.snapshot.openPriceVerified).toBe(true);
+  });
+
+  it("rejects a second account smuggled in under __proto__", () => {
+    const i = barrier();
+    const raw = JSON.stringify(i).replace(
+      '"accounts":{',
+      '"accounts":{"__proto__":{"yesMint":"So11111111111111111111111111111111111111112","noMint":"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"},',
+    );
+    expect(reason(JSON.parse(raw))).toMatch(/exactly one account mint pair/);
   });
 });
