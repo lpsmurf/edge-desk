@@ -30,6 +30,8 @@ export interface WorldEvalMarket {
   openPriceUsd?: number;
   closeTimeSec: number;
   twapSeconds?: number;
+  /** Unix seconds; a market is not actionable before it opens (its open price may be a placeholder). */
+  openTimeSec?: number;
   fractionalTrading: boolean;
   book: TopOfBookWithTs;
   readAtMs: number;
@@ -41,6 +43,8 @@ export interface PhoenixReference {
   sigmaAnnual: number;
   readAtMs: number;
   source: string;
+  /** Phoenix 1m close of the minute ending at the market's open time, when within the candle lookback. */
+  openRefUsd?: number;
 }
 
 export interface EvaluateParams {
@@ -221,6 +225,9 @@ export function evaluateWorldMarket(
   // 2. closed or past close
   const closeMs = m.closeTimeSec * 1000;
   if (m.status !== "active") return result("not-actionable", [`market status is "${m.status}", not active`]);
+  if (m.openTimeSec !== undefined && nowMs < m.openTimeSec * 1000) {
+    return result("not-actionable", ["market has not opened yet: its open price is not final"]);
+  }
   if (nowMs >= closeMs) return result("not-actionable", ["market is past its close time"]);
 
   // 3. inside the settlement TWAP window

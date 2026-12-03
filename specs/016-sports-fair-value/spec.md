@@ -2,7 +2,7 @@
 
 **Feature Branch**: `016-sports-fair-value` | **Created**: 2026-12-03 | **Status**: Draft | **Depends on**: 011 | **Revives**: spec 001 user story 2
 
-**Input**: "World's markets are mostly sports. Price them from a sharp bookmaker's no-vig line and show the edge after spread and fees."
+**Input**: "World's markets are mostly sports. Price them from Polymarket/Kalshi prices for the same game (free, open), optionally a bookmaker line, and show the edge after spread and fees."
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -27,7 +27,7 @@ P3 only because it needs an outside odds key.
 - Odds older than 60 s → stale.
 
 ## Requirements *(mandatory)*
-- **FR-001**: Odds API key server-side only (constitution security). [NEEDS CLARIFICATION: which odds provider, and the user obtains the key.]
+- **FR-001**: Reference prices come first from **Polymarket and Kalshi public market data** (free, no key, read-only): the matching market's mid, de-vigged across its outcomes, with spread shown. The Odds API free tier (key server-side, after a written data-retention check, Gate VI) is an optional second source if time allows. Pinnacle has had no public API since 2025-07-23. Decided with the user 2026-12-03. Terms of both public APIs are checked and linked before use.
 - **FR-002**: Matching (teams, kickoff, league) with a confidence score; only above threshold is priced.
 - **FR-003**: De-vig with the existing proportional method; method named in the output.
 
@@ -37,4 +37,5 @@ P3 only because it needs an outside odds key.
 
 ## Assumptions
 - Odds provider has the leagues World lists (UCL, NFL, NBA, NHL).
-- Drops entirely if no odds key by Sunday 6 Dec.
+- No key needed for the primary source, so this no longer depends on a signup.
+- Polymarket and Kalshi are other prediction markets, not sharp bookmakers: agreement between them is evidence, not proof, and the output says so.

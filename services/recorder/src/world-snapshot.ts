@@ -22,7 +22,8 @@ export async function saveWorldSnapshot(
   const { snapshot } = parsed;
   // Ticker and read_at are validated, but never trust them as a path: keep a conservative character set.
   const readAt = (input as { read_at: string }).read_at.replace(/:/g, "-");
-  const name = `${snapshot.ticker}-${readAt}`.replace(/[^A-Za-z0-9._-]/g, "_");
+  // Cap at 180 chars so the file name stays well under the 255-byte filesystem limit.
+  const name = `${snapshot.ticker}-${readAt}`.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 180);
   const path = resolve(dir, `${name}.json`);
   await mkdir(dir, { recursive: true });
   const body = { ...(input as object), snapshot, savedAt: new Date(nowMs).toISOString() };

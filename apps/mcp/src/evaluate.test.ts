@@ -12,6 +12,7 @@ import {
   EVALUATION_MAX_ENTRIES,
   EVALUATION_TTL_MS,
   type ReferenceSource,
+  settlementNamesOnly,
 } from "./handlers.js";
 import { createServer } from "./server.js";
 
@@ -231,5 +232,47 @@ describe("Codex re-review fixes", () => {
     const r = await make({ now: NOW_MS }, future).evaluateWorldMarket(live());
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.reason).toMatch(/future/);
+  });
+});
+
+describe("final review hardening", () => {
+  it("rejects an open price far from Phoenix at the open minute", async () => {
+    const src: ReferenceSource = async () => ({ ...ref, openRefUsd: 52000 });
+    const r = await make({ now: NOW_MS }, src).evaluateWorldMarket(live());
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reason).toMatch(/from Phoenix BTC at the open minute/);
+  });
+
+  it("accepts an open price close to Phoenix and passes the open time to the reference", async () => {
+    let seen: number | undefined;
+    const src: ReferenceSource = async (_a, _n, o) => {
+      seen = o?.openTimeMs;
+      return { ...ref, openRefUsd: 54600 };
+    };
+    const r = await make({ now: NOW_MS }, src).evaluateWorldMarket(live());
+    if (!r.ok) throw new Error(r.reason);
+    expect(seen).toBe(1796313600 * 1000);
+    expect(r.evaluation.reasons.join(" ")).not.toContain("not cross-checked against Phoenix");
+  });
+
+  it("withholds the stake when the open price has neither a subtitle nor a Phoenix check", async () => {
+    const i = live();
+    delete (i.market as { yesSubTitle?: string }).yesSubTitle;
+    const r = await make().evaluateWorldMarket(i);
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.evaluation.suggestedStakeUsd).toBe(0);
+    expect(r.evaluation.reasons.join(" ")).toContain("stake withheld: open price unverified");
+  });
+});
+
+describe("settlementNamesOnly", () => {
+  it.each([
+    ["Chainlink BTC/USD 60-second time-weighted average", true],
+    ["Chainlink WBTC/USD 60-second time-weighted average", false],
+    ["ETH/USD,BTC/USD", false],
+    ["The Bitcoin price is the BTC/USD price reported on-chain by Chainlink", true],
+    ["no pair here", false],
+  ])("%s -> %s", (src, ok) => {
+    expect(settlementNamesOnly(src, "BTC")).toBe(ok);
   });
 });

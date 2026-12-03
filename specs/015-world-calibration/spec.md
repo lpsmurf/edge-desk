@@ -35,5 +35,4 @@ against World's real quotes is the honest answer to "does Edge Desk know somethi
 - **SC-002**: Every number in the report links to ledger entries.
 
 ## Assumptions
-- `world_market_prices` keeps history for settled markets (verified for minute resolution on a live market; to verify for settled ones).
-- Collecting 30+ settled hourly markets needs about 30 hours of recording; start recording on day one.
+- History for settled markets is available from `world_market_prices` (verified 2026-12-03), so 30+ markets can be backfilled in one session.
