@@ -106,7 +106,25 @@ describe("makePriceAt", () => {
     );
     expect(gap("SOL", 0)).toBe(100);
     expect(gap("SOL", 60_000)).toBeNull();
-    expect(gap("SOL", 3_540_000)).toBe(200);
+    expect(gap("SOL", 3_540_000)).toBeNull();
+    expect(gap("SOL", 3_600_000)).toBe(200);
+  });
+});
+
+describe("makePriceAt exact minute", () => {
+  it("does not return the next candle when the target minute is missing", () => {
+    const p = makePriceAt(
+      new Map([
+        [
+          "SOL",
+          [
+            { t: 0, o: 1 },
+            { t: 120_000, o: 2 },
+          ],
+        ],
+      ]),
+    );
+    expect(p("SOL", 60_000)).toBeNull();
   });
 });
 

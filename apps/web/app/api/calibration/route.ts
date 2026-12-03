@@ -1,5 +1,5 @@
 import { parseLedger, summarizeLedger } from "@edge-desk/core";
-import { calibrationLedgerPath, readLedgerText } from "@edge-desk/recorder";
+import { calibrationLedgerPath, displayPath, readLedgerText } from "@edge-desk/recorder";
 import type { CalibrationResponse } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -13,7 +13,7 @@ export async function GET() {
   if (text === "") {
     body = {
       available: false,
-      reason: `No calibration ledger at ${file}. Create it with: pnpm --filter @edge-desk/recorder calibrate`,
+      reason: `No calibration ledger at ${displayPath(file)}. Create it with: pnpm --filter @edge-desk/recorder calibrate`,
     };
   } else {
     const { events } = parseLedger(text);
@@ -27,7 +27,7 @@ export async function GET() {
         realized: r.realizedRate as number,
         count: r.count,
       }));
-    body = { available: true, buckets, source: file };
+    body = { available: true, buckets, source: displayPath(file) };
   }
   return Response.json(body, { headers: { "cache-control": "no-store" } });
 }

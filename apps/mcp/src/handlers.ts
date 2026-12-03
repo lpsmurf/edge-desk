@@ -4,6 +4,7 @@ import {
   CALIBRATE_COMMAND,
   type Coverage,
   calibrationLedgerPath,
+  displayPath,
   type Envelope,
   formatReport,
   paperLedgerPath,
@@ -348,12 +349,15 @@ export function createHandlers(
       if (calibration === "") {
         return {
           available: false,
-          reason: `no calibration ledger at ${paths.calibration} (missing or empty); no performance claim without ledger entries`,
+          reason: `no calibration ledger at ${displayPath(paths.calibration)} (missing or empty); no performance claim without ledger entries`,
           command: CALIBRATE_COMMAND,
         };
       }
       const paper = await readLedgerText(paths.paper);
-      const sources = paper === "" ? [paths.calibration] : [paths.calibration, paths.paper];
+      const sources =
+        paper === ""
+          ? [displayPath(paths.calibration)]
+          : [displayPath(paths.calibration), displayPath(paths.paper)];
       const { events, skipped } = parseLedger(paper === "" ? calibration : `${calibration}\n${paper}`);
       const summary = summarizeLedger(events);
       return {

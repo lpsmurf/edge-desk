@@ -1,7 +1,7 @@
 // Canonical on-disk locations, resolved from this package's location (never from cwd), so the recorder
 // CLIs, the MCP server, the `edge` CLI and the web app all read and write the same files.
 // src/ (tsx) and dist/ (built) are both one level below the package root: services/recorder/{src,dist}.
-import { dirname, resolve } from "node:path";
+import { basename, dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** Repository root (three levels above src/ or dist/). */
@@ -21,3 +21,9 @@ export const tradersCachePath = (): string => resolve(DATA_DIR, "traders.json");
 
 export const CALIBRATE_COMMAND = "pnpm --filter @edge-desk/recorder calibrate";
 export const LEADERBOARD_COMMAND = "pnpm --filter @edge-desk/recorder leaderboard";
+
+/** Repo-relative form of a path (e.g. `data/calibration.jsonl`), or its basename if outside the repo. Never absolute. */
+export const displayPath = (file: string): string => {
+  const rel = relative(REPO_ROOT, file);
+  return rel && !rel.startsWith("..") && resolve(rel) !== rel ? rel : basename(file);
+};

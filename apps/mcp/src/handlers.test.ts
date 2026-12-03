@@ -215,7 +215,8 @@ describe("handlers", () => {
       if (r.available) {
         expect(r.summary.calibration.n).toBe(2);
         expect(r.skippedLines).toBe(1);
-        expect(r.sources).toEqual([cal]);
+        expect(r.sources).toEqual(["calibration.jsonl"]);
+        expect(r.report).not.toContain(dir);
         expect(r.report).toContain("Calibration (2 backtest points)");
       }
     });

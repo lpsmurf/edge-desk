@@ -185,8 +185,8 @@ export function windowedCoreFills(fills: readonly VenueFill[]): {
 }
 
 /**
- * priceAt = open of the first 1-minute candle starting at or after ts, only if it starts within
- * 60 s of ts; null otherwise (a gap must not borrow a much later price).
+ * priceAt = open of the 1-minute candle whose open time is ts rounded up to the minute boundary;
+ * null if that exact candle is missing (a gap must not borrow a later price).
  */
 export function makePriceAt(candles: Map<string, { t: number; o: number }[]>) {
   return (symbol: string, ts: number): number | null => {
@@ -200,7 +200,7 @@ export function makePriceAt(candles: Map<string, { t: number; o: number }[]>) {
       else hi = mid;
     }
     const bar = bars[lo];
-    return bar && bar.t - ts <= 60_000 ? bar.o : null;
+    return bar && bar.t === Math.ceil(ts / 60_000) * 60_000 ? bar.o : null;
   };
 }
 
