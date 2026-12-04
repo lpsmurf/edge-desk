@@ -67,13 +67,30 @@ describe("same-origin gate", () => {
         "https:",
       ),
     ).toBeNull();
-    const env = { EDGE_ALLOWED_HOSTS: "demo.example.com" };
-    const hosted = (origin: string) =>
-      checkSameOrigin("GET", "/api/x", h({ host: "demo.example.com", origin }), env, "http:");
-    expect(hosted("https://demo.example.com")).toBeNull();
-    expect(hosted("http://demo.example.com")?.status).toBe(403);
-    expect(hosted("https://demo.example.com:8443")?.status).toBe(403);
-    expect(hosted("https://localhost")?.status).toBe(403);
+    // Vercel: the request arrives over https.
+    const vercel = { VERCEL_PROJECT_PRODUCTION_URL: "edge.vercel.app" };
+    const onVercel = (origin: string) =>
+      checkSameOrigin("GET", "/api/x", h({ host: "edge.vercel.app", origin }), vercel, "https:");
+    expect(onVercel("https://edge.vercel.app")).toBeNull();
+    expect(onVercel("http://edge.vercel.app")?.status).toBe(403);
+    expect(onVercel("https://edge.vercel.app:8443")?.status).toBe(403);
+    expect(onVercel("https://localhost")?.status).toBe(403);
+  });
+  it("takes the scheme from the request for configured hosts too (Codex P2)", () => {
+    const env = { EDGE_ALLOWED_HOSTS: "desk.test:3055" };
+    const desk = (
+      origin: string,
+      protocol: string,
+      extra: Record<string, string> = {},
+      e: Record<string, string> = env,
+    ) => checkSameOrigin("GET", "/api/x", h({ host: "desk.test:3055", origin, ...extra }), e, protocol);
+    expect(desk("http://desk.test:3055", "http:")).toBeNull();
+    expect(desk("https://desk.test:3055", "http:")?.status).toBe(403);
+    expect(desk("http://desk.test:3055", "https:")?.status).toBe(403);
+    // X-Forwarded-Proto is ignored by default and honoured only behind TRUSTED_PROXY_HOPS.
+    const fwd = { "x-forwarded-proto": "https" };
+    expect(desk("https://desk.test:3055", "http:", fwd)?.status).toBe(403);
+    expect(desk("https://desk.test:3055", "http:", fwd, { ...env, TRUSTED_PROXY_HOPS: "1" })).toBeNull();
   });
   it("requires application/json for POST /api/ticket/phoenix", () => {
     const post = (ct?: string) =>

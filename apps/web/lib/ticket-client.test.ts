@@ -1,7 +1,7 @@
 import { DEFAULT_TICKET_LIMITS, TicketError } from "@edge-desk/ticket";
 import type { MarketOrderSummary } from "@edge-desk/venue-phoenix";
 import { describe, expect, it } from "vitest";
-import { CLIENT_HARD_LIMITS, checkResponseQuote, clampLimits, quoteFromResponse } from "./ticket-client";
+import { CLIENT_TICKET_POLICY, checkResponseQuote, clientLimits, quoteFromResponse } from "./ticket-client";
 import type { TicketRouteOk } from "./ticket-route";
 
 const T = Date.parse("2026-12-03T00:00:00Z");
@@ -57,18 +57,47 @@ describe("browser quote check (Codex P2 on A-1)", () => {
     expect(checkResponseQuote(response({ oraclePriceUsd: 147.4 }))?.code).toBe("price-check");
   });
 
-  it("clamps response limits to the client hard caps; a response can only tighten them", () => {
-    expect(clampLimits({ maxNotionalUsd: 1e9, maxSlippageBps: 1e6, ttlMs: 1e9 })).toEqual(CLIENT_HARD_LIMITS);
-    expect(clampLimits({ maxNotionalUsd: 25, maxSlippageBps: 20, ttlMs: 10_000 })).toEqual({
+  it("uses the per-field minimum of the client policy and the response; a response never loosens it", () => {
+    expect(CLIENT_TICKET_POLICY).toEqual({ maxNotionalUsd: 100, maxSlippageBps: 50, ttlMs: 30_000 });
+    expect(clientLimits({ maxNotionalUsd: 1e9, maxSlippageBps: 5000, ttlMs: 1e9 })).toEqual(
+      CLIENT_TICKET_POLICY,
+    );
+    expect(clientLimits({ maxNotionalUsd: 25, maxSlippageBps: 20, ttlMs: 10_000 })).toEqual({
       maxNotionalUsd: 25,
       maxSlippageBps: 20,
       ttlMs: 10_000,
     });
-    expect(clampLimits({ maxNotionalUsd: Number.NaN, maxSlippageBps: -1, ttlMs: 0 })).toEqual(
-      CLIENT_HARD_LIMITS,
+    // Codex P2: a 100 bps summary under response limits of 5000 bps is refused at the 50 bps policy.
+    const loose = response(
+      { maxSlippageBps: 100 },
+      { maxNotionalUsd: 100, maxSlippageBps: 5000, ttlMs: 30_000 },
     );
+    expect(checkResponseQuote(loose)).toMatchObject({
+      code: "over-limit",
+      message: expect.stringMatching(/50 bps/),
+    });
     // 1 SOL at $140 is over $100 even when the response claims a $1e9 limit.
     const big = response({ baseUnits: 1 }, { maxNotionalUsd: 1e9, maxSlippageBps: 50, ttlMs: 30_000 });
     expect(checkResponseQuote(big)?.code).toBe("over-limit");
+  });
+
+  it("refuses malformed response limits instead of replacing them", () => {
+    const ok = { maxNotionalUsd: 100, maxSlippageBps: 50, ttlMs: 30_000 };
+    for (const bad of [
+      { ...ok, maxNotionalUsd: 0 },
+      { ...ok, maxNotionalUsd: -1 },
+      { ...ok, maxNotionalUsd: Number.NaN },
+      { ...ok, maxNotionalUsd: Number.POSITIVE_INFINITY },
+      { ...ok, maxNotionalUsd: "100" },
+      { ...ok, maxSlippageBps: 1.5 },
+      { ...ok, ttlMs: 0 },
+      { maxNotionalUsd: 100, maxSlippageBps: 50 },
+      null,
+      "limits",
+    ]) {
+      expect(clientLimits(bad)).toBeNull();
+      expect(checkResponseQuote(response({}, bad as never))?.code).toBe("invalid-limits");
+      expect(() => quoteFromResponse(response({}, bad as never), T)).toThrow(TicketError);
+    }
   });
 });

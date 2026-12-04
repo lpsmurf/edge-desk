@@ -59,16 +59,31 @@ export function checkHost(headers: Headers, env: Env = process.env): GuardReject
 }
 
 /**
- * The request's own origin as a URL: scheme + Host header. Loopback hosts use the scheme the
- * request arrived on (`requestProtocol`, http in dev); any other (allowed, hosted) host is served
- * over https. Null when the Host is missing or not allowed.
+ * The scheme the request arrived on: `requestProtocol` (the proxy passes nextUrl.protocol; Vercel
+ * serves https, so hosted requests see "https:"). X-Forwarded-Proto is ignored unless
+ * TRUSTED_PROXY_HOPS=N says N reverse proxies of our own set it (off by default, since a client can
+ * send it); then the entry the outermost trusted proxy wrote is used, as rate-limit.ts does for
+ * X-Forwarded-For.
  */
+function requestScheme(headers: Headers, requestProtocol: string, env: Env): string {
+  const hops = Number(env.TRUSTED_PROXY_HOPS ?? "0");
+  if (Number.isInteger(hops) && hops > 0) {
+    const chain = (headers.get("x-forwarded-proto") ?? "")
+      .split(",")
+      .map((x) => x.trim().toLowerCase())
+      .filter(Boolean);
+    const forwarded = chain[chain.length - hops];
+    if (forwarded === "http" || forwarded === "https") return `${forwarded}:`;
+  }
+  return requestProtocol;
+}
+
+/** The request's own origin as a URL: its scheme + Host header. Null when the Host is missing or not allowed. */
 function ownOrigin(headers: Headers, requestProtocol: string, env: Env): URL | null {
   const host = normalizeHost(headers.get("host"));
   if (!isAllowedHost(host, env)) return null;
-  const scheme = LOCAL_HOSTNAMES.has(hostname(host)) ? requestProtocol : "https:";
   try {
-    return new URL(`${scheme}//${host}`);
+    return new URL(`${requestScheme(headers, requestProtocol, env)}//${host}`);
   } catch {
     return null;
   }

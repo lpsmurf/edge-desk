@@ -35,7 +35,7 @@ import {
 } from "@/lib/pending-orders";
 import {
   checkResponseQuote,
-  clampLimits,
+  clientLimits,
   fetchTxStatus,
   quoteFromResponse,
   requestTicket,
@@ -270,8 +270,9 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
         fail(from, refused);
         return;
       }
-      // Hold the ticket to the limits the server enforced (never looser than the client caps).
-      const limits = clampLimits(r.data.limits);
+      // Hold the ticket to the server's limits where stricter, never looser than the client policy.
+      // Non-null: checkResponseQuote already refused malformed limits.
+      const limits = clientLimits(r.data.limits) as TicketLimits;
       let base = from;
       if (!sameLimits(from.limits, limits)) {
         base = createTicket({
