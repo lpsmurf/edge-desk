@@ -4,9 +4,13 @@ import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { parseCliArgs } from "./cli-args.js";
 import { ytdFromFlags, ytdFromJson } from "./cli-ytd.js";
+import { loadLocalEnv } from "./env-file.js";
 import { evaluationText, ideaRow } from "./format.js";
 import { createHandlers } from "./handlers.js";
 import { openOrderInWallet } from "./handoff.js";
+
+// Local settings from the repo-root .env (gitignored); variables already set in the shell win.
+loadLocalEnv();
 
 const USAGE = `usage: edge <command> [--json]
   ideas [--min-edge 0.02]   ranked ideas
