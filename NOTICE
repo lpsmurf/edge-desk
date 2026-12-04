@@ -1,0 +1,26 @@
+Edge Desk
+Copyright (c) 2026 HFSP Labs
+
+The source code in this repository is licensed under the MIT License (see LICENSE).
+
+Third-party data
+----------------
+This repository contains recorded market data from third parties, kept as test fixtures so that
+tests and reports can be reproduced offline. This data is NOT covered by the MIT License. It
+remains the property of its providers and is subject to their terms. It is included only for
+testing and demonstration, and may be removed on request.
+
+- World (world.xyz) market data, read through World's MCP server via PayBox (read-only):
+    packages/venue-world/fixtures/mcp/
+    services/recorder/fixtures/world-history/WXBTC60M-*.json
+- Phoenix (phoenix.trade) public market data (one-minute BTC candles):
+    services/recorder/fixtures/world-history/phoenix-btc-1m.json
+
+Not included: no Polymarket or Kalshi data is committed. The Polymarket fixtures in
+packages/venue-polymarket/fixtures/synthetic/ are hand-made and synthetic. Polymarket prices are
+read live at runtime only.
+
+Team names and abbreviations in the sports alias table are factual identifiers, used only for
+matching games.
+
+Contact: info@hfsp.xyz
