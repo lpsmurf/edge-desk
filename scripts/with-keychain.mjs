@@ -1,9 +1,24 @@
 #!/usr/bin/env node
-// Runs a command with unset secrets filled from the macOS Keychain, so keys never sit in .env,
+// Runs a command with the repo-root .env loaded and unset secrets filled from the macOS Keychain, so keys never sit in .env,
 // config or the repo (constitution). Same mapping as apps/mcp/src/keychain-env.ts.
 // Usage: node scripts/with-keychain.mjs <command> [args...]   e.g. next start -H 127.0.0.1 -p 3055
 // The value is never printed. Not on macOS, or no Keychain entry: the command runs without it.
 import { execFileSync, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// Local settings first: the repo-root .env (gitignored), as the MCP server and CLI load it. The
+// environment wins over the file; an unreadable file is reported on stderr and skipped.
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+if (existsSync(resolve(ROOT, "pnpm-workspace.yaml"))) {
+  try {
+    process.loadEnvFile(resolve(ROOT, ".env"));
+  } catch (err) {
+    if (err?.code !== "ENOENT")
+      process.stderr.write(`with-keychain: ignoring ${ROOT}/.env (${err?.code ?? "error"})\n`);
+  }
+}
 
 const KEYCHAIN_SECRETS = { WORLD_API_KEY: "edge-desk-world-api-key" };
 

@@ -21,15 +21,19 @@ export function checkProtocolFee(raw: string, label = "WORLD_PROTOCOL_FEE"): num
 }
 
 /**
- * WORLD_PROTOCOL_FEE as a number; undefined when unset/empty (ideas then stay "unverified-fees").
+ * World's protocol fee per contract as a number; undefined when unset/empty (ideas then stay
+ * "unverified-fees"). Reads WORLD_PROTOCOL_FEE, falling back to EDGE_WORLD_PROTOCOL_FEE_PER_CONTRACT
+ * (the setting the MCP World-order tools use), so one setting in .env covers the scan too.
  * Throws ConfigError when set but invalid.
  */
 export function protocolFeeFromEnv(
   env: Record<string, string | undefined> = process.env,
 ): number | undefined {
-  const raw = env.WORLD_PROTOCOL_FEE;
+  const own = env.WORLD_PROTOCOL_FEE;
+  const useOwn = own !== undefined && own.trim() !== "";
+  const raw = useOwn ? own : env.EDGE_WORLD_PROTOCOL_FEE_PER_CONTRACT;
   if (raw === undefined || raw.trim() === "") return undefined;
-  const fee = checkProtocolFee(raw);
+  const fee = checkProtocolFee(raw, useOwn ? "WORLD_PROTOCOL_FEE" : "EDGE_WORLD_PROTOCOL_FEE_PER_CONTRACT");
   if (typeof fee === "string") throw new ConfigError(fee);
   return fee;
 }

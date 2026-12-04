@@ -16,4 +16,14 @@ describe("protocolFeeFromEnv", () => {
       expect(() => protocolFeeFromEnv({ WORLD_PROTOCOL_FEE: v })).toThrow(ConfigError);
     }
   });
+  it("falls back to EDGE_WORLD_PROTOCOL_FEE_PER_CONTRACT; WORLD_PROTOCOL_FEE wins when both are set", () => {
+    expect(protocolFeeFromEnv({ EDGE_WORLD_PROTOCOL_FEE_PER_CONTRACT: "0" })).toBe(0);
+    expect(
+      protocolFeeFromEnv({ WORLD_PROTOCOL_FEE: "0.01", EDGE_WORLD_PROTOCOL_FEE_PER_CONTRACT: "0" }),
+    ).toBe(0.01);
+    expect(
+      protocolFeeFromEnv({ WORLD_PROTOCOL_FEE: " ", EDGE_WORLD_PROTOCOL_FEE_PER_CONTRACT: "0.02" }),
+    ).toBe(0.02);
+    expect(() => protocolFeeFromEnv({ EDGE_WORLD_PROTOCOL_FEE_PER_CONTRACT: "x" })).toThrow(ConfigError);
+  });
 });

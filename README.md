@@ -115,7 +115,7 @@ to about 1e-8. Hedges are capped by the $100 ticket limit, so a large book gets 
 **Reviews.** Every change to the money path (pricing, fees, transaction building, signing) was reviewed by
 Codex until it returned SHIP. A full security audit (Cloudflare security-audit-skill method plus `cso`)
 found no critical, high or medium issues; the 6 low findings are fixed (PR #31). `pnpm audit` and gitleaks are clean.
-**Tests:** 1124 passing (`pnpm test`, 88 files, 4 Dec 2026).
+**Tests:** 1125 passing (`pnpm test`, 88 files, 4 Dec 2026).
 
 ## Quick start
 
@@ -126,11 +126,11 @@ pnpm install && pnpm build
 cp .env.example .env              # local settings, gitignored; never put keys in it
 ```
 
-Add the World fee you have confirmed to `.env` (World's docs say 0):
+Add the World fee you have confirmed to `.env` (World's docs say 0; PayBox may add its own platform fee,
+shown on its approval screen). One setting covers the MCP tools, the CLI, the scanner and the web app:
 
 ```bash
-EDGE_WORLD_PROTOCOL_FEE_PER_CONTRACT=0   # evaluate / prepare_world_order
-WORLD_PROTOCOL_FEE=0                     # list_ideas and the web scanner
+EDGE_WORLD_PROTOCOL_FEE_PER_CONTRACT=0
 ```
 
 **World API key (optional).** Without it, `list_ideas` and the web scanner use fixture data, clearly labelled
@@ -170,8 +170,9 @@ node apps/mcp/dist/cli.js open BTC long 0.002 --slippage 30 --print
 ```
 
 **Web app**: `pnpm --filter @edge-desk/web dev`, then open http://127.0.0.1:3055. Install the Solflare
-browser extension to review and sign Phoenix orders. The web app reads its settings from
-`apps/web/.env.local` (see `apps/web/.env.example`).
+browser extension to review and sign Phoenix orders. The web app reads the same repo-root `.env` and the
+Keychain key (its `dev`/`start` scripts run through `scripts/with-keychain.mjs`); `apps/web/.env.example`
+lists the web-only settings.
 
 ## Honest limits
 
