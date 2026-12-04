@@ -58,39 +58,34 @@ describe("same-origin gate", () => {
     expect(get({ host: "localhost:3055", origin: "http://127.0.0.1:3055" })?.status).toBe(403);
     expect(get({ origin: "http://localhost:3055" })?.status).toBe(403); // no Host to compare with
     expect(get({ host: "[::1]:3055", origin: "http://[::1]:3055" })).toBeNull();
-    expect(
-      checkSameOrigin(
-        "GET",
-        "/api/x",
-        h({ host: "localhost", origin: "https://localhost:443" }),
-        {},
-        "https:",
-      ),
-    ).toBeNull();
-    // Vercel: the request arrives over https.
+    // Loopback is the plain-http local server: the default port normalises, https is another origin.
+    expect(get({ host: "localhost", origin: "http://localhost:80" })).toBeNull();
+    expect(get({ host: "localhost", origin: "https://localhost" })?.status).toBe(403);
+    // Vercel URLs are served over https.
     const vercel = { VERCEL_PROJECT_PRODUCTION_URL: "edge.vercel.app" };
     const onVercel = (origin: string) =>
-      checkSameOrigin("GET", "/api/x", h({ host: "edge.vercel.app", origin }), vercel, "https:");
+      checkSameOrigin("GET", "/api/x", h({ host: "edge.vercel.app", origin }), vercel);
     expect(onVercel("https://edge.vercel.app")).toBeNull();
     expect(onVercel("http://edge.vercel.app")?.status).toBe(403);
     expect(onVercel("https://edge.vercel.app:8443")?.status).toBe(403);
     expect(onVercel("https://localhost")?.status).toBe(403);
   });
-  it("takes the scheme from the request for configured hosts too (Codex P2)", () => {
-    const env = { EDGE_ALLOWED_HOSTS: "desk.test:3055" };
-    const desk = (
-      origin: string,
-      protocol: string,
-      extra: Record<string, string> = {},
-      e: Record<string, string> = env,
-    ) => checkSameOrigin("GET", "/api/x", h({ host: "desk.test:3055", origin, ...extra }), e, protocol);
-    expect(desk("http://desk.test:3055", "http:")).toBeNull();
-    expect(desk("https://desk.test:3055", "http:")?.status).toBe(403);
-    expect(desk("http://desk.test:3055", "https:")?.status).toBe(403);
-    // X-Forwarded-Proto is ignored by default and honoured only behind TRUSTED_PROXY_HOPS.
+  it("takes the scheme from configuration, never from the request (Codex P2)", () => {
+    const desk = (origin: string, env: Record<string, string>, extra: Record<string, string> = {}) =>
+      checkSameOrigin("GET", "/api/x", h({ host: "desk.test:3055", origin, ...extra }), env);
+    // An entry written with http:// is served over http.
+    const httpEnv = { EDGE_ALLOWED_HOSTS: "http://desk.test:3055" };
+    expect(desk("http://desk.test:3055", httpEnv)).toBeNull();
+    expect(desk("https://desk.test:3055", httpEnv)?.status).toBe(403);
+    // A bare entry is https.
+    const httpsEnv = { EDGE_ALLOWED_HOSTS: "desk.test:3055" };
+    expect(desk("https://desk.test:3055", httpsEnv)).toBeNull();
+    expect(desk("http://desk.test:3055", httpsEnv)?.status).toBe(403);
+    // X-Forwarded-Proto (which Next.js turns into nextUrl.protocol) changes nothing, proxies or not.
     const fwd = { "x-forwarded-proto": "https" };
-    expect(desk("https://desk.test:3055", "http:", fwd)?.status).toBe(403);
-    expect(desk("https://desk.test:3055", "http:", fwd, { ...env, TRUSTED_PROXY_HOPS: "1" })).toBeNull();
+    expect(desk("https://desk.test:3055", httpEnv, fwd)?.status).toBe(403);
+    expect(desk("https://desk.test:3055", { ...httpEnv, TRUSTED_PROXY_HOPS: "1" }, fwd)?.status).toBe(403);
+    expect(desk("http://desk.test:3055", httpsEnv, { "x-forwarded-proto": "http" })?.status).toBe(403);
   });
   it("requires application/json for POST /api/ticket/phoenix", () => {
     const post = (ct?: string) =>

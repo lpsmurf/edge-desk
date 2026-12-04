@@ -59,31 +59,32 @@ export function checkHost(headers: Headers, env: Env = process.env): GuardReject
 }
 
 /**
- * The scheme the request arrived on: `requestProtocol` (the proxy passes nextUrl.protocol; Vercel
- * serves https, so hosted requests see "https:"). X-Forwarded-Proto is ignored unless
- * TRUSTED_PROXY_HOPS=N says N reverse proxies of our own set it (off by default, since a client can
- * send it); then the entry the outermost trusted proxy wrote is used, as rate-limit.ts does for
- * X-Forwarded-For.
+ * The scheme this deployment serves a host on, from configuration only — never from the request:
+ * Next.js derives nextUrl.protocol from a client-sent X-Forwarded-Proto, so the request cannot be
+ * trusted to say its own scheme. Loopback is the local dev/start server (plain http); Vercel URLs are
+ * https; an EDGE_ALLOWED_HOSTS entry is https unless written with an explicit "http://" prefix.
  */
-function requestScheme(headers: Headers, requestProtocol: string, env: Env): string {
-  const hops = Number(env.TRUSTED_PROXY_HOPS ?? "0");
-  if (Number.isInteger(hops) && hops > 0) {
-    const chain = (headers.get("x-forwarded-proto") ?? "")
-      .split(",")
-      .map((x) => x.trim().toLowerCase())
-      .filter(Boolean);
-    const forwarded = chain[chain.length - hops];
-    if (forwarded === "http" || forwarded === "https") return `${forwarded}:`;
+function configuredScheme(host: string, env: Env): string | null {
+  if (LOCAL_HOSTNAMES.has(hostname(host))) return "http:";
+  for (const v of [env.VERCEL_URL, env.VERCEL_PROJECT_PRODUCTION_URL]) {
+    if (v && normalizeHost(stripScheme(v.trim())) === host) return "https:";
   }
-  return requestProtocol;
+  for (const raw of (env.EDGE_ALLOWED_HOSTS ?? "").split(",")) {
+    const entry = raw.trim();
+    if (!entry || normalizeHost(stripScheme(entry)) !== host) continue;
+    return /^http:\/\//i.test(entry) ? "http:" : "https:";
+  }
+  return null;
 }
 
-/** The request's own origin as a URL: its scheme + Host header. Null when the Host is missing or not allowed. */
-function ownOrigin(headers: Headers, requestProtocol: string, env: Env): URL | null {
+/** The request's own origin as a URL: configured scheme + Host header. Null when the Host is missing or not allowed. */
+function ownOrigin(headers: Headers, env: Env): URL | null {
   const host = normalizeHost(headers.get("host"));
   if (!isAllowedHost(host, env)) return null;
+  const scheme = configuredScheme(host, env);
+  if (scheme === null) return null;
   try {
-    return new URL(`${requestScheme(headers, requestProtocol, env)}//${host}`);
+    return new URL(`${scheme}//${host}`);
   } catch {
     return null;
   }
@@ -103,7 +104,6 @@ export function checkSameOrigin(
   pathname: string,
   headers: Headers,
   env: Env = process.env,
-  requestProtocol = "http:",
 ): GuardRejection | null {
   const crossSite: GuardRejection = {
     status: 403,
@@ -120,7 +120,7 @@ export function checkSameOrigin(
     } catch {
       return crossSite;
     }
-    const own = ownOrigin(headers, requestProtocol, env);
+    const own = ownOrigin(headers, env);
     if (
       own === null ||
       from.protocol !== own.protocol ||

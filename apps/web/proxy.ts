@@ -6,13 +6,7 @@ export function proxy(request: NextRequest) {
   const rejected =
     checkHost(request.headers) ??
     (request.nextUrl.pathname.startsWith("/api/")
-      ? checkSameOrigin(
-          request.method,
-          request.nextUrl.pathname,
-          request.headers,
-          process.env,
-          request.nextUrl.protocol,
-        )
+      ? checkSameOrigin(request.method, request.nextUrl.pathname, request.headers, process.env)
       : null);
   if (rejected) return rejectionResponse(rejected);
   return NextResponse.next();
