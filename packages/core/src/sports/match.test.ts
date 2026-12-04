@@ -65,7 +65,14 @@ function synthetic(
   if (!league) throw new Error("unmapped");
   const td = worldTickerDate(game.eventTicker);
   if (!td) throw new Error("no date");
-  const start = o.startMs ?? Date.parse(`${td.date}T${td.time ?? "01:00"}:00Z`);
+  // As observed live: World closes 4, 6 or 8 h after the start, and the start is on the ticker date.
+  const closeMs = Math.min(...game.markets.map((m) => m.closeTimeSec)) * 1000;
+  const start =
+    o.startMs ??
+    [6, 8, 4]
+      .map((h) => closeMs - h * 3_600_000)
+      .find((t) => new Date(t).toISOString().slice(0, 10) === td.date) ??
+    closeMs - 6 * 3_600_000;
   const teams = game.markets
     .filter((m) => !m.ticker.endsWith("-DRAW"))
     .map((m) => pmName(league.polymarket, m.title));
@@ -230,6 +237,68 @@ describe("matchWorldGame on recorded World games with synthetic Polymarket count
     expect(matchWorldGame(g, [{ ...ev, markets: ev.markets.slice(0, 2) }]).matched).toBe(false);
     const ufc = recorded.find((e) => e.seriesTicker === "WXUFCFIGHT") as Recorded;
     expect(matchWorldGame(toGame(ufc), []).reason).toMatch(/not mapped/);
+  });
+
+  it("an unaliased team never auto-matches, however close its name (Texas vs Texas State Bobcats)", () => {
+    const g: WorldGame = {
+      seriesTicker: "WXNCAAMBB",
+      eventTicker: "WXNCAAMBB-26DEC05TEXMICH",
+      title: "Texas vs Michigan",
+      status: "active",
+      markets: [
+        {
+          ticker: "WXNCAAMBB-26DEC05TEXMICH-TEX",
+          title: "Texas",
+          closeTimeSec: Date.parse("2026-12-06T06:00:00Z") / 1000,
+          status: "active",
+        },
+        {
+          ticker: "WXNCAAMBB-26DEC05TEXMICH-MICH",
+          title: "Michigan",
+          closeTimeSec: Date.parse("2026-12-06T06:00:00Z") / 1000,
+          status: "active",
+        },
+      ],
+    };
+    const ev: PmGameEvent = {
+      slug: "cbb-txst-mst-2026-12-05",
+      title: "Texas State Bobcats vs. Michigan State Spartans",
+      closed: false,
+      markets: [
+        mk({
+          slug: "cbb-txst-mst-2026-12-05",
+          outcomes: ["Texas State Bobcats", "Michigan State Spartans"],
+          tokenIds: ["1", "2"],
+          gameStartMs: Date.parse("2026-12-06T00:00:00Z"),
+        }),
+      ],
+    };
+    // Both names score exactly the threshold on fuzzy alone; without alias entries nothing matches.
+    expect(fuzzyTeamScore("Texas", "Texas State Bobcats")).toBe(0.85);
+    expect(teamScore("cbb", "Texas", "Texas State Bobcats", {})).toBe(0.84);
+    expect(teamScore("cbb", "Texas", "Texas", {})).toBe(0.84);
+    const r = matchWorldGame(g, [ev], { aliases: {} });
+    expect(r.matched).toBe(false);
+    expect(r.reason).toBe("team not in alias table: Texas, Michigan");
+    // Even with alias entries pointing at the right teams, Texas State is not Texas.
+    const aliases = {
+      cbb: {
+        Texas: { name: "Texas Longhorns", abbreviation: "tex", alias: null },
+        Michigan: { name: "Michigan Wolverines", abbreviation: "mich", alias: null },
+      },
+    };
+    expect(matchWorldGame(g, [ev], { aliases }).matched).toBe(false);
+  });
+
+  it("doubleheader: a same-teams game outside the close window is refused, the right one matched", () => {
+    const g = byTicker("WXNBA-26DEC07LACMIN");
+    const close = (g.markets[0]?.closeTimeSec as number) * 1000;
+    const late = synthetic(g, { slug: "nba-lac-min-2026-12-07-g2", startMs: close - 2 * 3_600_000 });
+    expect(matchWorldGame(g, [late]).reason).toMatch(/2\.0 h before World's close, outside 3\.5–8\.5 h/);
+    const early = synthetic(g, { slug: "nba-lac-min-2026-12-07-g0", startMs: close - 10 * 3_600_000 + 1 });
+    const right = synthetic(g, { slug: "nba-lac-min-2026-12-07" });
+    const r = matchWorldGame(g, [late, early, right]);
+    expect(r.matched && r.slug).toBe("nba-lac-min-2026-12-07");
   });
 
   it("refuses weak team names below threshold", () => {

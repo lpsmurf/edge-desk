@@ -1,4 +1,4 @@
-import type { WorldGame } from "@edge-desk/core";
+import type { WorldGame, WorldSportsRules } from "@edge-desk/core";
 import { z } from "zod";
 
 /**
@@ -59,5 +59,37 @@ export function parseWorldGameEvent(input: unknown): WorldGameParseResult {
   return {
     ok: true,
     game: { seriesTicker: e.seriesTicker, eventTicker, title: e.title, status: e.status, markets },
+  };
+}
+
+const rulesPart = z
+  .object({
+    template: z.string().max(2000).optional(),
+    tokens: z.record(z.string(), z.object({ value: z.unknown().optional() }).passthrough()).optional(),
+  })
+  .passthrough();
+const sportsMarketSchema = z
+  .object({
+    rulesPrimary: rulesPart.nullish(),
+    rulesSecondary: rulesPart.nullish(),
+    metadata: z.record(z.string(), z.unknown()).nullish(),
+  })
+  .passthrough();
+
+/**
+ * Settlement rule parts of a World sports market from `world_get_markets` (the event/search objects carry no
+ * rules): rule templates, the candidate token and metadata.home_or_away. Missing parts are null, never guessed.
+ */
+export function worldSportsRules(market: unknown): WorldSportsRules {
+  const r = sportsMarketSchema.safeParse(market);
+  if (!r.success) return { primary: null, secondary: null, candidate: null, homeOrAway: null };
+  const m = r.data;
+  const cand = m.rulesPrimary?.tokens?.candidate?.value;
+  const ha = m.metadata?.home_or_away;
+  return {
+    primary: m.rulesPrimary?.template ?? null,
+    secondary: m.rulesSecondary?.template ?? null,
+    candidate: typeof cand === "string" && cand.length <= 200 ? cand : null,
+    homeOrAway: ha === "home" || ha === "away" ? ha : null,
   };
 }

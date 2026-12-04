@@ -145,6 +145,37 @@ describe("evaluate_world_market: sports (spec 016)", () => {
     expect(renamed.ok === false && renamed.reason).toMatch(/title disagrees/);
   });
 
+  it("refuses when the event or a sibling market is not active or closes at another time", async () => {
+    const h = make();
+    const sib = (over: Record<string, unknown>) => ({
+      ...event,
+      markets: event.markets.map((m) => (m === other ? { ...m, ...over } : m)),
+    });
+    const inactive = await h.evaluateWorldMarket(input({ event: sib({ status: "inactive" }) }));
+    expect(inactive.ok === false && inactive.reason).toMatch(/is "inactive", not active/);
+    const closes = await h.evaluateWorldMarket(input({ event: sib({ closeTime: other.closeTime + 60 }) }));
+    expect(closes.ok === false && closes.reason).toMatch(/disagree on close time/);
+    const ev = await h.evaluateWorldMarket(input({ event: { ...event, status: "finalized" } }));
+    expect(ev.ok === false && ev.reason).toMatch(/World event status is "finalized"/);
+  });
+
+  it("reads the market's rules: unrecognised NBA text withholds, wrong candidate refuses", async () => {
+    const h = make();
+    const rules = (candidate: string) => ({
+      ...input().market,
+      rulesPrimary: {
+        template: "Resolves Yes if {candidate} wins the {event} NBA game originally scheduled for {date}.",
+        tokens: { candidate: { type: "string", value: candidate } },
+      },
+      metadata: { home_or_away: "away" },
+    });
+    const ok = await h.evaluateWorldMarket(input({ market: rules("LA Clippers") }));
+    if (!ok.ok) throw new Error(ok.reason);
+    expect(ok.evaluation.stakeWithheld).toContain("World settlement rules not verified");
+    const bad = await h.evaluateWorldMarket(input({ market: rules("MIN Timberwolves") }));
+    expect(bad.ok && bad.evaluation.reasons[0]).toMatch(/World rule candidate "MIN Timberwolves"/);
+  });
+
   it("no match or Polymarket down → no reference price", async () => {
     const h = make(async () => ({ ok: false, reason: "no confident match; closest x" }));
     const r = await h.evaluateWorldMarket(input());

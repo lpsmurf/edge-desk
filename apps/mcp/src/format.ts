@@ -78,6 +78,7 @@ export function evaluationText(e: Evaluation): string[] {
       );
     }
     lines.push(`  mids sum ${r.overround.toFixed(4)}; ${e.fair.note}`);
+    for (const a of e.assumptions) if (/settle|Polymarket rules/.test(a)) lines.push(`  ${a}`);
   }
   lines.push("sides:", ...sideLines("YES", e.sides.yes), ...sideLines("NO", e.sides.no));
   lines.push(

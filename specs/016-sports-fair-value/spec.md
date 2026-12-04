@@ -44,6 +44,14 @@ P3 only because it needs an outside odds key.
   confidence 0.85, else "no reference price". In play from the earlier of Polymarket's start and a soccer
   ticker kickoff. Polymarket mid per outcome from the live CLOB book (spread > 0.10 or one-sided → no
   reference), quotes older than 60 s stale. Sports evaluations are display only: no World ticket.
+- **FR-005** (review fixes 2026-12-04): both teams must be in the alias table (fuzzy names alone never match:
+  "team not in alias table"); Polymarket start 3.5–8.5 h before World's close (doubleheaders); World event and
+  all its markets active with one close time; the game record is re-read after the books (closed or not
+  accepting orders → no reference). Settlement: only verified World rule texts (NHL full game incl. overtime,
+  UCL 90 minutes + stoppage) count; any other text, NFL included, withholds the stake; rule candidate must equal
+  the market title and World `home_or_away` must agree with Polymarket's team ordering (else no reference).
+  Polymarket's basis is assumed per league (soccer regulation, US leagues incl. overtime) and the output says
+  "Polymarket rules not verified by code; check before acting".
 
 ## Success Criteria *(mandatory)*
 - **SC-001**: Matching precision ≥ 95% on a recorded set of 50 World sports markets (no wrong-match pricing).

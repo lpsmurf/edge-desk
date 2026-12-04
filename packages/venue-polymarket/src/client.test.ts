@@ -92,12 +92,62 @@ describe("fetchSportsReference", () => {
       },
     ],
   };
-  it("matches the game and reads one book per outcome", async () => {
-    const f = fakeFetch((url) => {
+  // Gamma /events/slug shape, synthetic: the moneyline market plus the teams with home/away ordering.
+  const record = (over: Record<string, unknown> = {}, market: Record<string, unknown> = {}) => ({
+    slug: "nba-cle-chi-2026-12-03",
+    title: "Cavaliers vs. Bulls",
+    closed: false,
+    markets: [{ ...fx("markets-nba").markets[0], events: undefined, ...market }],
+    teams: [
+      { name: "Cavaliers", abbreviation: "cle", alias: "Cavaliers", ordering: "away" },
+      { name: "Bulls", abbreviation: "chi", alias: "Bulls", ordering: "home" },
+    ],
+    ...over,
+  });
+  const route =
+    (rec: unknown, seen: string[] = []) =>
+    (url: string) => {
+      seen.push(url);
       if (url.includes("/markets?")) return { body: fx("markets-nba").markets };
+      if (url.includes("/events/slug/")) return { body: rec };
       const token = /token_id=(\d+)/.exec(url)?.[1] as string;
       return { body: { ...fx("book"), asset_id: token } };
+    };
+
+  it("re-reads the game after the books: home/away from its teams", async () => {
+    const seen: string[] = [];
+    const r = await fetchSportsReference(
+      createPolymarketClient(opts(fakeFetch(route(record(), seen)))),
+      game,
+    );
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.reference.homeAway).toEqual({
+      "WXNBA-26DEC04CLECHI-CBUL": "home",
+      "WXNBA-26DEC04CLECHI-CCAV": "away",
     });
+    expect(seen.findIndex((u) => u.includes("/events/slug/"))).toBeGreaterThan(
+      seen.findLastIndex((u) => u.includes("/book")),
+    );
+  });
+
+  it("an event that closed or stopped accepting orders during the book reads is refused", async () => {
+    for (const rec of [
+      record({ closed: true }),
+      record({}, { acceptingOrders: false }),
+      record({}, { closed: true }),
+      null,
+    ]) {
+      const f = fakeFetch((url) =>
+        url.includes("/events/slug/") && rec === null ? { status: 404, body: {} } : route(rec)(url),
+      );
+      const r = await fetchSportsReference(createPolymarketClient(opts(f)), game);
+      expect(r.ok).toBe(false);
+      expect(r.ok === false && r.reason).toMatch(/after the book reads/);
+    }
+  });
+
+  it("matches the game and reads one book per outcome", async () => {
+    const f = fakeFetch(route(record()));
     const r = await fetchSportsReference(createPolymarketClient(opts(f)), game);
     if (!r.ok) throw new Error(r.reason);
     expect(r.reference.slug).toBe("nba-cle-chi-2026-12-03");

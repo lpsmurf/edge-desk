@@ -89,6 +89,7 @@ import {
   WORLD_POSITIONS_MAX_AGE_MS,
   type WorldMarketSnapshot,
   type WorldPositionsBook,
+  worldSportsRules,
 } from "@edge-desk/venue-world";
 
 /** Where ideas come from; injected so tests need no network. */
@@ -1266,6 +1267,7 @@ export function createHandlers(
    */
   const evaluateSports = async (
     snapshot: WorldMarketSnapshot,
+    market: unknown,
     event: unknown,
     params: { stakeUsd: number; bankrollUsd?: number; kellyFraction?: number; ytdExtreme?: YtdExtreme },
   ): Promise<EvaluateWorldResult> => {
@@ -1288,6 +1290,15 @@ export function createHandlers(
     if (own.closeTimeSec !== snapshot.closeTimeSec) {
       return { ok: false, reason: "market close time disagrees between market and event" };
     }
+    // The de-vig needs every outcome of the game live and closing together.
+    if (game.status !== "active")
+      return { ok: false, reason: `World event status is "${game.status}", not active` };
+    const inactive = game.markets.find((m) => m.status !== "active");
+    if (inactive)
+      return { ok: false, reason: `World market ${inactive.ticker} is "${inactive.status}", not active` };
+    if (game.markets.some((m) => m.closeTimeSec !== own.closeTimeSec)) {
+      return { ok: false, reason: "the event's markets disagree on close time" };
+    }
     if (snapshot.title.trim() !== "" && snapshot.title.trim() !== own.title) {
       return { ok: false, reason: "market title disagrees between market and event" };
     }
@@ -1306,13 +1317,14 @@ export function createHandlers(
     ) {
       return { ok: false, reason: "Polymarket data is timestamped in the future" };
     }
-    const evaluation = evaluateWorldSportsMarket(snapshot, ref, {
+    const rules = worldSportsRules(market);
+    const evaluation = evaluateWorldSportsMarket({ ...snapshot, title: own.title, rules }, ref, {
       ...params,
       ...(feeConfig.fee === undefined ? {} : { protocolFeePerContract: feeConfig.fee }),
       nowMs: evalNowMs,
     });
     const inputHash = createHash("sha256")
-      .update(canonicalJson({ snapshot, game, reference: ref, params, protocolFee: feeConfig.fee }))
+      .update(canonicalJson({ snapshot, rules, game, reference: ref, params, protocolFee: feeConfig.fee }))
       .digest("hex");
     const evaluationId = storeEvaluation(inputHash, {
       evaluation,
@@ -1379,7 +1391,7 @@ export function createHandlers(
         ...(ytd.value === undefined ? {} : { ytdExtreme: ytd.value }),
       };
       if (isWorldSportsTicker(snapshot.ticker) || isWorldSportsTicker(snapshot.eventTicker)) {
-        return evaluateSports(snapshot, event, params);
+        return evaluateSports(snapshot, market, event, params);
       }
       const fresh = await evaluateSnapshot(snapshot, params, nowMs);
       if (!fresh.ok) return fresh;

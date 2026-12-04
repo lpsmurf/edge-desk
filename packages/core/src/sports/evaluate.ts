@@ -18,6 +18,8 @@ import {
 } from "../evaluate.js";
 import { FRESHNESS_LIMITS_MS } from "../freshness.js";
 import { sizePosition } from "../kelly.js";
+import { worldSeriesOf } from "./leagues.js";
+import { sportsSettlementCheck, type WorldSportsRules } from "./settlement.js";
 
 export const SPORTS_DEVIG_METHOD =
   "proportional de-vig of Polymarket outcome mids (core/devig.ts devigProportional)";
@@ -50,6 +52,8 @@ export interface SportsReference {
   matchReason: string;
   /** One quote per World outcome market of the game (2, or 3 with a draw). */
   quotes: PolymarketQuote[];
+  /** Polymarket's home/away per linked World market ticker (event teams' ordering); absent when unknown */
+  homeAway?: Record<string, "home" | "away" | null>;
 }
 
 /** Structural subset of venue-world's WorldMarketSnapshot for a game market. */
@@ -61,6 +65,10 @@ export interface WorldSportsEvalMarket {
   book: TopOfBookWithTs;
   readAtMs: number;
   source: string;
+  /** World market title (the outcome, e.g. "CHI Bulls" or "Draw") */
+  title: string;
+  /** Settlement rule parts from world_get_markets; undefined when the agent passed none */
+  rules?: WorldSportsRules;
 }
 
 export interface SportsOutcomeFair {
@@ -100,7 +108,7 @@ const DEFAULT_KELLY_FRACTION = 0.25;
 /**
  * Fair value from Polymarket, depth-walked World fill, fees, net edge and a Kelly stake for one World game
  * market. Verdict rules, in order: closed/expired → no reference price (no confident match, missing or
- * unusable Polymarket book) → in-play → stale (World or Polymarket; numbers still returned) → no
+ * unusable Polymarket book, candidate or home/away disagreement) → in-play → stale (World or Polymarket; numbers still returned) → no
  * liquidity → edge-yes / edge-no / no-edge. A stake is suggested only with an edge and every fee verified.
  */
 export function evaluateWorldSportsMarket(
@@ -117,7 +125,6 @@ export function evaluateWorldSportsMarket(
       ? "fractional contracts allowed"
       : "whole contracts only (fractional trading disabled)",
     `platform fee scale ${platformFeeScale}${p.platformFeeScale === undefined ? " (default: PayBox orders carry no Edge Desk fee)" : ""}`,
-    "World and Polymarket settlement rules (overtime, abandonment, void) are assumed equivalent; not compared",
     EVIDENCE_NOT_PROOF,
   ];
   if (p.protocolFeePerContract === undefined)
@@ -148,10 +155,13 @@ export function evaluateWorldSportsMarket(
     }
   }
 
+  /** Reasons the stake is withheld while the numbers are still shown (settlement checks). */
+  const withheld: string[] = [];
   const result = (verdict: EvaluationVerdict, reasons: string[], rest?: Partial<Evaluation>): Evaluation => ({
     ticker: m.ticker,
     verdict,
-    reasons,
+    reasons: [...reasons, ...withheld.map((w) => `stake withheld: ${w}`)],
+    ...(withheld.length > 0 ? { stakeWithheld: [...withheld] } : {}),
     fair: null,
     sides: { yes: null, no: null },
     best: null,
@@ -188,7 +198,19 @@ export function evaluateWorldSportsMarket(
     ]);
   }
 
-  // 4. Polymarket books usable as a reference
+  // 4. settlement: verified World rule, candidate, home/away, same basis as Polymarket's assumed one
+  const check = sportsSettlementCheck({
+    series: worldSeriesOf(m.ticker),
+    marketTitle: m.title,
+    draw: own.draw,
+    rules: m.rules,
+    pmHomeAway: ref.homeAway?.[m.ticker],
+  });
+  assumptions.push(...check.notes);
+  if (check.refuse !== null) return result("not-actionable", [`no reference price: ${check.refuse}`]);
+  withheld.push(...check.withheld);
+
+  // 5. Polymarket books usable as a reference
   const outcomes: SportsOutcomeFair[] = [];
   let oldestPmMs = Number.POSITIVE_INFINITY;
   for (const q of ref.quotes) {
@@ -253,7 +275,7 @@ export function evaluateWorldSportsMarket(
     note: EVIDENCE_NOT_PROOF,
   };
 
-  // 5. freshness
+  // 6. freshness
   const reasons: string[] = [];
   const tauSec = (closeMs - nowMs) / 1000;
   const worldLimit = tauSec <= NEAR_CLOSE_SEC ? WORLD_LIMIT_NEAR_MS : WORLD_LIMIT_FAR_MS;
@@ -269,7 +291,7 @@ export function evaluateWorldSportsMarket(
   }
   const stale = reasons.length > 0;
 
-  // 6. sides
+  // 7. sides
   const sides = {
     yes: evalSide("yes", m, fair.yes, p, platformFeeScale),
     no: evalSide("no", m, fair.no, p, platformFeeScale),
@@ -295,7 +317,7 @@ export function evaluateWorldSportsMarket(
     return result("no-edge", reasons, { fair, sides, best });
   }
 
-  // 7. stake: same rule as evaluateWorldMarket (constitution III: no stake while any fee is unverified)
+  // 8. stake: same rule as evaluateWorldMarket (constitution III: no stake while any fee is unverified)
   const sized = sizePosition({
     pFair: best === "yes" ? fair.yes : fair.no,
     price: bestSide.price,
@@ -320,5 +342,10 @@ export function evaluateWorldSportsMarket(
   if (bestSide.fill.unfilledUsd > 0) {
     reasons.push(`book fills $${bestSide.fill.filledUsd} of $${p.stakeUsd}; the rest is unfillable`);
   }
-  return result(best === "yes" ? "edge-yes" : "edge-no", reasons, { fair, sides, best, suggestedStakeUsd });
+  return result(best === "yes" ? "edge-yes" : "edge-no", reasons, {
+    fair,
+    sides,
+    best,
+    suggestedStakeUsd: withheld.length > 0 ? 0 : suggestedStakeUsd,
+  });
 }

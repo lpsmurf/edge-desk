@@ -6,6 +6,12 @@ import {
   type SportsReference,
   type WorldSportsEvalMarket,
 } from "./evaluate.js";
+import {
+  KNOWN_WORLD_SPORTS_RULES,
+  POLYMARKET_RULES_UNVERIFIED,
+  sportsSettlementCheck,
+  type WorldSportsRules,
+} from "./settlement.js";
 
 // Synthetic Polymarket quotes (hand-made, not Polymarket data).
 const NOW = Date.parse("2026-12-04T00:00:00Z");
@@ -22,6 +28,7 @@ const world = (over: Partial<WorldSportsEvalMarket> = {}): WorldSportsEvalMarket
   },
   readAtMs: NOW - 1000,
   source: "World MCP (via PayBox), passed by agent",
+  title: "CHI Bulls",
   ...over,
 });
 
@@ -108,10 +115,97 @@ describe("evaluateWorldSportsMarket", () => {
     expect(ev.fair.reference.outcomes.reduce((a, o) => a + o.fair, 0)).toBeCloseTo(1, 12);
   });
 
-  it("fees verified: stake suggested", () => {
+  it("fees verified but World rules unverified: stake withheld", () => {
     const ev = evaluateWorldSportsMarket(world(), twoWay(), { ...params, protocolFeePerContract: 0 });
     expect(ev.verdict).toBe("edge-yes");
-    expect(ev.suggestedStakeUsd).toBeGreaterThan(0);
+    expect(ev.suggestedStakeUsd).toBe(0);
+    expect(ev.stakeWithheld).toContain("World settlement rules not verified");
+    expect(ev.reasons).toContain("stake withheld: World settlement rules not verified");
+    expect(ev.assumptions).toContain(POLYMARKET_RULES_UNVERIFIED);
+  });
+
+  describe("settlement rules (NHL verified text)", () => {
+    const nhlRule = KNOWN_WORLD_SPORTS_RULES[0] as (typeof KNOWN_WORLD_SPORTS_RULES)[number];
+    const T = "WXNHL-26DEC04BUFCGY-BSAB";
+    const nhl = (rules: Partial<WorldSportsRules> = {}) =>
+      world({
+        ticker: T,
+        title: "BUF Sabres",
+        rules: {
+          primary: nhlRule.primary,
+          secondary: nhlRule.secondary,
+          candidate: "BUF Sabres",
+          homeOrAway: "away",
+          ...rules,
+        },
+      });
+    const ref = (homeAway: "home" | "away" | null = "away"): SportsReference => ({
+      ...twoWay([q(T, "Sabres", 0.37, 0.38), q("WXNHL-26DEC04BUFCGY-CFLA", "Flames", 0.62, 0.63)]),
+      homeAway: { [T]: homeAway },
+    });
+    const pf = { ...params, protocolFeePerContract: 0 };
+
+    it("verified rule, candidate and home/away agree, fees verified: stake suggested", () => {
+      const ev = evaluateWorldSportsMarket(nhl(), ref(), pf);
+      expect(ev.verdict).toBe("edge-yes");
+      expect(ev.stakeWithheld).toBeUndefined();
+      expect(ev.suggestedStakeUsd).toBeGreaterThan(0);
+      expect(ev.assumptions).toContain("World settles on the full game incl. overtime (rule text verified)");
+      expect(ev.assumptions).toContain(
+        "Polymarket moneyline assumed to settle on the full game incl. overtime",
+      );
+      expect(ev.assumptions).toContain(POLYMARKET_RULES_UNVERIFIED);
+    });
+    it("a changed rule text withholds the stake", () => {
+      const ev = evaluateWorldSportsMarket(nhl({ primary: `${nhlRule.primary} In regulation.` }), ref(), pf);
+      expect(ev.suggestedStakeUsd).toBe(0);
+      expect(ev.stakeWithheld).toEqual(["World settlement rules not verified"]);
+    });
+    it("candidate other than the market title refuses the reference", () => {
+      const ev = evaluateWorldSportsMarket(nhl({ candidate: "CAL Flames" }), ref(), pf);
+      expect(ev.verdict).toBe("not-actionable");
+      expect(ev.reasons[0]).toMatch(/^no reference price: World rule candidate "CAL Flames"/);
+    });
+    it("home/away disagreement refuses; unknown home/away withholds", () => {
+      const bad = evaluateWorldSportsMarket(nhl(), ref("home"), pf);
+      expect(bad.verdict).toBe("not-actionable");
+      expect(bad.reasons[0]).toMatch(/home\/away disagree/);
+      const unknown = evaluateWorldSportsMarket(nhl({ homeOrAway: null }), ref(), pf);
+      expect(unknown.suggestedStakeUsd).toBe(0);
+      expect(unknown.stakeWithheld?.[0]).toMatch(/no home_or_away/);
+      const pmUnknown = evaluateWorldSportsMarket(nhl(), ref(null), pf);
+      expect(pmUnknown.stakeWithheld?.[0]).toMatch(/Polymarket did not list/);
+    });
+  });
+
+  it("NFL: stake withheld, ties possible", () => {
+    const c = sportsSettlementCheck({
+      series: "WXNFL",
+      marketTitle: "KC Chiefs",
+      draw: false,
+      rules: {
+        primary: "Resolves Yes if {candidate} wins.",
+        secondary: "",
+        candidate: "KC Chiefs",
+        homeOrAway: "home",
+      },
+      pmHomeAway: "home",
+    });
+    expect(c.refuse).toBeNull();
+    expect(c.withheld[0]).toMatch(/NFL games can tie/);
+  });
+
+  it("UCL verified text: 90 minutes on both sides; draw market skips home/away", () => {
+    const ucl = KNOWN_WORLD_SPORTS_RULES[1] as (typeof KNOWN_WORLD_SPORTS_RULES)[number];
+    const c = sportsSettlementCheck({
+      series: "WXUCL",
+      marketTitle: "Draw",
+      draw: true,
+      rules: { primary: ucl.primary, secondary: ucl.secondary, candidate: "Draw", homeOrAway: null },
+      pmHomeAway: undefined,
+    });
+    expect(c).toMatchObject({ refuse: null, withheld: [] });
+    expect(c.notes).toContain("World settles on the 90 minutes plus stoppage time (rule text verified)");
   });
 
   it("no match → no reference price", () => {

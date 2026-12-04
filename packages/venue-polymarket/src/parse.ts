@@ -2,7 +2,7 @@
 // Shapes: https://docs.polymarket.com/market-data/discover-markets.md (Gamma) and
 // https://docs.polymarket.com/market-data/prices-order-books.md (CLOB /book), verified live 2026-12-04.
 
-import type { PmGameEvent, PmMarket, PmTeamRef } from "@edge-desk/core";
+import type { PmEventTeam, PmGameEvent, PmMarket, PmTeamRef } from "@edge-desk/core";
 import { z } from "zod";
 
 const str = z.string().max(4000);
@@ -33,6 +33,7 @@ const eventSchema = z
     title: short.optional(),
     closed: z.boolean().optional(),
     markets: z.array(z.unknown()).max(2000).optional(),
+    teams: z.array(z.unknown()).max(10).optional(),
   })
   .passthrough();
 
@@ -42,6 +43,7 @@ const teamSchema = z
     abbreviation: short.nullish(),
     alias: short.nullish(),
     league: short.nullish(),
+    ordering: short.nullish(),
   })
   .passthrough();
 
@@ -124,7 +126,25 @@ export function parseEvent(raw: unknown): PmGameEvent | null {
     const { eventSlug: _s, eventTitle: _t, eventClosed: _c, ...market } = p;
     markets.push(market);
   }
-  return { slug: e.slug, title: e.title ?? "", closed: e.closed !== false, markets };
+  const teams: PmEventTeam[] = [];
+  for (const t of e.teams ?? []) {
+    const r = teamSchema.safeParse(t);
+    if (!r.success) continue;
+    const o = r.data.ordering;
+    teams.push({
+      name: r.data.name,
+      abbreviation: r.data.abbreviation ?? null,
+      alias: r.data.alias ?? null,
+      ordering: o === "home" || o === "away" ? o : null,
+    });
+  }
+  return {
+    slug: e.slug,
+    title: e.title ?? "",
+    closed: e.closed !== false,
+    markets,
+    ...(e.teams === undefined ? {} : { teams }),
+  };
 }
 
 /** Gamma /markets listing → events grouped by their event slug (markets without one are dropped). */

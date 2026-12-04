@@ -1,6 +1,6 @@
 {
   "world_recorded_at": "2026-12-03T23:48:37Z",
-  "matched_at": "2026-12-04T00:14:01.695Z",
+  "matched_at": "2026-12-04T00:27:21.324Z",
   "source": "World games fixture matched by core matchWorldGame against live Polymarket Gamma open moneyline markets. Labels only: no Polymarket prices are stored (Polymarket terms).",
   "labels": [
     {
@@ -1362,8 +1362,8 @@
     {
       "eventTicker": "WXNCAAMBB-26DEC07YCARAKNI",
       "polymarketSlug": null,
-      "confidence": 0.6,
-      "reason": "no confident match; closest cbb-yorkny-army-2026-12-07: teams do not match (Army / York College Cardinals vs York College (NY) Cardinals / Army Black Knights, 0.60)"
+      "confidence": 0,
+      "reason": "team not in alias table: York College Cardinals"
     },
     {
       "eventTicker": "WXNCAAMBB-26DEC07SKNIWCAT",
@@ -1470,8 +1470,8 @@
     {
       "eventTicker": "WXNCAAMBB-26DEC06MBUCDGRE",
       "polymarketSlug": null,
-      "confidence": 0.16,
-      "reason": "no confident match; closest cbb-mmm-dart-2026-12-06: teams do not match (Dartmouth / Massachusetts Maritime Buccaneers vs Maine Maritime Mariners / Dartmouth Big Green, 0.16)"
+      "confidence": 0,
+      "reason": "team not in alias table: Massachusetts Maritime Buccaneers"
     },
     {
       "eventTicker": "WXNCAAMBB-26DEC06NBIS2EPHO",
@@ -2010,8 +2010,8 @@
     {
       "eventTicker": "WXUCL-26DEC082000GALAAATH",
       "polymarketSlug": null,
-      "confidence": 0.4,
-      "reason": "no confident match; closest ucl-aek1-gal-2026-12-08: teams do not match (AEK Athens / Galatasaray vs AEK / Galatasaray SK, 0.40)"
+      "confidence": 0,
+      "reason": "team not in alias table: AEK Athens"
     },
     {
       "eventTicker": "WXUCL-26DEC082000PSAIAVIL",

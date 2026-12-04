@@ -41,12 +41,22 @@ export interface PmMarket {
   acceptingOrders: boolean;
 }
 
+/** A team on a Polymarket event record, with its home/away ordering. */
+export interface PmEventTeam {
+  name: string;
+  abbreviation: string | null;
+  alias: string | null;
+  ordering: "home" | "away" | null;
+}
+
 /** A Polymarket event (one game) with its markets. */
 export interface PmGameEvent {
   slug: string;
   title: string;
   closed: boolean;
   markets: PmMarket[];
+  /** Present on the full event record (/events/slug, public-search), not on /markets listings. */
+  teams?: PmEventTeam[];
 }
 
 /** One World outcome market linked to the Polymarket outcome token that pays on the same result. */
@@ -76,6 +86,14 @@ export type SportsMatch =
   | { matched: false; slug: null; confidence: number; reason: string };
 
 export const MATCH_THRESHOLD = 0.85;
+/** Without an alias-table entry a team never reaches the threshold, however close the name. */
+export const UNALIASED_MAX_SCORE = 0.84;
+/**
+ * World closes a game market a fixed time after the start (match-labels 2026-12-04: 4–8 h, mostly 6 h US
+ * leagues, 8 h soccer/NFL/NCAAFB). A Polymarket start outside this window before World's close is another
+ * game (doubleheader, rescheduled game).
+ */
+export const CLOSE_AFTER_START_MS: readonly [number, number] = [3.5 * 3_600_000, 8.5 * 3_600_000];
 
 export interface MatchOptions {
   threshold?: number;
@@ -92,7 +110,8 @@ function aliasFor(league: string, worldTitle: string, table?: TeamAliasTable): P
 
 /**
  * Score that a World team title names a Polymarket outcome label. A known alias gives 1 on an exact name;
- * a known alias that names a different team caps the score below any threshold.
+ * a known alias that names a different team caps the score below any threshold. Without an alias the
+ * fuzzy score is capped at UNALIASED_MAX_SCORE: an unaliased team never auto-matches.
  */
 export function teamScore(
   league: string,
@@ -106,7 +125,7 @@ export function teamScore(
     if (normName(ref.name) === label || (ref.alias !== null && normName(ref.alias) === label)) return 1;
     return Math.min(0.5, fuzzyTeamScore(worldTitle, pmLabel));
   }
-  return fuzzyTeamScore(worldTitle, pmLabel);
+  return Math.min(UNALIASED_MAX_SCORE, fuzzyTeamScore(worldTitle, pmLabel));
 }
 
 interface Side {
@@ -191,6 +210,13 @@ function scoreEvent(
     );
   }
   if (!(start < closeMs)) return reject(`${ev.slug}: game starts after World's close`, best);
+  const lead = closeMs - start;
+  if (lead < CLOSE_AFTER_START_MS[0] || lead > CLOSE_AFTER_START_MS[1]) {
+    return reject(
+      `${ev.slug}: game starts ${(lead / 3_600_000).toFixed(1)} h before World's close, outside ${CLOSE_AFTER_START_MS.map((x) => x / 3_600_000).join("–")} h`,
+      best,
+    );
+  }
   const pairs: [WorldGameMarket, Side][] =
     straight >= swapped
       ? [
@@ -244,6 +270,8 @@ export function matchWorldGame(
   }
   if (game.markets.some((m) => !Number.isFinite(m.closeTimeSec))) return none("World close time missing");
   const closeMs = Math.min(...game.markets.map((m) => m.closeTimeSec)) * 1000;
+  const missing = teams.filter((m) => aliasFor(league.polymarket, m.title, opts.aliases) === undefined);
+  if (missing.length > 0) return none(`team not in alias table: ${missing.map((m) => m.title).join(", ")}`);
 
   const scored: { ev: PmGameEvent; s: Scored }[] = candidates
     .filter((ev) => ev.slug.startsWith(`${league.polymarket}-`))
