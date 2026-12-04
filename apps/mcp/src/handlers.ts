@@ -1497,6 +1497,13 @@ export function createHandlers(
       const parsed = parseWorldMcpSnapshot({ market, orderbook, read_at }, { nowMs });
       if (!parsed.ok) return { ok: false, reason: parsed.reason };
       const snapshot = parsed.snapshot;
+      // Quotes are an Up/Down model (TWAP window, time to close): refuse other market types before any fetch.
+      if (snapshot.kind !== "updown") {
+        return {
+          ok: false,
+          reason: `no quotes: suggest_world_quotes supports hourly Up/Down markets only (got ${snapshot.kind})`,
+        };
+      }
       // Same path as evaluate_world_market; the stake only sizes a ticket and does not change fair.
       const fresh = await evaluateSnapshot(snapshot, { stakeUsd: 10 }, nowMs);
       if (!fresh.ok) return fresh;

@@ -108,4 +108,20 @@ describe("suggestWorldQuotes handler", () => {
     expect(out.ok).toBe(true);
     expect(out.quotes.skew).toBeLessThan(0);
   });
+  it("refuses non Up/Down markets before fetching anything (barrier fixture)", async () => {
+    let fetched = 0;
+    const h = make(async () => {
+      fetched++;
+      return ref;
+    });
+    const r = await h.suggestWorldQuotes({
+      market: fx("WXBTCYR-26LOW-B45K.market"),
+      orderbook: fx("WXBTCYR-26LOW-B45K.orderbook"),
+      read_at: new Date(NOW_MS - 1000).toISOString(),
+      inventory: 0,
+    });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reason).toMatch(/Up\/Down markets only \(got barrier-low\)/);
+    expect(fetched).toBe(0);
+  });
 });
