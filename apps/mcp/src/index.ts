@@ -3,6 +3,7 @@
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { loadLocalEnvAtStartup } from "./env-file.js";
 import { createHandlers } from "./handlers.js";
 import { createRateLimiter, rateLimitFromEnv } from "./rate-limit.js";
 import { createServer } from "./server.js";
@@ -20,6 +21,8 @@ if (isMain) {
   console.log = toStderr;
   console.info = toStderr;
   console.debug = toStderr;
+  // Local settings from the repo-root .env (gitignored); the client's own env wins.
+  loadLocalEnvAtStartup();
   // Stores and rate limits live outside the factory: every server instance shares them.
   const handlers = createHandlers();
   const limiter = createRateLimiter(rateLimitFromEnv(process.env));

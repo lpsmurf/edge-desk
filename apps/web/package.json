@@ -5,9 +5,9 @@
   "type": "module",
   "description": "Edge Desk web terminal: scanner, idea cards, ledger.",
   "scripts": {
-    "dev": "next dev -H 127.0.0.1 -p 3055",
+    "dev": "node ../../scripts/with-keychain.mjs next dev -H 127.0.0.1 -p 3055",
     "build": "next build",
-    "start": "next start -H 127.0.0.1 -p 3055",
+    "start": "node ../../scripts/with-keychain.mjs next start -H 127.0.0.1 -p 3055",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

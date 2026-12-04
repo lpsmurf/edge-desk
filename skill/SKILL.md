@@ -42,7 +42,7 @@ Edge Desk prepares the order; it never submits or signs it, never calls PayBox a
 5. Poll PayBox `get_request` with the same `request_id` until `success`, `denied` or `error`, and report the status honestly. Never resubmit the ticket; on a region block or denial, stop.
 6. On a fill, `record_world_fill { ticketId, payboxRequestId?, txSignature?, filledContracts, avgPrice }` (partial fills at their size). It refuses a fill costing more than the ticket size and a request id or signature already recorded.
 - Autonomous (non-approval-gated) grants are not allowed (constitution v1.1.0, principle V): if the grant is autonomous, do not submit; ask the user to switch to an approval-gated grant.
-- Without `EDGE_WORLD_PROTOCOL_FEE_PER_CONTRACT` set, fees are unverified, no stake is suggested and prepare refuses. Only the user sets it, after confirming World's fee.
+- Without `EDGE_WORLD_PROTOCOL_FEE_PER_CONTRACT` set, fees are unverified, no stake is suggested and prepare refuses. Only the user sets it (environment or the repo-root `.env`), after confirming World's fee. World's docs state no protocol fee; PayBox may add a platform fee, visible on its approval screen.
 
 ## Safety
 - Prepare-only: no tool signs or submits a transaction. The user signs in their own wallet.
