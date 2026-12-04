@@ -5,6 +5,7 @@
 import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadKeychainSecrets } from "./keychain-env.js";
 
 /** Repo root as seen from this file (src/ or dist/ under apps/mcp). */
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -37,11 +38,15 @@ export function loadLocalEnv(dir: string = REPO_ROOT): LoadLocalEnvResult {
   }
 }
 
-/** Startup helper for the server and CLI: loads, and reports an unreadable file on stderr only. */
+/**
+ * Startup helper for the server and CLI: loads the local .env (an unreadable file is reported on
+ * stderr only), then fills unset secrets such as WORLD_API_KEY from the macOS Keychain.
+ */
 export function loadLocalEnvAtStartup(dir?: string): LoadLocalEnvResult {
   const r = loadLocalEnv(dir);
   if (!r.loaded && r.reason === "unreadable") {
     process.stderr.write(`edge-desk: ignoring ${r.path} (${r.error}); settings from it are not applied\n`);
   }
+  loadKeychainSecrets();
   return r;
 }
