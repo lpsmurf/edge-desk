@@ -47,8 +47,11 @@ P3 only because it needs an outside odds key.
 - **FR-005** (review fixes 2026-12-04): both teams must be in the alias table (fuzzy names alone never match:
   "team not in alias table"); Polymarket start 3.5–8.5 h before World's close (doubleheaders); World event and
   all its markets active with one close time; the game record is re-read after the books (closed or not
-  accepting orders → no reference). Settlement: only verified World rule texts (NHL full game incl. overtime,
-  UCL 90 minutes + stoppage) count; any other text, NFL included, withholds the stake; rule candidate must equal
+  accepting orders → no reference). Settlement: only World rule texts verified verbatim per league count (NHL, NBA,
+  NCAAMBB full game incl. overtime; NCAAFB full game, no ties; NFL full game with a tie paying 50/50, priced
+  P(win) + 0.5·P(tie) and stake withheld until Polymarket's NFL tie rule is verified; EPL, MLS, Bundesliga,
+  La Liga, Ligue 1, Serie A, UCL 90 minutes + stoppage); any other text withholds the stake; Draw markets skip
+  the home/away check; rule candidate must equal
   the market title and World `home_or_away` must agree with Polymarket's team ordering (else no reference).
   Polymarket's basis is assumed per league (soccer regulation, US leagues incl. overtime) and the output says
   "Polymarket rules not verified by code; check before acting".

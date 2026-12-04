@@ -8,9 +8,13 @@ import {
 } from "./evaluate.js";
 import {
   KNOWN_WORLD_SPORTS_RULES,
+  NFL_TIE_ASSUMPTION,
   POLYMARKET_RULES_UNVERIFIED,
+  polymarketAssumedBasis,
   sportsSettlementCheck,
+  tieSplitFairYes,
   type WorldSportsRules,
+  worldSettlementBasis,
 } from "./settlement.js";
 
 // Synthetic Polymarket quotes (hand-made, not Polymarket data).
@@ -125,7 +129,9 @@ describe("evaluateWorldSportsMarket", () => {
   });
 
   describe("settlement rules (NHL verified text)", () => {
-    const nhlRule = KNOWN_WORLD_SPORTS_RULES[0] as (typeof KNOWN_WORLD_SPORTS_RULES)[number];
+    const nhlRule = KNOWN_WORLD_SPORTS_RULES.find(
+      (r) => r.series === "WXNHL",
+    ) as (typeof KNOWN_WORLD_SPORTS_RULES)[number];
     const T = "WXNHL-26DEC04BUFCGY-BSAB";
     const nhl = (rules: Partial<WorldSportsRules> = {}) =>
       world({
@@ -178,25 +184,144 @@ describe("evaluateWorldSportsMarket", () => {
     });
   });
 
-  it("NFL: stake withheld, ties possible", () => {
+  describe("verified World rule texts", () => {
+    const rulesOf = (series: string) => {
+      const k = KNOWN_WORLD_SPORTS_RULES.find((r) => r.series === series);
+      if (!k) throw new Error(series);
+      return k;
+    };
+    const cases: [string, string, string][] = [
+      ["WXNHL", "NHL", "full game incl. overtime"],
+      ["WXNBA", "NBA", "full game incl. overtime"],
+      ["WXNCAAMBB", "men's college basketball", "full game incl. overtime"],
+      ["WXNFL", "", "full game; tie pays 50/50"],
+      ["WXNCAAFB", "", "full game (college football has overtime, no ties)"],
+      ["WXUCL", "UEFA Champions League", "90 minutes plus stoppage time"],
+      ["WXEPL", "Premier League", "90 minutes plus stoppage time"],
+      ["WXMLS", "MLS", "90 minutes plus stoppage time"],
+      ["WXBUNDESLIGA", "Bundesliga", "90 minutes plus stoppage time"],
+      ["WXLIG", "La Liga", "90 minutes plus stoppage time"],
+      ["WXLIGUE1", "Ligue 1", "90 minutes plus stoppage time"],
+      ["WXSERIEA", "Serie A", "90 minutes plus stoppage time"],
+    ];
+    for (const [series, league, basis] of cases) {
+      it(`${series}: recognised as ${basis}`, () => {
+        const k = rulesOf(series);
+        if (league !== "") expect(k.primary).toContain(` ${league} `);
+        const r = { primary: k.primary, secondary: k.secondary, candidate: "X", homeOrAway: "home" as const };
+        expect(worldSettlementBasis(series, r)).toBe(basis);
+        expect(polymarketAssumedBasis(series)).toBe(basis);
+      });
+    }
+    it("exact strings as read from World", () => {
+      expect(rulesOf("WXNBA").primary).toBe(
+        "Resolves Yes if {candidate} wins the {event} NBA game originally scheduled for {date}.",
+      );
+      expect(rulesOf("WXNCAAMBB").secondary).toBe(rulesOf("WXNHL").secondary);
+      expect(rulesOf("WXEPL").primary).toBe(
+        "Resolves Yes if the official result of the {event} professional Premier League soccer game, originally scheduled for {date}, is {candidate} after 90 minutes plus stoppage time (does not include extra time or penalties).",
+      );
+      expect(rulesOf("WXEPL").secondary).toBe(
+        'The following market refers to the {event} professional Premier League soccer game originally scheduled for {date} after 90 minutes plus stoppage time (does not include extra time or penalties). If the game ends in a draw, the market called "Draw" resolves to Yes. If the game is postponed, this market remains open until the game has been completed.',
+      );
+    });
+    it("a wrong-league text is not recognised (WXEPL market saying Serie A)", () => {
+      const sea = rulesOf("WXSERIEA");
+      const r = {
+        primary: sea.primary,
+        secondary: sea.secondary,
+        candidate: "Everton",
+        homeOrAway: "home" as const,
+      };
+      expect(worldSettlementBasis("WXEPL", r)).toBeNull();
+      const c = sportsSettlementCheck({
+        series: "WXEPL",
+        marketTitle: "Everton",
+        draw: false,
+        rules: r,
+        pmHomeAway: "home",
+      });
+      expect(c.withheld).toEqual(["World settlement rules not verified"]);
+      // the NBA text on an NHL market, likewise
+      const nba = rulesOf("WXNBA");
+      expect(
+        worldSettlementBasis("WXNHL", { ...r, primary: nba.primary, secondary: nba.secondary }),
+      ).toBeNull();
+    });
+  });
+
+  it("NFL: tie formula, verified text, stake withheld on Polymarket's tie rule", () => {
+    expect(tieSplitFairYes(0.6, 0)).toBe(0.6);
+    expect(tieSplitFairYes(0.55, 0.02)).toBeCloseTo(0.56, 12);
+    const nfl = KNOWN_WORLD_SPORTS_RULES.find(
+      (r) => r.series === "WXNFL",
+    ) as (typeof KNOWN_WORLD_SPORTS_RULES)[number];
+    const rules = {
+      primary: nfl.primary,
+      secondary: nfl.secondary,
+      candidate: "KC Chiefs",
+      homeOrAway: "home" as const,
+    };
     const c = sportsSettlementCheck({
       series: "WXNFL",
       marketTitle: "KC Chiefs",
       draw: false,
-      rules: {
-        primary: "Resolves Yes if {candidate} wins.",
-        secondary: "",
-        candidate: "KC Chiefs",
-        homeOrAway: "home",
-      },
+      rules,
       pmHomeAway: "home",
     });
     expect(c.refuse).toBeNull();
-    expect(c.withheld[0]).toMatch(/NFL games can tie/);
+    expect(c.withheld).toEqual([NFL_TIE_ASSUMPTION]);
+    const T = "WXNFL-26DEC04KCLAR-KCHI";
+    const ev = evaluateWorldSportsMarket(
+      world({ ticker: T, title: "KC Chiefs", rules }),
+      {
+        ...twoWay([q(T, "Chiefs", 0.37, 0.38), q("WXNFL-26DEC04KCLAR-LRAM", "Rams", 0.62, 0.63)]),
+        homeAway: { [T]: "home" },
+      },
+      { ...params, protocolFeePerContract: 0 },
+    );
+    expect(ev.fair?.yes).toBeCloseTo(0.375, 12);
+    expect(ev.suggestedStakeUsd).toBe(0);
+    expect(ev.stakeWithheld).toEqual([NFL_TIE_ASSUMPTION]);
+    expect(ev.assumptions.some((a) => a.includes("P(win) + 0.5·P(tie)"))).toBe(true);
+    // an unrecognised NFL text: the generic reason, no tie-specific one
+    const other = sportsSettlementCheck({
+      series: "WXNFL",
+      marketTitle: "KC Chiefs",
+      draw: false,
+      rules: { ...rules, primary: "Resolves Yes if {candidate} wins." },
+      pmHomeAway: "home",
+    });
+    expect(other.withheld).toEqual(["World settlement rules not verified"]);
+  });
+
+  it("Draw outcome needs no home/away; team outcomes still do", () => {
+    const epl = KNOWN_WORLD_SPORTS_RULES.find(
+      (r) => r.series === "WXEPL",
+    ) as (typeof KNOWN_WORLD_SPORTS_RULES)[number];
+    const base = { primary: epl.primary, secondary: epl.secondary, homeOrAway: null };
+    const draw = sportsSettlementCheck({
+      series: "WXEPL",
+      marketTitle: "Draw",
+      draw: true,
+      rules: { ...base, candidate: "Draw" },
+      pmHomeAway: undefined,
+    });
+    expect(draw.withheld).toEqual([]);
+    const team = sportsSettlementCheck({
+      series: "WXEPL",
+      marketTitle: "Everton",
+      draw: false,
+      rules: { ...base, candidate: "Everton" },
+      pmHomeAway: "home",
+    });
+    expect(team.withheld[0]).toMatch(/no home_or_away/);
   });
 
   it("UCL verified text: 90 minutes on both sides; draw market skips home/away", () => {
-    const ucl = KNOWN_WORLD_SPORTS_RULES[1] as (typeof KNOWN_WORLD_SPORTS_RULES)[number];
+    const ucl = KNOWN_WORLD_SPORTS_RULES.find(
+      (r) => r.series === "WXUCL",
+    ) as (typeof KNOWN_WORLD_SPORTS_RULES)[number];
     const c = sportsSettlementCheck({
       series: "WXUCL",
       marketTitle: "Draw",

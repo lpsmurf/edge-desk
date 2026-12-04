@@ -159,7 +159,7 @@ describe("evaluate_world_market: sports (spec 016)", () => {
     expect(ev.ok === false && ev.reason).toMatch(/World event status is "finalized"/);
   });
 
-  it("reads the market's rules: unrecognised NBA text withholds, wrong candidate refuses", async () => {
+  it("reads the market's rules: NBA text without its secondary rule withholds, wrong candidate refuses", async () => {
     const h = make();
     const rules = (candidate: string) => ({
       ...input().market,

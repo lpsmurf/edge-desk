@@ -19,7 +19,7 @@ import {
 import { FRESHNESS_LIMITS_MS } from "../freshness.js";
 import { sizePosition } from "../kelly.js";
 import { worldSeriesOf } from "./leagues.js";
-import { sportsSettlementCheck, type WorldSportsRules } from "./settlement.js";
+import { sportsSettlementCheck, tieSplitFairYes, type WorldSportsRules } from "./settlement.js";
 
 export const SPORTS_DEVIG_METHOD =
   "proportional de-vig of Polymarket outcome mids (core/devig.ts devigProportional)";
@@ -257,7 +257,15 @@ export function evaluateWorldSportsMarket(
   outcomes.forEach((o, i) => {
     o.fair = fairs[i] as number;
   });
-  const ownFair = outcomes.find((o) => o.worldTicker === m.ticker)?.fair as number;
+  let ownFair = outcomes.find((o) => o.worldTicker === m.ticker)?.fair as number;
+  if (check.worldBasis === "full game; tie pays 50/50") {
+    // World NFL pays 0.5 on a tie. Polymarket quotes no tie price: under the same 50/50 rule its two-way
+    // de-vigged price already is P(win) + 0.5·P(tie), so P(tie) enters as 0 here.
+    ownFair = tieSplitFairYes(ownFair, 0);
+    assumptions.push(
+      "World pays 0.5 on a tie: fair YES = P(win) + 0.5·P(tie); Polymarket's two-way price is taken as that quantity",
+    );
+  }
   const fair: SportsFair = {
     yes: ownFair,
     no: 1 - ownFair,
