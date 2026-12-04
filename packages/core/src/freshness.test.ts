@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anyStale, FRESHNESS_LIMITS_MS, isStale } from "./freshness.js";
+import { anyStale, FRESHNESS_LIMITS_MS, isStale, MAX_FUTURE_SKEW_MS } from "./freshness.js";
 import type { Input, Source } from "./types.js";
 
 const NOW = Date.parse("2026-01-01T00:01:00.000Z");
@@ -28,6 +28,12 @@ describe("freshness", () => {
   });
   it("model inputs never go stale", () => {
     expect(isStale(input("model", 1e12), NOW)).toBe(false);
+  });
+  it("a fetchedAt more than 2 s in the future is stale; within the skew it is fresh", () => {
+    expect(MAX_FUTURE_SKEW_MS).toBe(2_000);
+    expect(isStale(input("phoenix", -2_000), NOW)).toBe(false);
+    expect(isStale(input("phoenix", -2_001), NOW)).toBe(true);
+    expect(isStale(input("model", -60_000), NOW)).toBe(true);
   });
   it("unparseable timestamp is stale", () => {
     expect(isStale({ ...input("world", 0), fetchedAt: "nope" }, NOW)).toBe(true);

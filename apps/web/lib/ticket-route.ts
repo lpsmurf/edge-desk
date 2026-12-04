@@ -1,5 +1,6 @@
 import {
-  checkQuoteLimits,
+  checkPhoenixQuote,
+  checkPhoenixSize,
   DEFAULT_TICKET_LIMITS,
   expectedOrderFromSummary,
   isPublicKey,
@@ -32,6 +33,7 @@ export type TicketRouteErrorCode =
   | "invalid-input"
   | "invalid-authority"
   | "over-limit"
+  | "price-check"
   | "simulation-failed"
   | "unsafe-transaction"
   | "upstream-timeout"
@@ -164,6 +166,9 @@ export async function handleTicketRequest(rawBody: string, deps: TicketRouteDeps
   }
 
   const baseUnits = toDecimalText(input.baseUnits);
+  // Price-independent size cap before any Phoenix read (audit A-1).
+  const tooBig = checkPhoenixSize(input.symbol, Number(baseUnits), deps.limits);
+  if (tooBig) return fail(422, "over-limit", tooBig.message);
   let built: { order: UnsignedOrderTx; margin: MarginPreview };
   try {
     built = await deps.build(
@@ -182,17 +187,10 @@ export async function handleTicketRequest(rawBody: string, deps: TicketRouteDeps
   const { margin } = built;
   const { summary, txBase64 } = built.order;
 
-  // Limit on the worst-case notional (size at the adverse price limit), not just at mark.
-  const over = checkQuoteLimits(
-    {
-      notionalUsd: summary.baseUnits * Math.max(summary.markPriceUsd, summary.worstPriceUsd),
-      maxSlippageBps: summary.maxSlippageBps,
-      builtAtMs: Date.parse(summary.builtAt),
-      expiresAtMs: Date.parse(summary.expiresAt),
-    },
-    deps.limits,
-  );
-  if (over) return fail(422, "over-limit", over.message);
+  // Size cap, mark vs oracle, and the worst-case notional (size at the adverse price limit, or at
+  // max(mark, oracle) for a short), not just at mark.
+  const over = checkPhoenixQuote(summary, deps.limits);
+  if (over) return fail(422, over.code === "price-check" ? "price-check" : "over-limit", over.message);
 
   // The summary against the request, then the bytes against the summary: v0, one empty
   // signature, paid by the caller, ComputeBudget + Phoenix only, and the order the user asked for.

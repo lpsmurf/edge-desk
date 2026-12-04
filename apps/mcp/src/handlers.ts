@@ -50,7 +50,8 @@ import {
   type SourceError,
 } from "@edge-desk/recorder";
 import {
-  checkQuoteLimits,
+  checkPhoenixQuote,
+  checkPhoenixSize,
   DEFAULT_TICKET_LIMITS,
   expectedOrderFromSummary,
   isPublicKey,
@@ -779,6 +780,9 @@ async function preparePhoenix(
   if (maxSlippageBps > limits.maxSlippageBps) {
     return refuse(`slippage is above the ${limits.maxSlippageBps} bps limit`);
   }
+  // Price-independent size cap before any Phoenix read (audit A-1).
+  const tooBig = checkPhoenixSize(p.symbol, p.baseUnits, limits);
+  if (tooBig) return refuse(tooBig.message);
 
   let built: Awaited<ReturnType<PhoenixBuilder>>;
   try {
@@ -811,15 +815,8 @@ async function preparePhoenix(
 
   const { order, margin } = built;
   const { summary, txBase64 } = order;
-  const over = checkQuoteLimits(
-    {
-      notionalUsd: summary.baseUnits * Math.max(summary.markPriceUsd, summary.worstPriceUsd),
-      maxSlippageBps: summary.maxSlippageBps,
-      builtAtMs: Date.parse(summary.builtAt),
-      expiresAtMs: Date.parse(summary.expiresAt),
-    },
-    limits,
-  );
+  // Size cap, mark vs oracle, and the notional at max(mark, oracle, worst) (same as the web route).
+  const over = checkPhoenixQuote(summary, limits);
   if (over) return refuse(over.message);
 
   // The bytes themselves: one empty signature, paid by the caller, ComputeBudget + Phoenix only.

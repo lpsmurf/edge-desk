@@ -181,6 +181,11 @@ export interface MarketOrderSummary {
   markPriceUsd: number;
   /** ISO time of the Phoenix mark used for the price limit. */
   markFetchedAt: string;
+  /**
+   * Phoenix oracle price from the same stats response as the mark. The ticket checks refuse when
+   * mark and oracle disagree by more than 2 % (packages/ticket phoenix-markets.ts).
+   */
+  oraclePriceUsd: number;
   /** On-chain price limit, snapped to the tick grid inside the slippage bound. */
   worstPriceUsd: number;
   /** The same price limit as encoded in the order packet, in ticks (decimal string). */
@@ -591,6 +596,7 @@ export async function buildOrderWith(
         baseLots: baseLots.toString(),
         markPriceUsd: mark.markPrice,
         markFetchedAt: mark.fetchedAt,
+        oraclePriceUsd: mark.indexPrice,
         worstPriceUsd: worst,
         priceInTicks: orderPacket.priceInTicks.toString(),
         tickSize: Number(market.tickSize),
