@@ -263,8 +263,19 @@ export const SPORTS_NO_TICKET =
 export type ReferenceSource = (
   asset: string,
   nowMs: number,
-  opts?: { openTimeMs?: number; longVol?: boolean; bridgeFromMs?: number },
+  opts?: { openTimeMs?: number; longVol?: boolean; bridgeFromMs?: number; signal?: AbortSignal },
 ) => Promise<PhoenixReference>;
+
+/** Per-call options from the MCP request: its AbortSignal fires on cancellation or stdin EOF. */
+export interface CallOptions {
+  signal?: AbortSignal;
+}
+
+/** The read timeout, combined with the caller's cancellation signal when there is one. */
+const readSignal = (signal?: AbortSignal): AbortSignal =>
+  signal === undefined
+    ? AbortSignal.timeout(REFERENCE_TIMEOUT_MS)
+    : AbortSignal.any([AbortSignal.timeout(REFERENCE_TIMEOUT_MS), signal]);
 
 /** Max relative gap between World's open price and Phoenix's close at the open minute. */
 const OPEN_PRICE_TOLERANCE = 0.01;
@@ -281,9 +292,9 @@ export const EVALUATION_MAX_ENTRIES = 500;
  * checks as the scan (core fairValueUpDown): at least 3 final candles, no gap, newest ended <= 120 s ago.
  */
 export const defaultReferenceSource: ReferenceSource = async (asset, nowMs, refOpts) => {
-  if (refOpts?.longVol) return longVolReference(asset, nowMs, refOpts.bridgeFromMs);
+  if (refOpts?.longVol) return longVolReference(asset, nowMs, refOpts.bridgeFromMs, refOpts.signal);
   const reader = createPhoenixReader();
-  const signal = AbortSignal.timeout(REFERENCE_TIMEOUT_MS);
+  const signal = readSignal(refOpts?.signal);
   const opts = { signal, deadlineAt: Date.now() + REFERENCE_TIMEOUT_MS };
   const [snapshot, candles] = await Promise.all([
     reader.getMarketSnapshot(asset, opts),
@@ -330,9 +341,10 @@ async function longVolReference(
   asset: string,
   nowMs: number,
   bridgeFromMs?: number,
+  cancel?: AbortSignal,
 ): Promise<PhoenixReference> {
   const reader = createPhoenixReader();
-  const signal = AbortSignal.timeout(REFERENCE_TIMEOUT_MS);
+  const signal = readSignal(cancel);
   const opts = { signal, deadlineAt: Date.now() + REFERENCE_TIMEOUT_MS };
   const need = LONG_VOL_WINDOW_HOURS + 1;
   const [snapshot, candles] = await Promise.all([
@@ -648,13 +660,13 @@ export type WorldBookExposureResult =
   | { ok: false; reason: string };
 
 export interface Handlers {
-  evaluateWorldMarket(input: EvaluateWorldInput): Promise<EvaluateWorldResult>;
+  evaluateWorldMarket(input: EvaluateWorldInput, call?: CallOptions): Promise<EvaluateWorldResult>;
   /** Evaluation → World order ticket + PayBox world_buy_outcome arguments. Never submits. */
   prepareWorldOrder(input: { evaluationId: string }): Promise<PrepareWorldOrderResult>;
   /** Re-walks a fresh World book (and a fresh Phoenix reference) against a ticket. */
-  checkWorldOrder(input: CheckWorldOrderInput): Promise<CheckWorldOrderResult>;
+  checkWorldOrder(input: CheckWorldOrderInput, call?: CallOptions): Promise<CheckWorldOrderResult>;
   /** BTC delta of a World book and a suggested Phoenix hedge. Read-only; builds nothing. */
-  worldBookExposure(input: WorldBookExposureInput): Promise<WorldBookExposureResult>;
+  worldBookExposure(input: WorldBookExposureInput, call?: CallOptions): Promise<WorldBookExposureResult>;
   /** Appends a world-fill event to the paper ledger. */
   recordWorldFill(input: RecordWorldFillInput): Promise<RecordWorldFillResult>;
   /** A stored evaluation by id, or undefined when unknown or older than 5 minutes. */
@@ -1210,6 +1222,7 @@ export function createHandlers(
     snapshot: WorldMarketSnapshot,
     params: { stakeUsd: number; bankrollUsd?: number; kellyFraction?: number; ytdExtreme?: YtdExtreme },
     nowMs: number,
+    signal?: AbortSignal,
   ): Promise<FreshEvaluation> => {
     const refusal = snapshotAssetRefusal(snapshot);
     if (refusal !== null) return { ok: false, reason: refusal };
@@ -1222,6 +1235,7 @@ export function createHandlers(
         openTimeMs: snapshot.openTimeSec * 1000,
         ...(longVol ? { longVol } : {}),
         ...(bridgeFromMs === undefined ? {} : { bridgeFromMs }),
+        ...(signal === undefined ? {} : { signal }),
       });
     } catch (err) {
       return {
@@ -1359,16 +1373,10 @@ export function createHandlers(
   return {
     getEvaluation,
 
-    async evaluateWorldMarket({
-      market,
-      orderbook,
-      read_at,
-      stakeUsd,
-      bankrollUsd,
-      kellyFraction,
-      ytdExtreme,
-      event,
-    }) {
+    async evaluateWorldMarket(
+      { market, orderbook, read_at, stakeUsd, bankrollUsd, kellyFraction, ytdExtreme, event },
+      call,
+    ) {
       const nowMs = clock();
       if (!Number.isFinite(stakeUsd) || stakeUsd <= 0 || stakeUsd > 1000) {
         return { ok: false, reason: "stakeUsd must be greater than 0 and at most 1000" };
@@ -1393,7 +1401,7 @@ export function createHandlers(
       if (isWorldSportsTicker(snapshot.ticker) || isWorldSportsTicker(snapshot.eventTicker)) {
         return evaluateSports(snapshot, market, event, params);
       }
-      const fresh = await evaluateSnapshot(snapshot, params, nowMs);
+      const fresh = await evaluateSnapshot(snapshot, params, nowMs, call?.signal);
       if (!fresh.ok) return fresh;
       const { evaluation, reference, evalNowMs } = fresh;
 
@@ -1531,7 +1539,7 @@ export function createHandlers(
       return preparedResult(entry, notes);
     },
 
-    async checkWorldOrder({ ticketId, market, orderbook, read_at }) {
+    async checkWorldOrder({ ticketId, market, orderbook, read_at }, call) {
       const refuse = (reason: string): CheckWorldOrderResult => ({ status: "refused", reason });
       const nowMs = clock();
       const entry = tickets.get(ticketId);
@@ -1561,6 +1569,7 @@ export function createHandlers(
         snapshot,
         { stakeUsd, ...(barrierKind && entry.ytdExtreme ? { ytdExtreme: entry.ytdExtreme } : {}) },
         nowMs,
+        call?.signal,
       );
       // A record_world_fill may have run during the Phoenix fetch.
       if (entry.recorded !== "no") return refuse(recordedReason);
@@ -1615,15 +1624,10 @@ export function createHandlers(
       };
     },
 
-    async worldBookExposure({
-      wallet,
-      positionsReadAt,
-      positions,
-      rawPositions,
-      ytdExtremes,
-      phoenixAuthority,
-      maxSlippageBps,
-    }) {
+    async worldBookExposure(
+      { wallet, positionsReadAt, positions, rawPositions, ytdExtremes, phoenixAuthority, maxSlippageBps },
+      call,
+    ) {
       const nowMs = clock();
       const parsed = parseWorldPositions(
         { wallet, positionsReadAt, positions, ...(rawPositions === undefined ? {} : { rawPositions }) },
@@ -1687,6 +1691,7 @@ export function createHandlers(
           openTimeMs: snap.openTimeSec * 1000,
           ...(longVol ? { longVol } : {}),
           ...(ytd === undefined ? {} : { bridgeFromMs: ytd.observedAtMs }),
+          ...(call?.signal === undefined ? {} : { signal: call.signal }),
         };
         const key = longVol ? `BTC|long|${ytd?.observedAtMs ?? ""}` : `BTC|short|${opts.openTimeMs}`;
         let pending = refCache.get(key);

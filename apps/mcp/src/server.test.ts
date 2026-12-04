@@ -1,7 +1,8 @@
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { describe, expect, it } from "vitest";
-import { createHandlers } from "./handlers.js";
+import { createHandlers, type Handlers } from "./handlers.js";
+import { createRateLimiter, rateLimitFromEnv } from "./rate-limit.js";
 import { createServer } from "./server.js";
 
 const idea = {
@@ -113,5 +114,124 @@ describe("mcp server", () => {
     });
     expect(ok.isError).toBeFalsy();
     expect(JSON.parse(text(ok)).status).toBe("unavailable");
+  });
+
+  it("gives every tool a title and annotations, prepare/record tools not read-only", async () => {
+    const c = await connect(source);
+    const { tools } = await c.listTools();
+    expect(tools.map((t) => t.name)).toEqual([
+      "evaluate_world_market",
+      "prepare_world_order",
+      "check_world_order",
+      "record_world_fill",
+      "world_book_exposure",
+      "list_ideas",
+      "explain_idea",
+      "prepare_ticket",
+      "open_order_in_wallet",
+      "ledger_summary",
+    ]);
+    for (const t of tools) {
+      expect(t.title).toBeTruthy();
+      expect(t.inputSchema.type).toBe("object");
+      const writes = /^(prepare|record)_/.test(t.name);
+      expect(t.annotations?.readOnlyHint).toBe(!writes);
+      if (writes) expect(t.annotations?.destructiveHint).toBe(false);
+      expect(typeof t.annotations?.openWorldHint).toBe("boolean");
+    }
+  });
+});
+
+describe("rate limiter", () => {
+  it("allows a burst, refuses with a retry hint, then refills", () => {
+    let now = 0;
+    const l = createRateLimiter({ perMinute: 60, burst: 2 }, () => now);
+    expect(l.take("x")).toBeNull();
+    expect(l.take("x")).toBeNull();
+    expect(l.take("x")).toMatch(/rate limited: x allows 60 calls per minute \(burst 2\); retry in 1 s/);
+    expect(l.take("y")).toBeNull();
+    now = 1000;
+    expect(l.take("x")).toBeNull();
+    expect(l.take("x")).not.toBeNull();
+  });
+
+  it("reads env with safe fallbacks", () => {
+    expect(rateLimitFromEnv({})).toEqual({ perMinute: 60, burst: 20 });
+    expect(rateLimitFromEnv({ EDGE_MCP_RATE_PER_MIN: "5", EDGE_MCP_RATE_BURST: "3" })).toEqual({
+      perMinute: 5,
+      burst: 3,
+    });
+    expect(rateLimitFromEnv({ EDGE_MCP_RATE_PER_MIN: "-1", EDGE_MCP_RATE_BURST: "x" })).toEqual({
+      perMinute: 60,
+      burst: 20,
+    });
+  });
+
+  it("returns isError from the tool once the bucket is empty", async () => {
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const handlers = createHandlers(source, () => ({
+      calibration: "/nonexistent/c",
+      paper: "/nonexistent/p",
+    }));
+    await createServer(handlers, createRateLimiter({ perMinute: 1, burst: 1 })).connect(a);
+    const c = new Client({ name: "test", version: "0" });
+    await c.connect(b);
+    expect((await c.callTool({ name: "ledger_summary", arguments: {} })).isError).toBeFalsy();
+    const r = await c.callTool({ name: "ledger_summary", arguments: {} });
+    expect(r.isError).toBe(true);
+    expect(text(r)).toMatch(/rate limited: ledger_summary/);
+  });
+});
+
+describe("serveStdio factory", () => {
+  const serve = async (versionNegotiation?: { mode: { pin: string } }) => {
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const handlers = createHandlers(source, () => ({
+      calibration: "/nonexistent/c",
+      paper: "/nonexistent/p",
+    }));
+    let built = 0;
+    const handle = serveStdio(
+      () => {
+        built++;
+        return createServer(handlers);
+      },
+      { transport: a },
+    );
+    const c = new Client({ name: "test", version: "0" }, versionNegotiation ? { versionNegotiation } : {});
+    await c.connect(b);
+    return { c, handle, built: () => built };
+  };
+
+  for (const era of ["legacy", "2026-07-28"] as const) {
+    it(`serves ${era} clients with the same tools`, async () => {
+      const { c, handle, built } = await serve(era === "legacy" ? undefined : { mode: { pin: era } });
+      if (era !== "legacy") expect(c.getNegotiatedProtocolVersion()).toBe(era);
+      expect((await c.listTools()).tools).toHaveLength(10);
+      const r = await c.callTool({ name: "list_ideas", arguments: { limit: 1 } });
+      expect(JSON.parse(text(r)).count).toBe(1);
+      expect(built()).toBeGreaterThan(0);
+      await handle.close();
+    });
+  }
+
+  it("passes the request's AbortSignal to network handlers", async () => {
+    let seen: AbortSignal | undefined;
+    const handlers = {
+      ...createHandlers(source),
+      evaluateWorldMarket: async (_input: unknown, call?: { signal?: AbortSignal }) => {
+        seen = call?.signal;
+        return { ok: false, reason: "test" };
+      },
+    } as unknown as Handlers;
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await createServer(handlers).connect(a);
+    const c = new Client({ name: "test", version: "0" });
+    await c.connect(b);
+    await c.callTool({
+      name: "evaluate_world_market",
+      arguments: { market: {}, orderbook: {}, read_at: "2026-12-02T00:00:00Z", stakeUsd: 1 },
+    });
+    expect(seen).toBeInstanceOf(AbortSignal);
   });
 });
