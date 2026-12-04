@@ -9,10 +9,39 @@ import { fileURLToPath } from "node:url";
 /** Repo root as seen from this file (src/ or dist/ under apps/mcp). */
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
-/** Loads `<dir>/.env` when it exists. Returns the path loaded, or null. Never throws on a missing file. */
-export function loadLocalEnv(dir: string = REPO_ROOT): string | null {
+/** Only a real Edge Desk checkout qualifies: installed elsewhere (e.g. under node_modules), nothing is loaded. */
+function isRepoRoot(dir: string): boolean {
+  return existsSync(resolve(dir, "pnpm-workspace.yaml")) && existsSync(resolve(dir, "apps/mcp/package.json"));
+}
+
+export type LoadLocalEnvResult =
+  | { loaded: true; path: string }
+  | { loaded: false; reason: "not-a-checkout" | "no-file" }
+  | { loaded: false; reason: "unreadable"; path: string; error: string };
+
+/**
+ * Loads `<dir>/.env` when `dir` is an Edge Desk checkout and the file exists. Never throws: a missing
+ * file is normal, and an unreadable one is reported (the caller logs it to stderr) and skipped, so
+ * settings it held stay unset — for the World fee that means "unverified", the safe default.
+ */
+export function loadLocalEnv(dir: string = REPO_ROOT): LoadLocalEnvResult {
+  if (!isRepoRoot(dir)) return { loaded: false, reason: "not-a-checkout" };
   const path = resolve(dir, ".env");
-  if (!existsSync(path)) return null;
-  process.loadEnvFile(path);
-  return path;
+  try {
+    process.loadEnvFile(path);
+    return { loaded: true, path };
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === "ENOENT") return { loaded: false, reason: "no-file" };
+    return { loaded: false, reason: "unreadable", path, error: code ?? "error" };
+  }
+}
+
+/** Startup helper for the server and CLI: loads, and reports an unreadable file on stderr only. */
+export function loadLocalEnvAtStartup(dir?: string): LoadLocalEnvResult {
+  const r = loadLocalEnv(dir);
+  if (!r.loaded && r.reason === "unreadable") {
+    process.stderr.write(`edge-desk: ignoring ${r.path} (${r.error}); settings from it are not applied\n`);
+  }
+  return r;
 }
