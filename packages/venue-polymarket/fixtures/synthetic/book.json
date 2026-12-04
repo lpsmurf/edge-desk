@@ -1,0 +1,13 @@
+{
+  "_synthetic": "HAND-MADE test fixture, not Polymarket data. Shape of CLOB GET /book (bids ascending, asks descending).",
+  "market": "0x00",
+  "asset_id": "1001",
+  "timestamp": "1796340000000",
+  "hash": "synthetic",
+  "bids": [{ "price": "0.55", "size": "100" }, { "price": "0.60", "size": "250" }],
+  "asks": [{ "price": "0.70", "size": "80" }, { "price": "0.62", "size": "120" }],
+  "min_order_size": "5",
+  "tick_size": "0.01",
+  "neg_risk": false,
+  "last_trade_price": ""
+}

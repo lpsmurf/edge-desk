@@ -6,6 +6,7 @@ import { asksFor, type FillResult, walkBook, walkBookWhole } from "./depth.js";
 import { feeBreakdown } from "./fees.js";
 import { FRESHNESS_LIMITS_MS } from "./freshness.js";
 import { sizePosition } from "./kelly.js";
+import type { SportsFair } from "./sports/evaluate.js";
 import type { FeeBreakdown } from "./types.js";
 import { fairYes } from "./updown.js";
 
@@ -158,7 +159,7 @@ export interface Evaluation {
   ticker: string;
   verdict: EvaluationVerdict;
   reasons: string[];
-  fair: UpDownFair | BarrierFair | null;
+  fair: UpDownFair | BarrierFair | SportsFair | null;
   sides: { yes: SideEval | null; no: SideEval | null };
   best: "yes" | "no" | null;
   suggestedStakeUsd: number;
@@ -171,11 +172,11 @@ export interface Evaluation {
 const DEFAULT_MIN_NET_EDGE = 0.02;
 const DEFAULT_KELLY_FRACTION = 0.25;
 /** World freshness limits (spec 011 FR-007). */
-const WORLD_LIMIT_NEAR_MS = 30_000;
-const WORLD_LIMIT_FAR_MS = 300_000;
-const NEAR_CLOSE_SEC = 3600;
+export const WORLD_LIMIT_NEAR_MS = 30_000;
+export const WORLD_LIMIT_FAR_MS = 300_000;
+export const NEAR_CLOSE_SEC = 3600;
 
-function bookTsMs(book: TopOfBookWithTs): number | null {
+export function bookTsMs(book: TopOfBookWithTs): number | null {
   const ts = [book.yes?.tsSec, book.no?.tsSec].filter((t): t is number => typeof t === "number");
   // Oldest side: a fresh quote on one side must never make a stale quote on the other look fresh.
   return ts.length > 0 ? Math.min(...ts) * 1000 : null;
@@ -212,9 +213,9 @@ export function worldDataStaleReason(
   return null;
 }
 
-function evalSide(
+export function evalSide(
   side: "yes" | "no",
-  m: WorldEvalMarket,
+  m: Pick<WorldEvalMarket, "book" | "fractionalTrading">,
   fairSide: number,
   p: EvaluateParams,
   platformFeeScale: number,

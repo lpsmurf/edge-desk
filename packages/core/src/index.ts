@@ -13,6 +13,7 @@ export * from "./ledger/index.js";
 export * from "./money.js";
 export * from "./normal.js";
 export * from "./signals/index.js";
+export * from "./sports/index.js";
 export * from "./types.js";
 export * from "./updown.js";
 export * from "./volatility.js";

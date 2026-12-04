@@ -94,6 +94,7 @@ async function main(argv: string[]): Promise<number> {
         bankrollUsd: opt("bankrollUsd"),
         kellyFraction: opt("kellyFraction"),
         ytdExtreme,
+        ...(raw.event === undefined ? {} : { event: raw.event }),
       });
       out(r, () => {
         if (!r.ok) return console.log(`refused: ${r.reason}`);

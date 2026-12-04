@@ -67,6 +67,18 @@ export function evaluationText(e: Evaluation): string[] {
         : "  bridge: none (no Phoenix candles since the YTD reading)",
     );
   }
+  if (e.fair?.method === "devig-proportional") {
+    const r = e.fair.reference;
+    lines.push(
+      `  ${e.fair.devig}; Polymarket ${r.slug}, game start ${r.gameStart}, match ${r.matchConfidence.toFixed(2)}`,
+    );
+    for (const o of r.outcomes) {
+      lines.push(
+        `  ${o.label}: bid ${o.bid.toFixed(3)} ask ${o.ask.toFixed(3)} mid ${o.mid.toFixed(4)} spread ${o.spread.toFixed(3)} -> fair ${o.fair.toFixed(4)}  [${o.source}, ${o.readAt}]`,
+      );
+    }
+    lines.push(`  mids sum ${r.overround.toFixed(4)}; ${e.fair.note}`);
+  }
   lines.push("sides:", ...sideLines("YES", e.sides.yes), ...sideLines("NO", e.sides.no));
   lines.push(
     `suggested stake ${usd(e.suggestedStakeUsd)}${e.best ? `  (best side ${e.best.toUpperCase()})` : ""}`,

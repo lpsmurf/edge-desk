@@ -12,8 +12,10 @@ import {
   evaluateWorldMarket as coreEvaluateWorldMarket,
   type DataMode,
   type Evaluation,
+  evaluateWorldSportsMarket,
   FRESHNESS_LIMITS_MS,
   type Idea,
+  isWorldSportsTicker,
   JUMP_RISK_WARNING,
   type LedgerSummary,
   LONG_VOL_WINDOW_HOURS,
@@ -21,10 +23,12 @@ import {
   type PhoenixReference,
   parseLedger,
   realizedVolAnnualized,
+  type SportsReference,
   summarizeLedger,
   validateLedgerEvent,
   type WorldFillEvent,
   type WorldFillFlag,
+  type WorldGame,
   worldDataStaleReason,
   type YtdExtreme,
 } from "@edge-desk/core";
@@ -74,6 +78,12 @@ import {
   type UnsignedOrderTx,
 } from "@edge-desk/venue-phoenix";
 import {
+  createPolymarketClient,
+  fetchSportsReference,
+  type SportsReferenceResult,
+} from "@edge-desk/venue-polymarket";
+import {
+  parseWorldGameEvent,
   parseWorldMcpSnapshot,
   parseWorldPositions,
   WORLD_POSITIONS_MAX_AGE_MS,
@@ -199,6 +209,8 @@ export interface EvaluateWorldInput {
   kellyFraction?: number | undefined;
   /** Barrier markets: year-to-date low/high with its source and ISO observation time (never inferred). */
   ytdExtreme?: YtdExtremeInput | undefined;
+  /** Sports game markets: the raw World event (world_get_events entry) the market belongs to. */
+  event?: unknown;
 }
 
 export interface YtdExtremeInput {
@@ -230,7 +242,21 @@ export interface StoredEvaluation {
   ytdExtreme?: YtdExtreme;
   /** Barrier markets: the Phoenix 1m bridge from the YTD reading to the evaluation. */
   bridge?: CandleBridge;
+  /** Sports markets (spec 016): priced from Polymarket, display only, never turned into a ticket. */
+  sports?: true;
 }
+
+/** Live Polymarket reference for one World game; injected so tests need no network. */
+export type SportsReferenceSource = (game: WorldGame) => Promise<SportsReferenceResult>;
+
+let polymarketClient: ReturnType<typeof createPolymarketClient> | undefined;
+export const defaultSportsReferenceSource: SportsReferenceSource = (game) => {
+  polymarketClient ??= createPolymarketClient();
+  return fetchSportsReference(polymarketClient, game);
+};
+
+export const SPORTS_NO_TICKET =
+  "sports evaluations are display only (spec 016): no World ticket is prepared from a Polymarket reference";
 
 /** Live reference for one asset (spot + realized vol); injected so tests need no network. */
 export type ReferenceSource = (
@@ -386,6 +412,7 @@ export function pricingMethod(ev: Evaluation): string {
   const f = ev.fair;
   if (f === null) return "none";
   if (f.method === "barrier-touch") return `barrier-touch; ${f.model}`;
+  if (f.method === "devig-proportional") return `devig-proportional; Polymarket ${f.reference.slug}`;
   return `${f.method}; ${f.basis === null ? "no basis" : `basis: ${f.basis.method}`}`;
 }
 
@@ -968,7 +995,7 @@ export function assembleWorldBook(plan: WorldBookPlan, nowMs: number): WorldBook
           extremeSoFar: f.inputs.effectiveExtremeUsd,
         },
       });
-    } else {
+    } else if (f.method === "updown-lognormal-twap") {
       // Delta w.r.t. raw Phoenix spot: S is raw spot, basis takes it to the adjusted spot evaluate prices with.
       add(
         {
@@ -984,6 +1011,8 @@ export function assembleWorldBook(plan: WorldBookPlan, nowMs: number): WorldBook
         },
         f.inputs.twapSec,
       );
+    } else {
+      add({ kind: "unpriced", reason: "no BTC exposure model for this market" });
     }
   }
 
@@ -1105,6 +1134,7 @@ export function createHandlers(
   referenceSource: ReferenceSource = defaultReferenceSource,
   clock: () => number = Date.now,
   env: Record<string, string | undefined> = process.env,
+  sportsReference: SportsReferenceSource = defaultSportsReferenceSource,
 ): Handlers {
   const feeConfig = worldProtocolFeeFromEnv(env);
   /** "pending" = a record_world_fill call holds the ticket while it writes the ledger. */
@@ -1214,6 +1244,99 @@ export function createHandlers(
     return e;
   };
 
+  /** Stores an evaluation under its input hash (newest last, oldest evicted beyond the cap). */
+  const storeEvaluation = (inputHash: string, entry: Omit<StoredEvaluation, "inputHash">): string => {
+    const evaluationId = `ev_${inputHash.slice(0, 16)}`;
+    evaluations.delete(evaluationId);
+    evaluations.set(evaluationId, { inputHash, ...entry });
+    for (const [id, e] of evaluations) {
+      if (
+        evaluations.size <= EVALUATION_MAX_ENTRIES &&
+        entry.createdAtMs - e.createdAtMs <= EVALUATION_TTL_MS
+      )
+        break;
+      evaluations.delete(id);
+    }
+    return evaluationId;
+  };
+
+  /**
+   * Sports game market (spec 016): the World event names both teams; Edge Desk matches the game on
+   * Polymarket and reads its moneyline books live, then core prices it. Display only: never a ticket.
+   */
+  const evaluateSports = async (
+    snapshot: WorldMarketSnapshot,
+    event: unknown,
+    params: { stakeUsd: number; bankrollUsd?: number; kellyFraction?: number; ytdExtreme?: YtdExtreme },
+  ): Promise<EvaluateWorldResult> => {
+    if (params.ytdExtreme !== undefined)
+      return { ok: false, reason: "ytdExtreme is only for barrier markets" };
+    if (event === undefined) {
+      return {
+        ok: false,
+        reason:
+          "sports markets need event: the raw World event (world_get_events) this market belongs to, so both teams are known",
+      };
+    }
+    const g = parseWorldGameEvent(event);
+    if (!g.ok) return { ok: false, reason: g.reason };
+    const game = g.game;
+    if (game.eventTicker !== snapshot.eventTicker)
+      return { ok: false, reason: "event is for a different World event" };
+    const own = game.markets.find((m) => m.ticker === snapshot.ticker);
+    if (!own) return { ok: false, reason: "market is not one of the event's markets" };
+    if (own.closeTimeSec !== snapshot.closeTimeSec) {
+      return { ok: false, reason: "market close time disagrees between market and event" };
+    }
+    if (snapshot.title.trim() !== "" && snapshot.title.trim() !== own.title) {
+      return { ok: false, reason: "market title disagrees between market and event" };
+    }
+    let ref: SportsReference | { noReference: string };
+    try {
+      const r = await sportsReference(game);
+      ref = r.ok ? r.reference : { noReference: r.reason };
+    } catch (err) {
+      ref = { noReference: `Polymarket unavailable: ${err instanceof Error ? err.message : String(err)}` };
+    }
+    // Re-sample the clock after the Polymarket reads, as for Phoenix.
+    const evalNowMs = clock();
+    if (
+      "quotes" in ref &&
+      ref.quotes.some((q) => Math.max(q.fetchedAtMs, q.bookTsMs ?? 0) > evalNowMs + CLOCK_SKEW_MS)
+    ) {
+      return { ok: false, reason: "Polymarket data is timestamped in the future" };
+    }
+    const evaluation = evaluateWorldSportsMarket(snapshot, ref, {
+      ...params,
+      ...(feeConfig.fee === undefined ? {} : { protocolFeePerContract: feeConfig.fee }),
+      nowMs: evalNowMs,
+    });
+    const inputHash = createHash("sha256")
+      .update(canonicalJson({ snapshot, game, reference: ref, params, protocolFee: feeConfig.fee }))
+      .digest("hex");
+    const evaluationId = storeEvaluation(inputHash, {
+      evaluation,
+      snapshot,
+      createdAtMs: evalNowMs,
+      referenceReadAtMs: "quotes" in ref ? Math.min(...ref.quotes.map((q) => q.fetchedAtMs)) : evalNowMs,
+      sports: true,
+    });
+    return {
+      ok: true,
+      evaluationId,
+      inputHash,
+      evaluation,
+      snapshotSource: snapshot.source,
+      notes: [
+        "World data was passed by the agent and is not verified by Edge Desk; Polymarket was read live (public API, nothing stored).",
+        "Polymarket is another prediction market, not a sharp bookmaker: agreement is evidence, not proof.",
+        `${SPORTS_NO_TICKET}.`,
+        "Nothing is signed or traded by this evaluation.",
+        ...feeConfig.notes,
+      ],
+    };
+  };
+
   const find = async (id: string) => {
     const env = await source();
     const idea = env.ideas.find((i) => i.id === id);
@@ -1232,6 +1355,7 @@ export function createHandlers(
       bankrollUsd,
       kellyFraction,
       ytdExtreme,
+      event,
     }) {
       const nowMs = clock();
       if (!Number.isFinite(stakeUsd) || stakeUsd <= 0 || stakeUsd > 1000) {
@@ -1254,6 +1378,9 @@ export function createHandlers(
         ...(kellyFraction === undefined ? {} : { kellyFraction }),
         ...(ytd.value === undefined ? {} : { ytdExtreme: ytd.value }),
       };
+      if (isWorldSportsTicker(snapshot.ticker) || isWorldSportsTicker(snapshot.eventTicker)) {
+        return evaluateSports(snapshot, event, params);
+      }
       const fresh = await evaluateSnapshot(snapshot, params, nowMs);
       if (!fresh.ok) return fresh;
       const { evaluation, reference, evalNowMs } = fresh;
@@ -1301,6 +1428,7 @@ export function createHandlers(
           "unknown or expired evaluation: run evaluate_world_market again (evaluations last 5 minutes)",
         );
       }
+      if (stored.sports) return refuse(SPORTS_NO_TICKET);
       pruneTickets(nowMs);
       // One ticket per evaluation: a live one is returned as is; after it, a new evaluation is needed.
       const used = usedEvaluations.get(evaluationId);

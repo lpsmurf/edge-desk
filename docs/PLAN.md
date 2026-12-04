@@ -79,6 +79,7 @@ edge-desk/
 │   ├── core/                  fair value, edge, sizing, scoring, ledger (pure, no I/O)
 │   ├── venue-world/           World REST/WS client, order builder
 │   ├── venue-phoenix/         Rise SDK wrapper, hedge order builder, Flight
+│   ├── venue-polymarket/      Polymarket public data (read-only): sports reference (spec 016)
 │   └── ticket/                turns an idea into unsigned transactions + limits
 ├── services/
 │   ├── recorder/              logs quotes, fair values and outcomes (paper ledger)

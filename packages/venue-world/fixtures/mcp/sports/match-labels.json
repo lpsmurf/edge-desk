@@ -1,0 +1,2167 @@
+{
+  "world_recorded_at": "2026-12-03T23:48:37Z",
+  "matched_at": "2026-12-04T00:14:01.695Z",
+  "source": "World games fixture matched by core matchWorldGame against live Polymarket Gamma open moneyline markets. Labels only: no Polymarket prices are stored (Polymarket terms).",
+  "labels": [
+    {
+      "eventTicker": "WXBUNDESLIGA-26DEC061630VSTUELVE",
+      "polymarketSlug": "bun-elv-stu-2026-12-06",
+      "confidence": 1,
+      "reason": "league bun, teams 1.00, game start 2026-12-06T16:30:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXUCL-26DEC092000LILLVSTU",
+      "polymarketSlug": "ucl-stu-lil-2026-12-09",
+      "confidence": 1,
+      "reason": "league ucl, teams 1.00, game start 2026-12-09T20:00:00.000Z on ticker date 2026-12-09"
+    },
+    {
+      "eventTicker": "WXBUNDESLIGA-26DEC051430HOFFFREI",
+      "polymarketSlug": "bun-fre-hof-2026-12-05",
+      "confidence": 1,
+      "reason": "league bun, teams 1.00, game start 2026-12-05T14:30:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXEPL-26DEC061400FULHEVER",
+      "polymarketSlug": "epl-eve-ful-2026-12-06",
+      "confidence": 1,
+      "reason": "league epl, teams 1.00, game start 2026-12-06T14:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXEPL-26DEC051230LIVECHEL",
+      "polymarketSlug": "epl-che-liv-2026-12-05",
+      "confidence": 1,
+      "reason": "league epl, teams 1.00, game start 2026-12-05T12:30:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXLIG-26DEC061300ELCHOSAS",
+      "polymarketSlug": "lal-osa-elc-2026-12-06",
+      "confidence": 1,
+      "reason": "league lal, teams 1.00, game start 2026-12-06T13:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXLIG-26DEC061730VALEGETA",
+      "polymarketSlug": "lal-get-val-2026-12-06",
+      "confidence": 1,
+      "reason": "league lal, teams 1.00, game start 2026-12-06T17:30:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXLIG-26DEC072000MALASEVI",
+      "polymarketSlug": "lal-sev-mala-2026-12-07",
+      "confidence": 1,
+      "reason": "league lal, teams 1.00, game start 2026-12-07T20:00:00.000Z on ticker date 2026-12-07"
+    },
+    {
+      "eventTicker": "WXLIGUE1-26DEC051615AUXELILL",
+      "polymarketSlug": "fl1-lil-aja-2026-12-05",
+      "confidence": 1,
+      "reason": "league fl1, teams 1.00, game start 2026-12-05T16:15:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXLIGUE1-26DEC051945ANGEMONA",
+      "polymarketSlug": "fl1-asm-ang-2026-12-05",
+      "confidence": 1,
+      "reason": "league fl1, teams 1.00, game start 2026-12-05T19:45:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXLIGUE1-26DEC051945LORISTRA",
+      "polymarketSlug": "fl1-str-lor-2026-12-05",
+      "confidence": 1,
+      "reason": "league fl1, teams 1.00, game start 2026-12-05T19:45:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXLIGUE1-26DEC061400LYONTROY",
+      "polymarketSlug": "fl1-tro-lyo-2026-12-06",
+      "confidence": 1,
+      "reason": "league fl1, teams 1.00, game start 2026-12-06T14:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXLIGUE1-26DEC061615BRESRENN",
+      "polymarketSlug": "fl1-ren-sbr-2026-12-06",
+      "confidence": 1,
+      "reason": "league fl1, teams 1.00, game start 2026-12-06T16:15:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXLIGUE1-26DEC061945NICEMARS",
+      "polymarketSlug": "fl1-olm-ogc-2026-12-06",
+      "confidence": 1,
+      "reason": "league fl1, teams 1.00, game start 2026-12-06T19:45:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXMLS-26DEC062200FCCNCLFC",
+      "polymarketSlug": "mls-clt-fcc-2026-12-06",
+      "confidence": 1,
+      "reason": "league mls, teams 1.00, game start 2026-12-06T17:00:00.000Z on ticker date 2026-12-06; World ticker kickoff 22:00 UTC differs, the earlier time counts as in play"
+    },
+    {
+      "eventTicker": "WXNCAAFB-26DEC05TLONGBUL",
+      "polymarketSlug": "cfb-tx-ga-2026-12-05",
+      "confidence": 1,
+      "reason": "league cfb, teams 1.00, game start 2026-12-05T21:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAFB-26DEC05TROCBBUL",
+      "polymarketSlug": "cfb-toledo-buf-2026-12-05",
+      "confidence": 1,
+      "reason": "league cfb, teams 1.00, game start 2026-12-05T17:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAFB-26DEC06IHOOUBRU",
+      "polymarketSlug": "cfb-ind-ucla-2026-12-05",
+      "confidence": 1,
+      "reason": "league cfb, teams 1.00, game start 2026-12-06T01:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC03PTIG2VCAT",
+      "polymarketSlug": "cbb-prnce-verm-2026-12-03",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-03T23:00:00.000Z on ticker date 2026-12-03"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC04BBEA3BBUL3",
+      "polymarketSlug": "cbb-brown-bryant-2026-12-04",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-04T23:00:00.000Z on ticker date 2026-12-04"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05CHUSIILL",
+      "polymarketSlug": "cbb-ill-uconn-2026-12-04",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-05T00:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05CMATCROA",
+      "polymarketSlug": "cbb-csunr-csu-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-05T22:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05CREDCRAI",
+      "polymarketSlug": "cbb-cornel-colg-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-05T19:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05DPIOSCOU2",
+      "polymarketSlug": "cbb-den-siue-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-05T21:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05FPALUSPA",
+      "polymarketSlug": "cbb-furman-ncg-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-05T19:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05HCRIDDEV",
+      "polymarketSlug": "cbb-harvrd-duke-2026-12-04",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-05T00:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05HPRILTIG",
+      "polymarketSlug": "cbb-hofst-lsu-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-05T19:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05LCARMWOL",
+      "polymarketSlug": "cbb-mich-lou-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-05T17:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05MHAW2LHAW",
+      "polymarketSlug": "cbb-monm-lehi-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-05T19:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05MJASFSTA",
+      "polymarketSlug": "cbb-manh-fair-2026-12-04",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-05T00:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05MTIG2BBEA2",
+      "polymarketSlug": "cbb-mphs-bayl-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-05T17:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05NCORCBLU",
+      "polymarketSlug": "cbb-nebr-creigh-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-05T18:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05NWIL2BCOU",
+      "polymarketSlug": "cbb-nw-byu-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-05T21:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05OMAVLLIO2",
+      "polymarketSlug": "cbb-neom-jac-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-05T19:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05QBOBIGAE",
+      "polymarketSlug": "cbb-quin-iona-2026-12-04",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-05T00:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05RBROCGRI",
+      "polymarketSlug": "cbb-rider-cans-2026-12-04",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-05T00:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05SHATMHUR",
+      "polymarketSlug": "cbb-stetsn-mia-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-05T22:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05SMUSDDEM",
+      "polymarketSlug": "cbb-smu-depaul-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-05T22:30:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05STROODUC",
+      "polymarketSlug": "cbb-usc-ore-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-05T21:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05UBLATTRO",
+      "polymarketSlug": "cbb-uab-troy-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-05T22:15:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05WBADMEAG",
+      "polymarketSlug": "cbb-wisc-marq-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-05T19:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05WTERMBEA2",
+      "polymarketSlug": "cbb-woff-merc-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-05T21:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05YBULDHEN",
+      "polymarketSlug": "cbb-yale-del-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-05T19:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06AEAGUKNI",
+      "polymarketSlug": "cbb-amercn-ucf-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T18:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06AKNIADAN",
+      "polymarketSlug": "cbb-army-albny-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T00:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06DWILCCOU2",
+      "polymarketSlug": "cbb-david-char-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T19:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06GBUL3UBRU",
+      "polymarketSlug": "cbb-gnzg-ucla-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T04:30:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06KJAYMTIG",
+      "polymarketSlug": "cbb-missr-kan-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T22:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06MFOXIGAE",
+      "polymarketSlug": "cbb-marist-iona-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T18:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06PTIG2NHUS",
+      "polymarketSlug": "cbb-prnce-neast-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T18:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06PTIGSCAR",
+      "polymarketSlug": "cbb-pacfc-stan-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T21:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06RBRONEAG",
+      "polymarketSlug": "cbb-rider-niagra-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T19:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06SSAIQBOB",
+      "polymarketSlug": "cbb-siena-quin-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T19:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06VBEAUSEA",
+      "polymarketSlug": "cbb-valp-ncw-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T00:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06VCATFGAT",
+      "polymarketSlug": "cbb-verm-fl-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T17:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06WHUSUUTE",
+      "polymarketSlug": null,
+      "confidence": 1,
+      "reason": "no confident match; closest cbb-wash-utah-2026-12-05: game starts 2026-12-05T20:00:00.000Z, World ticker date is 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06XMUSCBEA",
+      "polymarketSlug": "cbb-xav-cin-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T01:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC07VCOMCBEA2",
+      "polymarketSlug": "cbb-vand-cah-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-07T01:00:00.000Z on ticker date 2026-12-07"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC08ATIDHCOU",
+      "polymarketSlug": "cbb-hou-ala-2026-12-08",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-08T23:30:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC08BBISURET",
+      "polymarketSlug": "cbb-buck-umbc-2026-12-08",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-08T23:00:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC08IHOOIHAW",
+      "polymarketSlug": "cbb-ind-iowa-2026-12-07",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-08T00:00:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC08PQUALLEO",
+      "polymarketSlug": "cbb-penn-lafay-2026-12-07",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-08T00:00:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXSERIEA-26DEC041945ROMABOLO",
+      "polymarketSlug": "sea-bol-rom-2026-12-04",
+      "confidence": 1,
+      "reason": "league sea, teams 1.00, game start 2026-12-04T19:45:00.000Z on ticker date 2026-12-04"
+    },
+    {
+      "eventTicker": "WXSERIEA-26DEC051400COMOMONZ",
+      "polymarketSlug": "sea-mon-com-2026-12-05",
+      "confidence": 1,
+      "reason": "league sea, teams 1.00, game start 2026-12-05T14:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXSERIEA-26DEC051700INTEFROS",
+      "polymarketSlug": "sea-fro-int-2026-12-05",
+      "confidence": 1,
+      "reason": "league sea, teams 1.00, game start 2026-12-05T17:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXSERIEA-26DEC061130TORIGENO",
+      "polymarketSlug": "sea-gen-tor-2026-12-06",
+      "confidence": 1,
+      "reason": "league sea, teams 1.00, game start 2026-12-06T11:30:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXSERIEA-26DEC061400ATALLAZI",
+      "polymarketSlug": "sea-laz-ata-2026-12-06",
+      "confidence": 1,
+      "reason": "league sea, teams 1.00, game start 2026-12-06T14:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXSERIEA-26DEC061700UDINJUVE",
+      "polymarketSlug": "sea-juv-udi-2026-12-06",
+      "confidence": 1,
+      "reason": "league sea, teams 1.00, game start 2026-12-06T17:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXSERIEA-26DEC071730SASSVENE",
+      "polymarketSlug": "sea-ven-sas-2026-12-07",
+      "confidence": 1,
+      "reason": "league sea, teams 1.00, game start 2026-12-07T17:30:00.000Z on ticker date 2026-12-07"
+    },
+    {
+      "eventTicker": "WXSERIEA-26DEC071945CAGLFIOR",
+      "polymarketSlug": "sea-fio-cag-2026-12-07",
+      "confidence": 1,
+      "reason": "league sea, teams 1.00, game start 2026-12-07T19:45:00.000Z on ticker date 2026-12-07"
+    },
+    {
+      "eventTicker": "WXNFL-26DEC04KCLAR",
+      "polymarketSlug": "nfl-kc-la-2026-12-04",
+      "confidence": 1,
+      "reason": "league nfl, teams 1.00, game start 2026-12-04T01:15:00.000Z on ticker date 2026-12-04"
+    },
+    {
+      "eventTicker": "WXNFL-26DEC06BUFNE",
+      "polymarketSlug": "nfl-buf-ne-2026-12-06",
+      "confidence": 1,
+      "reason": "league nfl, teams 1.00, game start 2026-12-06T21:25:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNFL-26DEC06CARMIN",
+      "polymarketSlug": "nfl-car-min-2026-12-06",
+      "confidence": 1,
+      "reason": "league nfl, teams 1.00, game start 2026-12-06T21:25:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNFL-26DEC06CINCLE",
+      "polymarketSlug": "nfl-cin-cle-2026-12-06",
+      "confidence": 1,
+      "reason": "league nfl, teams 1.00, game start 2026-12-06T18:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNFL-26DEC06DETATL",
+      "polymarketSlug": "nfl-det-atl-2026-12-06",
+      "confidence": 1,
+      "reason": "league nfl, teams 1.00, game start 2026-12-06T18:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNFL-26DEC06GBNO",
+      "polymarketSlug": "nfl-gb-no-2026-12-06",
+      "confidence": 1,
+      "reason": "league nfl, teams 1.00, game start 2026-12-06T18:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNFL-26DEC06JACCHI",
+      "polymarketSlug": "nfl-jax-chi-2026-12-06",
+      "confidence": 1,
+      "reason": "league nfl, teams 1.00, game start 2026-12-06T18:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNFL-26DEC06LACTB",
+      "polymarketSlug": "nfl-lac-tb-2026-12-06",
+      "confidence": 1,
+      "reason": "league nfl, teams 1.00, game start 2026-12-06T18:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNFL-26DEC06MIADEN",
+      "polymarketSlug": "nfl-mia-den-2026-12-06",
+      "confidence": 1,
+      "reason": "league nfl, teams 1.00, game start 2026-12-06T21:05:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNFL-26DEC06PHIARI",
+      "polymarketSlug": "nfl-phi-ari-2026-12-06",
+      "confidence": 1,
+      "reason": "league nfl, teams 1.00, game start 2026-12-06T21:05:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNFL-26DEC06WASTEN",
+      "polymarketSlug": "nfl-was-ten-2026-12-06",
+      "confidence": 1,
+      "reason": "league nfl, teams 1.00, game start 2026-12-06T18:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNFL-26DEC07HOUPIT",
+      "polymarketSlug": "nfl-hou-pit-2026-12-07",
+      "confidence": 1,
+      "reason": "league nfl, teams 1.00, game start 2026-12-07T01:20:00.000Z on ticker date 2026-12-07"
+    },
+    {
+      "eventTicker": "WXNFL-26DEC08DALSEA",
+      "polymarketSlug": "nfl-dal-sea-2026-12-08",
+      "confidence": 1,
+      "reason": "league nfl, teams 1.00, game start 2026-12-08T01:15:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXNFL-26DEC06SFNYG",
+      "polymarketSlug": "nfl-sf-nyg-2026-12-06",
+      "confidence": 1,
+      "reason": "league nfl, teams 1.00, game start 2026-12-06T18:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC04BUFCGY",
+      "polymarketSlug": "nhl-buf-cal-2026-12-03",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-04T01:00:00.000Z on ticker date 2026-12-04"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC04CHINAS",
+      "polymarketSlug": "nhl-chi-nsh-2026-12-03",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-04T01:00:00.000Z on ticker date 2026-12-04"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC04DALSEA",
+      "polymarketSlug": "nhl-dal-sea-2026-12-03",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-04T03:00:00.000Z on ticker date 2026-12-04"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC04MINLA",
+      "polymarketSlug": "nhl-min-lak-2026-12-03",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-04T03:00:00.000Z on ticker date 2026-12-04"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC04NJOTT",
+      "polymarketSlug": "nhl-nj-ott-2026-12-03",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-04T00:00:00.000Z on ticker date 2026-12-04"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC04NYIPHI",
+      "polymarketSlug": "nhl-nyi-phi-2026-12-03",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-04T00:30:00.000Z on ticker date 2026-12-04"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC04SJNYR",
+      "polymarketSlug": "nhl-sj-nyr-2026-12-03",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-04T00:00:00.000Z on ticker date 2026-12-04"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC04WASEDM",
+      "polymarketSlug": "nhl-wsh-edm-2026-12-03",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-04T01:00:00.000Z on ticker date 2026-12-04"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC05BUFVAN",
+      "polymarketSlug": "nhl-buf-van-2026-12-04",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-05T02:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC05CHISTL",
+      "polymarketSlug": "nhl-chi-stl-2026-12-04",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-05T01:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC05SEAANA",
+      "polymarketSlug": "nhl-sea-ana-2026-12-04",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-05T03:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC05SJNYI",
+      "polymarketSlug": "nhl-sj-nyi-2026-12-04",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-05T00:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAFB-26OCT17VCAVSMUS",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "World event finalized; only open Polymarket games are matched"
+    },
+    {
+      "eventTicker": "WXUEFANATIONS-26OCT031845SLOVSWIT",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "World event finalized; only open Polymarket games are matched"
+    },
+    {
+      "eventTicker": "WXUEFANATIONS-26OCT061845SLOVSCOT",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "World event finalized; only open Polymarket games are matched"
+    },
+    {
+      "eventTicker": "WXBUNDESLIGA-26OCT101330VSTUPADE",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "World event finalized; only open Polymarket games are matched"
+    },
+    {
+      "eventTicker": "WXBUNDESLIGA-26SEP121530VSTUHOFF",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "World event finalized; only open Polymarket games are matched"
+    },
+    {
+      "eventTicker": "WXNCAAFB-26NOV28TWAVSBUL",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "World event finalized; only open Polymarket games are matched"
+    },
+    {
+      "eventTicker": "WXNCAAFB-26SEP12JVSTOHIO",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "World event finalized; only open Polymarket games are matched"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC03TWAVSEAG",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "World event finalized; only open Polymarket games are matched"
+    },
+    {
+      "eventTicker": "WXUCL-26NOV031745VSTUGALA",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "World event finalized; only open Polymarket games are matched"
+    },
+    {
+      "eventTicker": "WXUCL-26NOV252000VSTUINTE",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "World event finalized; only open Polymarket games are matched"
+    },
+    {
+      "eventTicker": "WXUCL-26SEP091845VIKIVSTU",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "World event finalized; only open Polymarket games are matched"
+    },
+    {
+      "eventTicker": "WXBUNDESLIGA-26AUG282030VSTUBMUN",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "World event finalized; only open Polymarket games are matched"
+    },
+    {
+      "eventTicker": "WXBUNDESLIGA-26NOV071730WBREVSTU",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "World event finalized; only open Polymarket games are matched"
+    },
+    {
+      "eventTicker": "WXBUNDESLIGA-26NOV211730VSTUSCHA",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "World event finalized; only open Polymarket games are matched"
+    },
+    {
+      "eventTicker": "WXBUNDESLIGA-26NOV281730EFRAVSTU",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "World event finalized; only open Polymarket games are matched"
+    },
+    {
+      "eventTicker": "WXBUNDESLIGA-26OCT171330VSTUHASV",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "World event finalized; only open Polymarket games are matched"
+    },
+    {
+      "eventTicker": "WXBUNDESLIGA-26OCT231830BMOEVSTU",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "World event finalized; only open Polymarket games are matched"
+    },
+    {
+      "eventTicker": "WXBUNDESLIGA-26OCT311430VSTUBLEV",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "World event finalized; only open Polymarket games are matched"
+    },
+    {
+      "eventTicker": "WXBUNDESLIGA-26SEP042030FKOEVSTU",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "World event finalized; only open Polymarket games are matched"
+    },
+    {
+      "eventTicker": "WXBUNDESLIGA-26SEP191830BDORVSTU",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "World event finalized; only open Polymarket games are matched"
+    },
+    {
+      "eventTicker": "WXNCAAFB-26OCT07JVSTKENN",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "World event finalized; only open Polymarket games are matched"
+    },
+    {
+      "eventTicker": "WXNCAAFB-26SEP05EKYJVST",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "World event finalized; only open Polymarket games are matched"
+    },
+    {
+      "eventTicker": "WXNCAAFB-26SEP19GASOJVST",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "World event finalized; only open Polymarket games are matched"
+    },
+    {
+      "eventTicker": "WXNCAAFB-26SEP26MTUJVST",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "World event finalized; only open Polymarket games are matched"
+    },
+    {
+      "eventTicker": "WXNFL-26NOV08LVSF",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "World event finalized; only open Polymarket games are matched"
+    },
+    {
+      "eventTicker": "WXUCL-26OCT141900VSTUSBRA",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "World event finalized; only open Polymarket games are matched"
+    },
+    {
+      "eventTicker": "WXUCL-26OCT201900AMADVSTU",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "World event finalized; only open Polymarket games are matched"
+    },
+    {
+      "eventTicker": "WXNCAAFB-26AUG29JVSTNDSU",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "World event finalized; only open Polymarket games are matched"
+    },
+    {
+      "eventTicker": "WXNCAAFB-26SEP05MVSUSAC",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "World event finalized; only open Polymarket games are matched"
+    },
+    {
+      "eventTicker": "WXUFCFIGHT-261114ALATJDIA",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXUFCFIGHT not mapped"
+    },
+    {
+      "eventTicker": "WXUFCFIGHT-260926ALATJCAS",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXUFCFIGHT not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUL01BELSEN",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUL01MEXECU",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUL02ESPAUT",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUL02PORCRO",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUL03AUSEGY",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUL03SUIALG",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUL04CANMAR",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUL04COLGHA",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUL04PARFRA",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUL05BRANOR",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUL06MEXENG",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUL06PORESP",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUL07ARGEGY",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUL07SUICOL",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUL07USABEL",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUL09FRAMAR",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUL10ESPBEL",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUL11NORENG",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUL12ARGSUI",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUL14FRAESP",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUL15ENGARG",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUL18FRAENG",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUL19ESPARG",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN13BRAMAR",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN13QATSUI",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN13USAPAR",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN14AUSTUR",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN14GERCUW",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN14HAISCO",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN14NEDJPN",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN15BELEGY",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN15SWETUN",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN16FRASEN",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN16IRQNOR",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN17ARGALG",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN17AUTJOR",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN17ENGCRO",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN17GHAPAN",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN18CANQAT",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN18UZBCOL",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN19SCOMAR",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN19USAAUS",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN20BRAHAI",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN20NEDSWE",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN20TURPAR",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN21ECUCUW",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN21TUNJPN",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN22ARGAUT",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN22FRAIRQ",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN23ENGGHA",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN23JORALG",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN23NORSEN",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN23PANCRO",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN23PORUZB",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN24MARHAI",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN24SCOBRA",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN24SUICAN",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN25CZEMEX",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN25ECUGER",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN25JPNSWE",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN25TUNNED",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN26NORFRA",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN26PARAUS",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN26SENIRQ",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN26TURUSA",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN27COLPOR",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN27CROGHA",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN27PANENG",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXFIFAWCM26-26JUN27URUESP",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "league WXFIFAWCM26 not mapped"
+    },
+    {
+      "eventTicker": "WXSERIEA-26DEC051945LECCSNAP",
+      "polymarketSlug": "sea-nap-lec-2026-12-05",
+      "confidence": 1,
+      "reason": "league sea, teams 1.00, game start 2026-12-05T19:45:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXSERIEA-26DEC061945PARMAMIL",
+      "polymarketSlug": "sea-mil-par-2026-12-06",
+      "confidence": 1,
+      "reason": "league sea, teams 1.00, game start 2026-12-06T19:45:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05FRATNSPA",
+      "polymarketSlug": "cbb-norfst-flam-2026-12-04",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-05T01:30:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05TTIG2FRAT",
+      "polymarketSlug": "cbb-flam-tenst-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-05T23:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC07ELIO3LCAR2",
+      "polymarketSlug": null,
+      "confidence": 1,
+      "reason": "no confident match; closest cbb-txamc-lamar-2026-12-07: game starts 2026-12-08T00:00:00.000Z, World ticker date is 2026-12-07"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC08ABULMBUL",
+      "polymarketSlug": "cbb-alaam-mspst-2026-12-07",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-08T00:00:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXLIG-26DEC051300DCORRSAN",
+      "polymarketSlug": "lal-rrc-dep-2026-12-05",
+      "confidence": 1,
+      "reason": "league lal, teams 1.00, game start 2026-12-05T13:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05TISLNCOL",
+      "polymarketSlug": "cbb-tamu-nichls-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-05T21:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06ALIOTAGG",
+      "polymarketSlug": "cbb-arpb-txam-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T21:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05ELIO3SLUM",
+      "polymarketSlug": null,
+      "confidence": 1,
+      "reason": "no confident match; closest cbb-txamc-sfaus-2026-12-05: game starts 2026-12-06T01:00:00.000Z, World ticker date is 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05JBULPPAN2",
+      "polymarketSlug": null,
+      "confidence": 1,
+      "reason": "no confident match; closest cbb-jarvch-pvam-2026-12-05: game starts 2026-12-04T21:00:00.000Z, World ticker date is 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05NAGGMHAW",
+      "polymarketSlug": "cbb-ncat-mdes-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-05T19:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC07TISLNPRI",
+      "polymarketSlug": null,
+      "confidence": 1,
+      "reason": "no confident match; closest cbb-tamu-no-2026-12-07: game starts 2026-12-08T00:30:00.000Z, World ticker date is 2026-12-07"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC08BBRU2WEAG",
+      "polymarketSlug": "cbb-bob-winth-2026-12-08",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-08T23:30:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC08DPIOKROO",
+      "polymarketSlug": "cbb-den-umkc-2026-12-08",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-08T23:30:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC08SKANSSEA",
+      "polymarketSlug": "cbb-suny-stbr-2026-12-08",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-08T23:30:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC08WSEASSTO",
+      "polymarketSlug": "cbb-wag-stjohn-2026-12-08",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-08T23:30:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC08SBEEWLEA",
+      "polymarketSlug": null,
+      "confidence": 1,
+      "reason": "no confident match; closest cbb-stamb-will-2026-12-08: game starts 2026-12-09T00:00:00.000Z, World ticker date is 2026-12-08"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC08AHOROSOO",
+      "polymarketSlug": "cbb-alast-okl-2026-12-07",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-08T02:00:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC08WEAG2MBOB",
+      "polymarketSlug": "cbb-wcbap-monst-2026-12-07",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-08T02:00:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC08WTRIMREB",
+      "polymarketSlug": "cbb-wm-miss-2026-12-07",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-08T01:00:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC08FEAGLLIO",
+      "polymarketSlug": "cbb-flgc-loymry-2026-12-07",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-08T00:30:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC08ICARMCOW",
+      "polymarketSlug": "cbb-incar-mcnst-2026-12-07",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-08T00:30:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC08FKNIFRAM",
+      "polymarketSlug": "cbb-fairdk-fordm-2026-12-07",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-08T00:00:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC08HHUSSLIO",
+      "polymarketSlug": "cbb-houbap-selou-2026-12-07",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-08T00:00:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC08MLAKCEAG",
+      "polymarketSlug": "cbb-mrcy-coppst-2026-12-07",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-08T00:00:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC08NEAG2VRAM",
+      "polymarketSlug": "cbb-ncc-vcu-2026-12-07",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-08T00:00:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC08NHIGSPIR",
+      "polymarketSlug": "cbb-njit-seton-2026-12-07",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-08T00:00:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC08WOWLCBUC",
+      "polymarketSlug": "cbb-warwil-chsou-2026-12-07",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-08T00:00:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC07CCRU2VKEY",
+      "polymarketSlug": "cbb-chris-vamil-2026-12-07",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-07T23:00:00.000Z on ticker date 2026-12-07"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC07YCARAKNI",
+      "polymarketSlug": null,
+      "confidence": 0.6,
+      "reason": "no confident match; closest cbb-yorkny-army-2026-12-07: teams do not match (Army / York College Cardinals vs York College (NY) Cardinals / Army Black Knights, 0.60)"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC07SKNIWCAT",
+      "polymarketSlug": "cbb-svk-wcar-2026-12-07",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-07T16:00:00.000Z on ticker date 2026-12-07"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC07NWOLTVOL",
+      "polymarketSlug": "cbb-ncst-tenn-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-07T00:00:00.000Z on ticker date 2026-12-07"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC07THURMBEA3",
+      "polymarketSlug": "cbb-tulsa-msrst-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-07T00:00:00.000Z on ticker date 2026-12-07"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06LEAGWWOL2",
+      "polymarketSlug": "cbb-lure-uwg-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T23:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06MCOUNCHA",
+      "polymarketSlug": "cbb-mevers-nhvn-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T22:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06ECOLATIG",
+      "polymarketSlug": "cbb-ekent-aubrn-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T21:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06LBULJGAM",
+      "polymarketSlug": "cbb-loutch-jaxst-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T21:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06LLANJDUK",
+      "polymarketSlug": "cbb-longwd-jmad-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T21:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06MDEVNGRE",
+      "polymarketSlug": "cbb-msvlst-ntx-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T21:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06MRACGJAC",
+      "polymarketSlug": "cbb-murst-gtech-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T21:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06NBISWCOU",
+      "polymarketSlug": "cbb-ndkst-washst-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T21:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06CDEVBBEA3",
+      "polymarketSlug": "cbb-cencon-brown-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T20:30:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06BBULNHEE",
+      "polymarketSlug": "cbb-butl-ncar-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T20:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06CWAVUFLA",
+      "polymarketSlug": "cbb-clm-illchi-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T20:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06LTROAWOL",
+      "polymarketSlug": "cbb-arlr-arkst-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T20:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06AEAG3UBUL",
+      "polymarketSlug": "cbb-alce-ncashe-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T19:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06LCAJTWAV",
+      "polymarketSlug": "cbb-loulaf-tulane-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T19:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06MBUCDGRE",
+      "polymarketSlug": null,
+      "confidence": 0.16,
+      "reason": "no confident match; closest cbb-mmm-dart-2026-12-06: teams do not match (Dartmouth / Massachusetts Maritime Buccaneers vs Maine Maritime Mariners / Dartmouth Big Green, 0.16)"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06NBIS2EPHO",
+      "polymarketSlug": "cbb-ncwesl-elon-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T19:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06NLIOCERS",
+      "polymarketSlug": "cbb-nal-charlt-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T19:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06NMIDAFAL",
+      "polymarketSlug": "cbb-navy-airf-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T19:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06SPIOSPEA",
+      "polymarketSlug": "cbb-sacred-stpete-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T19:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06SREDSBIL",
+      "polymarketSlug": "cbb-semst-stlou-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T19:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06WPACHPAN",
+      "polymarketSlug": "cbb-peace-hpnt-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T19:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06FSTAMWAR",
+      "polymarketSlug": "cbb-fair-merri-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T18:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06LDOLCTIG",
+      "polymarketSlug": "cbb-lemyn-clmsn-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T18:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06MMOUCGRI",
+      "polymarketSlug": "cbb-mstm-cans-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T18:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06SEAG5ISYC",
+      "polymarketSlug": "cbb-usi-indst-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T18:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06WDEAMMIN",
+      "polymarketSlug": "cbb-umass-wake-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T18:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06MTEROBUC",
+      "polymarketSlug": "cbb-mary-ohiost-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T17:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06TSKYSGAM",
+      "polymarketSlug": "cbb-tmrt-sc-2026-12-06",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T17:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06CRAMCBUF",
+      "polymarketSlug": "cbb-colst-col-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T03:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06UTRIUANT",
+      "polymarketSlug": "cbb-ucsd-ucirv-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T03:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06CMUSUGAU",
+      "polymarketSlug": "cbb-calpol-uscb-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T02:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06IBENUTRA",
+      "polymarketSlug": "cbb-idhst-dxst-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T02:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06SRED2SSPA",
+      "polymarketSlug": "cbb-sea-sjst-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T02:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06HPIRHBIS",
+      "polymarketSlug": "cbb-howrd-hamp-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T01:30:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06SEAGOBEA",
+      "polymarketSlug": "cbb-soumis-oregst-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T01:30:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06WWILSTHU",
+      "polymarketSlug": "cbb-webst-sutah-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T01:30:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06FEAGPWAV",
+      "polymarketSlug": "cbb-flgc-pepp-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T01:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06MBOBNLUM",
+      "polymarketSlug": "cbb-monst-narz-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T01:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06MRAIBBRU",
+      "polymarketSlug": "cbb-mtnst-belm-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T01:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06PBOIICYC",
+      "polymarketSlug": "cbb-pur-iowast-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T01:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06SBROGANT",
+      "polymarketSlug": "cbb-sanclr-gcan-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T01:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06BBROWSHO",
+      "polymarketSlug": "cbb-boise-wichst-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T00:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06BWILMHER",
+      "polymarketSlug": "cbb-bcook-marsh-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T00:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06LBEACTIT",
+      "polymarketSlug": "cbb-lbst-csufl-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T00:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06MHAW4BEAG",
+      "polymarketSlug": "cbb-maslow-boscol-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T00:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06NDEMLCAR2",
+      "polymarketSlug": "cbb-nwst-lamar-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T00:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06SCOYSDON",
+      "polymarketSlug": "cbb-sdak-sf-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T00:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC06SJACAWIL2",
+      "polymarketSlug": "cbb-sdkst-abchr-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-06T00:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05MGRIUAGG",
+      "polymarketSlug": "cbb-mont-utahst-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-05T23:30:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05KOWLAGOV",
+      "polymarketSlug": "cbb-kenest-ausp-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-05T22:30:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNCAAMBB-26DEC05TBOBHCOU",
+      "polymarketSlug": "cbb-txst-hou-2026-12-05",
+      "confidence": 1,
+      "reason": "league cbb, teams 1.00, game start 2026-12-05T22:30:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC04COLDET",
+      "polymarketSlug": "nhl-col-det-2026-12-03",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-04T00:00:00.000Z on ticker date 2026-12-04"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC04FLATOR",
+      "polymarketSlug": "nhl-fla-tor-2026-12-03",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-04T00:00:00.000Z on ticker date 2026-12-04"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC04CBJCAR",
+      "polymarketSlug": "nhl-cbj-car-2026-12-03",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-04T00:00:00.000Z on ticker date 2026-12-04"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC10SJLA",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "no confident match; closest nhl-fla-tor-2026-12-03: teams do not match (LA Kings / SJ Sharks vs Panthers / Maple Leafs, 0.00)"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC10TORDAL",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "no confident match; closest nhl-fla-tor-2026-12-03: teams do not match (DAL Stars / TOR Maple Leafs vs Panthers / Maple Leafs, 0.00)"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC10DETNJ",
+      "polymarketSlug": null,
+      "confidence": 0,
+      "reason": "no confident match; closest nhl-fla-tor-2026-12-03: teams do not match (DET Red Wings / NJ Devils vs Panthers / Maple Leafs, 0.00)"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC09SEASJ",
+      "polymarketSlug": "nhl-sea-sj-2026-12-08",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-09T03:00:00.000Z on ticker date 2026-12-09"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC09COLSTL",
+      "polymarketSlug": "nhl-col-stl-2026-12-08",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-09T01:00:00.000Z on ticker date 2026-12-09"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC09EDMMIN",
+      "polymarketSlug": "nhl-edm-min-2026-12-08",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-09T01:00:00.000Z on ticker date 2026-12-09"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC09NASCGY",
+      "polymarketSlug": "nhl-nsh-cal-2026-12-08",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-09T01:00:00.000Z on ticker date 2026-12-09"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC09CHIPIT",
+      "polymarketSlug": "nhl-chi-pit-2026-12-08",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-09T00:30:00.000Z on ticker date 2026-12-09"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC09ANAOTT",
+      "polymarketSlug": "nhl-ana-ott-2026-12-08",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-09T00:00:00.000Z on ticker date 2026-12-09"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC09BOSFLA",
+      "polymarketSlug": "nhl-bos-fla-2026-12-08",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-09T00:00:00.000Z on ticker date 2026-12-09"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC09NYRCAR",
+      "polymarketSlug": "nhl-nyr-car-2026-12-08",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-09T00:00:00.000Z on ticker date 2026-12-09"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC09PHIWPG",
+      "polymarketSlug": "nhl-phi-wpg-2026-12-08",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-09T00:00:00.000Z on ticker date 2026-12-09"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC09VEGMON",
+      "polymarketSlug": "nhl-las-mon-2026-12-08",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-09T00:00:00.000Z on ticker date 2026-12-09"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC08WASVAN",
+      "polymarketSlug": "nhl-wsh-van-2026-12-07",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-08T02:00:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC08CBJTB",
+      "polymarketSlug": "nhl-cbj-tb-2026-12-07",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-08T00:00:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC08NJNYR",
+      "polymarketSlug": "nhl-nj-nyr-2026-12-07",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-08T00:00:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC07COLNYI",
+      "polymarketSlug": "nhl-col-nyi-2026-12-07",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-07T18:00:00.000Z on ticker date 2026-12-07"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC07BUFSEA",
+      "polymarketSlug": "nhl-buf-sea-2026-12-06",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-07T01:00:00.000Z on ticker date 2026-12-07"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC07WPGANA",
+      "polymarketSlug": "nhl-wpg-ana-2026-12-06",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-07T01:00:00.000Z on ticker date 2026-12-07"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC07EDMCHI",
+      "polymarketSlug": "nhl-edm-chi-2026-12-06",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-07T00:00:00.000Z on ticker date 2026-12-07"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC07OTTMON",
+      "polymarketSlug": "nhl-ott-mon-2026-12-06",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-07T00:00:00.000Z on ticker date 2026-12-07"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC06NASSTL",
+      "polymarketSlug": "nhl-nsh-stl-2026-12-06",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-06T22:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC06SJPIT",
+      "polymarketSlug": "nhl-sj-pit-2026-12-06",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-06T20:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC06DALVAN",
+      "polymarketSlug": "nhl-dal-van-2026-12-05",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-06T03:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC06UTALA",
+      "polymarketSlug": "nhl-utah-lak-2026-12-05",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-06T03:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC06PHIMIN",
+      "polymarketSlug": "nhl-phi-min-2026-12-05",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-06T01:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC06COLNYR",
+      "polymarketSlug": "nhl-col-nyr-2026-12-05",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-06T00:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC06TBOTT",
+      "polymarketSlug": "nhl-tb-ott-2026-12-05",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-06T00:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC06TORCAR",
+      "polymarketSlug": "nhl-tor-car-2026-12-05",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-06T00:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC06WPGVEG",
+      "polymarketSlug": "nhl-wpg-las-2026-12-05",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-06T00:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC05WASCGY",
+      "polymarketSlug": "nhl-wsh-cal-2026-12-05",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-05T20:30:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC05NJPIT",
+      "polymarketSlug": "nhl-nj-pit-2026-12-05",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-05T20:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC05CBJNAS",
+      "polymarketSlug": "nhl-cbj-nsh-2026-12-05",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-05T19:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC05DETBOS",
+      "polymarketSlug": "nhl-det-bos-2026-12-05",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-05T18:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC05FLAMON",
+      "polymarketSlug": "nhl-fla-mon-2026-12-05",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-05T18:00:00.000Z on ticker date 2026-12-05"
+    },
+    {
+      "eventTicker": "WXNHL-26DEC04UTAVEG",
+      "polymarketSlug": "nhl-utah-las-2026-12-03",
+      "confidence": 1,
+      "reason": "league nhl, teams 1.00, game start 2026-12-04T03:00:00.000Z on ticker date 2026-12-04"
+    },
+    {
+      "eventTicker": "WXLIG-26OCT101200ABILRVAL",
+      "polymarketSlug": null,
+      "confidence": 1,
+      "reason": "no confident match; closest lal-ray-bil-2026-10-10: game starts 2026-12-09T19:00:00.000Z, World ticker date is 2026-10-10"
+    },
+    {
+      "eventTicker": "WXUCL-26DEC082000SPRABMUN",
+      "polymarketSlug": "ucl-bay-slp-2026-12-08",
+      "confidence": 1,
+      "reason": "league ucl, teams 1.00, game start 2026-12-08T20:00:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXUCL-26DEC092000FPORLIVE",
+      "polymarketSlug": "ucl-liv-por-2026-12-09",
+      "confidence": 1,
+      "reason": "league ucl, teams 1.00, game start 2026-12-09T20:00:00.000Z on ticker date 2026-12-09"
+    },
+    {
+      "eventTicker": "WXUCL-26DEC082000MCITBARC",
+      "polymarketSlug": "ucl-fcb-mnc-2026-12-08",
+      "confidence": 1,
+      "reason": "league ucl, teams 1.00, game start 2026-12-08T20:00:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXNBA-26DEC07LACMIN",
+      "polymarketSlug": "nba-lac-min-2026-12-06",
+      "confidence": 1,
+      "reason": "league nba, teams 1.00, game start 2026-12-07T00:00:00.000Z on ticker date 2026-12-07"
+    },
+    {
+      "eventTicker": "WXNBA-26DEC10HOULAC",
+      "polymarketSlug": null,
+      "confidence": 1,
+      "reason": "no confident match; closest nba-hou-lac-2026-12-10: game starts 2026-12-11T03:30:00.000Z, World ticker date is 2026-12-10"
+    },
+    {
+      "eventTicker": "WXUCL-26DEC092000AMADPEIN",
+      "polymarketSlug": "ucl-psv-atm-2026-12-09",
+      "confidence": 1,
+      "reason": "league ucl, teams 1.00, game start 2026-12-09T20:00:00.000Z on ticker date 2026-12-09"
+    },
+    {
+      "eventTicker": "WXUCL-26DEC092000BODOLENS",
+      "polymarketSlug": "ucl-rcl-bog-2026-12-09",
+      "confidence": 1,
+      "reason": "league ucl, teams 1.00, game start 2026-12-09T20:00:00.000Z on ticker date 2026-12-09"
+    },
+    {
+      "eventTicker": "WXUCL-26DEC092000FENELASK",
+      "polymarketSlug": "ucl-lin2-fen-2026-12-09",
+      "confidence": 1,
+      "reason": "league ucl, teams 1.00, game start 2026-12-09T20:00:00.000Z on ticker date 2026-12-09"
+    },
+    {
+      "eventTicker": "WXUCL-26DEC092000INTEBDOR",
+      "polymarketSlug": "ucl-bvb-int-2026-12-09",
+      "confidence": 1,
+      "reason": "league ucl, teams 1.00, game start 2026-12-09T20:00:00.000Z on ticker date 2026-12-09"
+    },
+    {
+      "eventTicker": "WXUCL-26DEC092000RMADARSE",
+      "polymarketSlug": "ucl-ars-rma-2026-12-09",
+      "confidence": 1,
+      "reason": "league ucl, teams 1.00, game start 2026-12-09T20:00:00.000Z on ticker date 2026-12-09"
+    },
+    {
+      "eventTicker": "WXUCL-26DEC091745COMORBET",
+      "polymarketSlug": "ucl-bet-com-2026-12-09",
+      "confidence": 1,
+      "reason": "league ucl, teams 1.00, game start 2026-12-09T17:45:00.000Z on ticker date 2026-12-09"
+    },
+    {
+      "eventTicker": "WXUCL-26DEC091745SDONSBRA",
+      "polymarketSlug": "ucl-sba-shd-2026-12-09",
+      "confidence": 1,
+      "reason": "league ucl, teams 1.00, game start 2026-12-09T17:45:00.000Z on ticker date 2026-12-09"
+    },
+    {
+      "eventTicker": "WXUCL-26DEC082000CBRUSNAP",
+      "polymarketSlug": "ucl-nap-bru-2026-12-08",
+      "confidence": 1,
+      "reason": "league ucl, teams 1.00, game start 2026-12-08T20:00:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXUCL-26DEC082000GALAAATH",
+      "polymarketSlug": null,
+      "confidence": 0.4,
+      "reason": "no confident match; closest ucl-aek1-gal-2026-12-08: teams do not match (AEK Athens / Galatasaray vs AEK / Galatasaray SK, 0.40)"
+    },
+    {
+      "eventTicker": "WXUCL-26DEC082000PSAIAVIL",
+      "polymarketSlug": "ucl-ast-psg-2026-12-08",
+      "confidence": 1,
+      "reason": "league ucl, teams 1.00, game start 2026-12-08T20:00:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXUCL-26DEC082000RLEIMUNI",
+      "polymarketSlug": "ucl-mnu-rbl-2026-12-08",
+      "confidence": 1,
+      "reason": "league ucl, teams 1.00, game start 2026-12-08T20:00:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXUCL-26DEC082000SPCPROMA",
+      "polymarketSlug": "ucl-rom-spo-2026-12-08",
+      "confidence": 1,
+      "reason": "league ucl, teams 1.00, game start 2026-12-08T20:00:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXUCL-26DEC081745FEYEVIKI",
+      "polymarketSlug": "ucl-vf-fey-2026-12-08",
+      "confidence": 1,
+      "reason": "league ucl, teams 1.00, game start 2026-12-08T17:45:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXUCL-26DEC081745SAFKVILL",
+      "polymarketSlug": "ucl-vil-sf-2026-12-08",
+      "confidence": 1,
+      "reason": "league ucl, teams 1.00, game start 2026-12-08T17:45:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXNBA-26DEC08BKNCHI",
+      "polymarketSlug": "nba-bkn-chi-2026-12-07",
+      "confidence": 1,
+      "reason": "league nba, teams 1.00, game start 2026-12-08T01:00:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXNBA-26DEC08GSNO",
+      "polymarketSlug": "nba-gsw-nop-2026-12-07",
+      "confidence": 1,
+      "reason": "league nba, teams 1.00, game start 2026-12-08T01:00:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXNBA-26DEC08CHATOR",
+      "polymarketSlug": "nba-cha-tor-2026-12-07",
+      "confidence": 1,
+      "reason": "league nba, teams 1.00, game start 2026-12-08T00:30:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXNBA-26DEC08MIAIND",
+      "polymarketSlug": "nba-mia-ind-2026-12-07",
+      "confidence": 1,
+      "reason": "league nba, teams 1.00, game start 2026-12-08T00:00:00.000Z on ticker date 2026-12-08"
+    },
+    {
+      "eventTicker": "WXNBA-26DEC07SACDEN",
+      "polymarketSlug": "nba-sac-den-2026-12-06",
+      "confidence": 1,
+      "reason": "league nba, teams 1.00, game start 2026-12-07T02:00:00.000Z on ticker date 2026-12-07"
+    },
+    {
+      "eventTicker": "WXNBA-26DEC07LALOKC",
+      "polymarketSlug": "nba-lal-okc-2026-12-06",
+      "confidence": 1,
+      "reason": "league nba, teams 1.00, game start 2026-12-07T00:00:00.000Z on ticker date 2026-12-07"
+    },
+    {
+      "eventTicker": "WXMLS-26DEC062330SJQUVANW",
+      "polymarketSlug": "mls-vwh-sje-2026-12-06",
+      "confidence": 1,
+      "reason": "league mls, teams 1.00, game start 2026-12-06T23:30:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNBA-26DEC06ORLCLE",
+      "polymarketSlug": "nba-orl-cle-2026-12-06",
+      "confidence": 1,
+      "reason": "league nba, teams 1.00, game start 2026-12-06T23:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNBA-26DEC06WASNY",
+      "polymarketSlug": "nba-was-nyk-2026-12-06",
+      "confidence": 1,
+      "reason": "league nba, teams 1.00, game start 2026-12-06T23:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNBA-26DEC06MILUTA",
+      "polymarketSlug": "nba-mil-uta-2026-12-06",
+      "confidence": 1,
+      "reason": "league nba, teams 1.00, game start 2026-12-06T22:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXEPL-26DEC061630ARSETHOT",
+      "polymarketSlug": "epl-tot-ars-2026-12-06",
+      "confidence": 1,
+      "reason": "league epl, teams 1.00, game start 2026-12-06T16:30:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXLIG-26DEC062000RBETAMAD",
+      "polymarketSlug": "lal-mad-bet-2026-12-06",
+      "confidence": 1,
+      "reason": "league lal, teams 1.00, game start 2026-12-06T20:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXLIG-26DEC061515RMADABIL",
+      "polymarketSlug": "lal-bil-rea-2026-12-06",
+      "confidence": 1,
+      "reason": "league lal, teams 1.00, game start 2026-12-06T15:15:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXBUNDESLIGA-26DEC061430BDORSCHA",
+      "polymarketSlug": "bun-s04-dor-2026-12-06",
+      "confidence": 1,
+      "reason": "league bun, teams 1.00, game start 2026-12-06T14:30:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXMLS-26DEC062030SLSCFCDL",
+      "polymarketSlug": "mls-dal-stl-2026-12-06",
+      "confidence": 1,
+      "reason": "league mls, teams 1.00, game start 2026-12-06T20:30:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNBA-26DEC06PHOHOU",
+      "polymarketSlug": "nba-phx-hou-2026-12-06",
+      "confidence": 1,
+      "reason": "league nba, teams 1.00, game start 2026-12-06T20:30:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXEPL-26DEC061400SUNDNUNI",
+      "polymarketSlug": "epl-new-sun-2026-12-06",
+      "confidence": 1,
+      "reason": "league epl, teams 1.00, game start 2026-12-06T14:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNBA-26DEC06MEMPOR",
+      "polymarketSlug": "nba-mem-por-2026-12-05",
+      "confidence": 1,
+      "reason": "league nba, teams 1.00, game start 2026-12-06T03:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNCAAFB-26DEC06NGRETROA",
+      "polymarketSlug": "cfb-ntx-utsa-2026-12-05",
+      "confidence": 1,
+      "reason": "league cfb, teams 1.00, game start 2026-12-06T01:00:00.000Z on ticker date 2026-12-06"
+    },
+    {
+      "eventTicker": "WXNBA-26DEC06BOSDET",
+      "polymarketSlug": "nba-bos-det-2026-12-05",
+      "confidence": 1,
+      "reason": "league nba, teams 1.00, game start 2026-12-06T00:30:00.000Z on ticker date 2026-12-06"
+    }
+  ]
+}

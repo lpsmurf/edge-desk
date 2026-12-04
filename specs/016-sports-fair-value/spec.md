@@ -28,8 +28,22 @@ P3 only because it needs an outside odds key.
 
 ## Requirements *(mandatory)*
 - **FR-001**: Reference prices come first from **Polymarket and Kalshi public market data** (free, no key, read-only): the matching market's mid, de-vigged across its outcomes, with spread shown. The Odds API free tier (key server-side, after a written data-retention check, Gate VI) is an optional second source if time allows. Pinnacle has had no public API since 2025-07-23. Decided with the user 2026-12-03. Terms of both public APIs are checked and linked before use.
+  - *Note 2026-12-04*: **Kalshi is dropped.** Its Developer Agreement limits API use to the member's own Kalshi
+    trading and bars caching or sharing data. The reference is **Polymarket only**. Polymarket's terms
+    (https://polymarket.com/tos) cover API "Data": read live at runtime only, at a modest rate, generic
+    User-Agent `edge-desk`, no committed Polymarket price dumps. Committed: World data, match labels (no
+    prices), team names/abbreviations, and a hand-made synthetic Polymarket-shaped fixture for unit tests.
+    Docs: https://docs.polymarket.com/market-data/discover-markets.md,
+    https://docs.polymarket.com/market-data/prices-order-books.md. See `packages/venue-polymarket/README.md`.
 - **FR-002**: Matching (teams, kickoff, league) with a confidence score; only above threshold is priced.
 - **FR-003**: De-vig with the existing proportional method; method named in the output.
+
+- **FR-004** (implementation 2026-12-04): match = same league, both teams (order-insensitive, alias table from
+  World titles + Polymarket /teams), Polymarket `gameStartTime` UTC date equal to the World ticker date, game
+  start before World's close, open moneyline only (soccer: the three result markets); one candidate above
+  confidence 0.85, else "no reference price". In play from the earlier of Polymarket's start and a soccer
+  ticker kickoff. Polymarket mid per outcome from the live CLOB book (spread > 0.10 or one-sided → no
+  reference), quotes older than 60 s stale. Sports evaluations are display only: no World ticket.
 
 ## Success Criteria *(mandatory)*
 - **SC-001**: Matching precision ≥ 95% on a recorded set of 50 World sports markets (no wrong-match pricing).

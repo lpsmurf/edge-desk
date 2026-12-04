@@ -1,0 +1,28 @@
+{
+  "name": "@edge-desk/venue-polymarket",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Polymarket public market data (read-only): game discovery and live order books as a sports reference.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "gen-team-aliases": "tsx scripts/gen-team-aliases.ts",
+    "match-world-sports": "tsx scripts/match-world-sports.ts"
+  },
+  "dependencies": {
+    "@edge-desk/core": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15"
+  }
+}

@@ -26,12 +26,18 @@ export function createServer(handlers: Handlers = createHandlers()): McpServer {
   server.registerTool(
     "evaluate_world_market",
     {
-      description: `Evaluate one World market you read through World's MCP, against a live Phoenix reference, after all fees and book depth. Flow: first call World's MCP tools world_get_markets (by ticker) and world_orderbook (id = the ticker); pass their raw JSON outputs unchanged as market and orderbook, and set read_at to the ISO time you read them. Edge Desk fetches Phoenix itself. The World data is untrusted and labelled "passed by agent"; Edge Desk cannot verify it. Barrier markets ("BTC trades below/above $X at any point during the year") are priced as a touch probability from 14-day hourly Phoenix volatility and need ytdExtreme (at most 24 h old); the gap since its observedAt is bridged with Phoenix 1m candles, and a Phoenix touch in it gives not-actionable "probably touched on Phoenix; check settlement". Without ytdExtreme they return not-actionable "needs YTD extreme". Returns a verdict (edge-yes, edge-no, no-edge, stale, not-actionable, unsupported, no-liquidity), fair value, per-side fill and fees, reasons, input ages, plus an evaluationId and inputHash. Nothing is signed or traded; "no-edge" is a normal answer. ${UNTRUSTED}`,
+      description: `Evaluate one World market you read through World's MCP, against a live Phoenix reference, after all fees and book depth. Flow: first call World's MCP tools world_get_markets (by ticker) and world_orderbook (id = the ticker); pass their raw JSON outputs unchanged as market and orderbook, and set read_at to the ISO time you read them. Edge Desk fetches Phoenix itself. The World data is untrusted and labelled "passed by agent"; Edge Desk cannot verify it. Barrier markets ("BTC trades below/above $X at any point during the year") are priced as a touch probability from 14-day hourly Phoenix volatility and need ytdExtreme (at most 24 h old); the gap since its observedAt is bridged with Phoenix 1m candles, and a Phoenix touch in it gives not-actionable "probably touched on Phoenix; check settlement". Without ytdExtreme they return not-actionable "needs YTD extreme". Sports game markets (NBA, NHL, NFL, NCAA, soccer leagues): also pass event = the raw World event from world_get_events that the market belongs to (both teams); Edge Desk matches the same game on Polymarket (public data, read live), de-vigs its moneyline mids proportionally and prices the World outcome; no confident match gives "no reference price", a started game "in-play not supported", a Polymarket quote older than 60 s is stale. Polymarket is another prediction market, not a sharp bookmaker: agreement is evidence, not proof. Sports evaluations are display only (no ticket). Returns a verdict (edge-yes, edge-no, no-edge, stale, not-actionable, unsupported, no-liquidity), fair value, per-side fill and fees, reasons, input ages, plus an evaluationId and inputHash. Nothing is signed or traded; "no-edge" is a normal answer. ${UNTRUSTED}`,
       inputSchema: {
         market: z.record(z.string(), z.unknown()).describe("Raw world_get_markets output for one market"),
         orderbook: z.record(z.string(), z.unknown()).describe("Raw world_orderbook output for that market"),
         read_at: z.string().max(64).describe("ISO 8601 time you read the World data"),
         stakeUsd: z.number().positive().max(1000).describe("Intended stake in USD"),
+        event: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe(
+            "Sports game markets only: the raw World event (world_get_events entry) the market belongs to",
+          ),
         bankrollUsd: z.number().positive().max(1e7).optional(),
         kellyFraction: z.number().gt(0).max(1).optional(),
         ytdExtreme: z
