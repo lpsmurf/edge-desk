@@ -1,4 +1,13 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,6 +42,7 @@ const world = (readAtMs = NOW_MS - 1000) => ({
   read_at: new Date(readAtMs).toISOString(),
 });
 const FEE_ENV = { EDGE_WORLD_PROTOCOL_FEE_PER_CONTRACT: "0.01" };
+const FILL = { filledContracts: 1, avgPrice: 0.58 };
 
 let dir: string;
 beforeEach(() => {
@@ -459,6 +469,38 @@ describe("recordWorldFill", () => {
     m.clock.now = m.p.ticket.expiresAtMs + WORLD_TICKET_RETAIN_AFTER_EXPIRY_MS + 1;
     expect((await m.h.recordWorldFill({ ...base, payboxRequestId: "r" })).status).toBe("refused");
   });
+
+  it("a ledger read error names the file and errno code, never the absolute path", async () => {
+    const m = await prepared();
+    if (m.p.status !== "prepared") throw new Error("unreachable");
+    mkdirSync(join(dir, "ledger.jsonl")); // reading a directory fails with EISDIR
+    const r = await m.h.recordWorldFill({ ticketId: m.p.ticket.id, payboxRequestId: "req_1", ...FILL });
+    expect(r.status).toBe("refused");
+    const reason = r.status === "refused" ? r.reason : "";
+    expect(reason).toBe("cannot read the ledger ledger.jsonl to check for duplicates (EISDIR)");
+    expect(reason).not.toContain(dir);
+  });
+
+  it.skipIf(process.getuid?.() === 0)(
+    "a ledger write error names the file and errno code, never the absolute path",
+    async () => {
+      const m = await prepared();
+      if (m.p.status !== "prepared") throw new Error("unreachable");
+      chmodSync(dir, 0o555); // the ledger is absent (reads as empty) but its lock file cannot be created
+      try {
+        const err = await m.h
+          .recordWorldFill({ ticketId: m.p.ticket.id, payboxRequestId: "req_1", ...FILL })
+          .then(
+            () => null,
+            (e: unknown) => e as Error,
+          );
+        expect(err?.message).toBe("cannot write the ledger ledger.jsonl (EACCES)");
+        expect(err?.message).not.toContain(dir);
+      } finally {
+        chmodSync(dir, 0o755);
+      }
+    },
+  );
 });
 
 describe("world order tools", () => {

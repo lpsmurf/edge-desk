@@ -83,3 +83,19 @@ describe("handoff", () => {
     expect(hasHandoffParams(new URLSearchParams("side=long"))).toBe(true);
   });
 });
+
+describe("handoff size parsing is linear", () => {
+  it("rejects a 100k-char size fast", () => {
+    for (const size of ["1".repeat(100_000), `${"1".repeat(100_000)}x`, `${"0".repeat(100_000)}.`]) {
+      const t = performance.now();
+      const r = parse(`symbol=SOL&side=long&size=${size}&slippage=30`);
+      expect(performance.now() - t).toBeLessThan(50);
+      expect(r.ok).toBe(false);
+    }
+  });
+  it("still accepts normal decimals", () => {
+    for (const size of ["1", "0.5", ".5", "2.", "1e2"]) {
+      expect(parse(`symbol=SOL&side=long&size=${size}&slippage=30`).ok).toBe(true);
+    }
+  });
+});

@@ -56,7 +56,10 @@ export interface WorldOrderTicket {
   title: string;
   side: "yes" | "no";
   mint: string;
-  /** Integer string, atomic USDC (1e-6), rounded down from the stake. */
+  /**
+   * Integer string, atomic USDC (1e-6), rounded up from the stake by less than one atomic unit so
+   * it covers every evaluated contract; the cap is checked on this rounded value.
+   */
   sizeAtomicUsdc: string;
   /** avgPrice × (1 + slippageBps / 1e4), capped at 1. */
   maxAvgPrice: number;

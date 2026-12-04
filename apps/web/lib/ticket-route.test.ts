@@ -36,6 +36,7 @@ const summary = (over: Partial<MarketOrderSummary> = {}): MarketOrderSummary => 
   baseLots: "1",
   markPriceUsd: 70,
   markFetchedAt: new Date(T).toISOString(),
+  oraclePriceUsd: 70.05,
   worstPriceUsd: 69.65,
   priceInTicks: "6965",
   tickSize: SOL.tickSize,
@@ -161,12 +162,72 @@ describe("POST /api/ticket/phoenix handler", () => {
     expect(d.simulate).not.toHaveBeenCalled();
   });
 
+  it("refuses a short above the price-independent size cap before building (audit A-1)", async () => {
+    // Real SOL ~$70; a fake mark of $0.07 would make 600 SOL look like $42.
+    const d = deps({
+      build: vi.fn(async () => ({
+        order: {
+          txBase64: "AQAB",
+          summary: summary({
+            baseUnits: 600,
+            markPriceUsd: 0.07,
+            worstPriceUsd: 0.0696,
+            oraclePriceUsd: 0.07,
+          }),
+        },
+        margin,
+      })),
+    });
+    const r = await handleTicketRequest(body({ baseUnits: "600" }), d);
+    expect(r).toMatchObject({
+      status: 422,
+      body: { code: "over-limit", message: expect.stringMatching(/5 SOL cap/) },
+    });
+    expect(d.build).not.toHaveBeenCalled();
+    expect(JSON.stringify(r.body)).not.toContain("AQAB");
+  });
+
+  it("refuses a built order whose mark is 5 % off the oracle (audit A-1)", async () => {
+    const d = deps({
+      build: vi.fn(async () => ({
+        order: { txBase64: "AQAB", summary: summary({ oraclePriceUsd: 73.7 }) },
+        margin,
+      })),
+    });
+    const r = await handleTicketRequest(body(), d);
+    expect(r).toMatchObject({
+      status: 422,
+      body: { code: "price-check", message: expect.stringMatching(/differs from oracle/) },
+    });
+    expect(JSON.stringify(r.body)).not.toContain("AQAB");
+    expect(d.simulate).not.toHaveBeenCalled();
+  });
+
+  it("refuses a built order with no oracle price (audit A-1)", async () => {
+    const d = deps({
+      build: vi.fn(async () => ({
+        order: { txBase64: "AQAB", summary: summary({ oraclePriceUsd: undefined as unknown as number }) },
+        margin,
+      })),
+    });
+    expect(await handleTicketRequest(body(), d)).toMatchObject({
+      status: 422,
+      body: { code: "price-check" },
+    });
+  });
+
   it("uses the worst price for the notional limit on a long", async () => {
     const d = deps({
       build: vi.fn(async () => ({
         order: {
           txBase64: "AQAB",
-          summary: summary({ side: "long", baseUnits: 1, markPriceUsd: 99.9, worstPriceUsd: 100.4 }),
+          summary: summary({
+            side: "long",
+            baseUnits: 1,
+            markPriceUsd: 99.9,
+            oraclePriceUsd: 99.9,
+            worstPriceUsd: 100.4,
+          }),
         },
         margin,
       })),

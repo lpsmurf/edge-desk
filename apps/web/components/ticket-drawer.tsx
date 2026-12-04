@@ -33,7 +33,14 @@ import {
   resolveWithStatus,
   verifyLastValidBlockHeight,
 } from "@/lib/pending-orders";
-import { fetchTxStatus, quoteFromResponse, requestTicket, solscanTx } from "@/lib/ticket-client";
+import {
+  checkResponseQuote,
+  clientLimits,
+  fetchTxStatus,
+  quoteFromResponse,
+  requestTicket,
+  solscanTx,
+} from "@/lib/ticket-client";
 import type { TicketRouteError, TicketRouteOk } from "@/lib/ticket-route";
 import { deriveTraderAccount } from "@/lib/trader-pda";
 import {
@@ -257,15 +264,23 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
         fail(from, r.error);
         return;
       }
-      // Hold the ticket to the limits the server enforced, not the browser's defaults.
+      // Re-check the response in the browser (size cap, oracle, notional) before holding it.
+      const refused = checkResponseQuote(r.data);
+      if (refused) {
+        fail(from, refused);
+        return;
+      }
+      // Hold the ticket to the server's limits where stricter, never looser than the client policy.
+      // Non-null: checkResponseQuote already refused malformed limits.
+      const limits = clientLimits(r.data.limits) as TicketLimits;
       let base = from;
-      if (!sameLimits(from.limits, r.data.limits)) {
+      if (!sameLimits(from.limits, limits)) {
         base = createTicket({
           id: from.id,
           origin: from.origin,
           dataMode: from.dataMode,
           request: from.request,
-          limits: r.data.limits,
+          limits,
           nowMs: receivedAt,
         });
       }

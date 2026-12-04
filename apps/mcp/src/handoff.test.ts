@@ -24,6 +24,11 @@ describe("openOrderInWallet", () => {
     expect(edgeDeskUrl({})).toBe("http://localhost:3055");
     expect(edgeDeskUrl({ EDGE_DESK_URL: "https://x.test" })).toBe("https://x.test");
   });
+  it("accepts only http(s) EDGE_DESK_URL", () => {
+    for (const bad of ["javascript:alert(1)", "file:///etc/passwd", "ftp://x.test", "not a url"]) {
+      expect(() => edgeDeskUrl({ EDGE_DESK_URL: bad })).toThrow(/http/);
+    }
+  });
   it("is an MCP tool that returns the link", async () => {
     const [a, b] = InMemoryTransport.createLinkedPair();
     await createServer().connect(a);

@@ -50,7 +50,8 @@ import {
   type SourceError,
 } from "@edge-desk/recorder";
 import {
-  checkQuoteLimits,
+  checkPhoenixQuote,
+  checkPhoenixSize,
   DEFAULT_TICKET_LIMITS,
   expectedOrderFromSummary,
   isPublicKey,
@@ -779,6 +780,9 @@ async function preparePhoenix(
   if (maxSlippageBps > limits.maxSlippageBps) {
     return refuse(`slippage is above the ${limits.maxSlippageBps} bps limit`);
   }
+  // Price-independent size cap before any Phoenix read (audit A-1).
+  const tooBig = checkPhoenixSize(p.symbol, p.baseUnits, limits);
+  if (tooBig) return refuse(tooBig.message);
 
   let built: Awaited<ReturnType<PhoenixBuilder>>;
   try {
@@ -811,15 +815,8 @@ async function preparePhoenix(
 
   const { order, margin } = built;
   const { summary, txBase64 } = order;
-  const over = checkQuoteLimits(
-    {
-      notionalUsd: summary.baseUnits * Math.max(summary.markPriceUsd, summary.worstPriceUsd),
-      maxSlippageBps: summary.maxSlippageBps,
-      builtAtMs: Date.parse(summary.builtAt),
-      expiresAtMs: Date.parse(summary.expiresAt),
-    },
-    limits,
-  );
+  // Size cap, mark vs oracle, and the notional at max(mark, oracle, worst) (same as the web route).
+  const over = checkPhoenixQuote(summary, limits);
   if (over) return refuse(over.message);
 
   // The bytes themselves: one empty signature, paid by the caller, ComputeBudget + Phoenix only.
@@ -856,6 +853,12 @@ async function preparePhoenix(
     description: `${p.side} ${p.baseUnits} ${p.symbol} on Phoenix, max slippage ${maxSlippageBps} bps, built ${summary.builtAt}, expires ${summary.expiresAt}. Unsigned; not simulated by this server.`,
     note: SIGN_NOTE,
   };
+}
+
+/** errno code of an fs error ("ENOENT"); never the message, which embeds absolute paths. */
+function fsErrorCode(err: unknown): string {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === "string" ? code : "unknown error";
 }
 
 /** payboxRequestId / txSignature of every world-fill in the ledger text, keyed "rid:" / "sig:". */
@@ -1937,7 +1940,7 @@ export function createHandlers(
       } catch (err) {
         entry.recorded = "no";
         return refuse(
-          `cannot read the ledger to check for duplicates: ${err instanceof Error ? err.message : String(err)}`,
+          `cannot read the ledger ${displayPath(path)} to check for duplicates (${fsErrorCode(err)})`,
         );
       }
       // Check and reserve with no await in between, so two calls cannot both pass.
@@ -1970,7 +1973,8 @@ export function createHandlers(
         if (!appended) {
           entry.recorded = "no";
           for (const k of keys) seen.delete(k);
-          throw err;
+          // fs errors carry absolute paths in their message; surface only the display path and code.
+          throw new Error(`cannot write the ledger ${displayPath(path)} (${fsErrorCode(err)})`);
         }
       }
       if (duplicate) {
@@ -2031,7 +2035,18 @@ export function createHandlers(
 
     async ledgerSummary() {
       const paths = ledgerPaths();
-      const calibration = await readLedgerText(paths.calibration);
+      // fs errors carry absolute paths in their message; report only the display path and errno code.
+      const unreadable = (path: string, err: unknown): LedgerSummaryResult => ({
+        available: false,
+        reason: `cannot read the ledger ${displayPath(path)} (${fsErrorCode(err)})`,
+        command: CALIBRATE_COMMAND,
+      });
+      let calibration: string;
+      try {
+        calibration = await readLedgerText(paths.calibration);
+      } catch (err) {
+        return unreadable(paths.calibration, err);
+      }
       if (calibration === "") {
         return {
           available: false,
@@ -2039,7 +2054,12 @@ export function createHandlers(
           command: CALIBRATE_COMMAND,
         };
       }
-      const paper = await readLedgerText(paths.paper);
+      let paper: string;
+      try {
+        paper = await readLedgerText(paths.paper);
+      } catch (err) {
+        return unreadable(paths.paper, err);
+      }
       const sources =
         paper === ""
           ? [displayPath(paths.calibration)]

@@ -126,9 +126,12 @@ describe("handlers", () => {
         order: {
           txBase64: "AAAA",
           summary: {
+            symbol: "SOL",
+            side: "short",
             baseUnits: 2,
             markPriceUsd: 100,
-            worstPriceUsd: 101,
+            oraclePriceUsd: 100,
+            worstPriceUsd: 99.5,
             maxSlippageBps: 50,
             builtAt: new Date().toISOString(),
             expiresAt: new Date(Date.now() + 30_000).toISOString(),
@@ -162,6 +165,66 @@ describe("handlers", () => {
         () => limits,
       );
       expect(await h.prepareTicket({ phoenix: p })).toMatchObject({ status: "refused" });
+    });
+
+    /** A built SOL short; `over` changes the summary. */
+    const builtShort =
+      (over: Record<string, unknown> = {}): PhoenixBuilder =>
+      async (input) => ({
+        order: {
+          txBase64: "AAAA",
+          summary: {
+            symbol: "SOL",
+            side: "short",
+            baseUnits: Number(input.baseUnits),
+            markPriceUsd: 70,
+            oraclePriceUsd: 70.05,
+            worstPriceUsd: 69.65,
+            maxSlippageBps: 50,
+            builtAt: new Date().toISOString(),
+            expiresAt: new Date(Date.now() + 30_000).toISOString(),
+            traderAccount: "nope",
+            ...over,
+          },
+        } as never,
+        margin: {} as never,
+      });
+
+    it("refuses a sell above the price-independent size cap before building (audit A-1)", async () => {
+      let calls = 0;
+      const fakeLowMark = builtShort({ markPriceUsd: 0.07, oraclePriceUsd: 0.07, worstPriceUsd: 0.0696 });
+      const h = createHandlers(
+        env("live"),
+        undefined,
+        async (input, o) => {
+          calls++;
+          return fakeLowMark(input, o);
+        },
+        () => ({ ...limits, maxNotionalUsd: 100 }),
+      );
+      const r = await h.prepareTicket({ phoenix: { ...p, baseUnits: 600 } });
+      expect(r).toMatchObject({ status: "refused", reason: expect.stringMatching(/5 SOL cap/) });
+      expect(calls).toBe(0);
+      // Even a raised notional limit never raises the hard cap.
+      expect(await mk(fakeLowMark).prepareTicket({ phoenix: { ...p, baseUnits: 5.5 } })).toMatchObject({
+        status: "refused",
+        reason: expect.stringMatching(/5 SOL cap/),
+      });
+    });
+
+    it("refuses when the mark is 5 % off the oracle or the oracle is missing (audit A-1)", async () => {
+      expect(await mk(builtShort({ oraclePriceUsd: 73.7 })).prepareTicket({ phoenix: p })).toMatchObject({
+        status: "refused",
+        reason: expect.stringMatching(/differs from oracle/),
+      });
+      expect(await mk(builtShort({ oraclePriceUsd: undefined })).prepareTicket({ phoenix: p })).toMatchObject(
+        { status: "refused", reason: expect.stringMatching(/oracle price is missing/) },
+      );
+    });
+
+    it("a normal short passes the A-1 checks and reaches the byte check", async () => {
+      // traderAccount "nope" fails the byte check after the limits: unavailable, not refused.
+      expect(await mk(builtShort()).prepareTicket({ phoenix: p })).toMatchObject({ status: "unavailable" });
     });
   });
 
@@ -219,6 +282,31 @@ describe("handlers", () => {
         expect(r.report).not.toContain(dir);
         expect(r.report).toContain("Calibration (2 backtest points)");
       }
+    });
+
+    it("a ledger read error reports the file name and errno code, never the absolute path", async () => {
+      // A path through a regular file fails with ENOTDIR (like <checkout>/AGENTS.md/ledger.jsonl).
+      const file = join(dir, "AGENTS.md");
+      writeFileSync(file, "x");
+      const calBad = createHandlers(env("live"), () => ({
+        calibration: join(file, "calibration.jsonl"),
+        paper: join(dir, "ledger.jsonl"),
+      }));
+      const r1 = await calBad.ledgerSummary();
+      expect(r1).toEqual({
+        available: false,
+        reason: "cannot read the ledger calibration.jsonl (ENOTDIR)",
+        command: "pnpm --filter @edge-desk/recorder calibrate",
+      });
+      const cal = join(dir, "calibration.jsonl");
+      writeFileSync(cal, `${JSON.stringify(point("a", 0.8, true))}\n`);
+      const paperBad = createHandlers(env("live"), () => ({
+        calibration: cal,
+        paper: join(file, "ledger.jsonl"),
+      }));
+      const r2 = await paperBad.ledgerSummary();
+      expect(r2).toMatchObject({ available: false, reason: "cannot read the ledger ledger.jsonl (ENOTDIR)" });
+      expect(JSON.stringify([r1, r2])).not.toContain(dir);
     });
   });
 });
