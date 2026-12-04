@@ -5,7 +5,9 @@ import { DEFAULT_TICKET_LIMITS, type TicketRequest, type TicketSide } from "./st
 
 export const HANDOFF_NOTE_MAX = 140;
 const MAX_BASE_UNITS = 1e12;
-const DECIMAL = /^(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
+const DECIMAL = /^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+/** Longest size string tested; anything longer is rejected before the regex runs. */
+const SIZE_MAX_CHARS = 40;
 const INTEGER = /^\d+$/;
 
 export interface HandoffRequest extends TicketRequest {
@@ -89,7 +91,8 @@ export function parseHandoffParams(p: ParamsLike): HandoffParse {
   const r = validateHandoff({
     symbol: p.get("symbol"),
     side: p.get("side"),
-    baseUnits: size !== null && DECIMAL.test(size.trim()) ? Number(size) : Number.NaN,
+    baseUnits:
+      size !== null && size.length <= SIZE_MAX_CHARS && DECIMAL.test(size.trim()) ? Number(size) : Number.NaN,
     maxSlippageBps: slip === null ? Number.NaN : INTEGER.test(slip.trim()) ? Number(slip) : Number.NaN,
     ...(note === null ? {} : { note }),
   });

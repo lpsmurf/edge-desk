@@ -13,7 +13,7 @@ export async function GET() {
     // ScanError: every World series failed; its coverage says which and why.
     return Response.json(
       {
-        error: err instanceof Error ? err.message : "scan failed",
+        error: "scan failed",
         ...(err instanceof ScanError ? { coverage: err.coverage } : {}),
       },
       { status: 502, headers },

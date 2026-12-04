@@ -22,7 +22,14 @@ export interface OpenOrderResult {
 
 export function edgeDeskUrl(env: NodeJS.ProcessEnv = process.env): string {
   const v = env.EDGE_DESK_URL?.trim();
-  return v ? v : DEFAULT_EDGE_DESK_URL;
+  if (!v) return DEFAULT_EDGE_DESK_URL;
+  try {
+    const { protocol } = new URL(v);
+    if (protocol === "http:" || protocol === "https:") return v;
+  } catch {
+    // fall through
+  }
+  throw new Error("EDGE_DESK_URL must be an http:// or https:// URL");
 }
 
 /** Throws one Error listing every rejected field. */

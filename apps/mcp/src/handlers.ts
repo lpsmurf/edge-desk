@@ -859,6 +859,12 @@ async function preparePhoenix(
 }
 
 /** payboxRequestId / txSignature of every world-fill in the ledger text, keyed "rid:" / "sig:". */
+/** errno code of an fs error ("ENOENT"); never the message, which embeds absolute paths. */
+function fsErrorCode(err: unknown): string {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === "string" ? code : "unknown error";
+}
+
 function worldFillIds(text: string): Set<string> {
   const set = new Set<string>();
   for (const e of parseLedger(text).events) {
@@ -1937,7 +1943,7 @@ export function createHandlers(
       } catch (err) {
         entry.recorded = "no";
         return refuse(
-          `cannot read the ledger to check for duplicates: ${err instanceof Error ? err.message : String(err)}`,
+          `cannot read the ledger ${displayPath(path)} to check for duplicates (${fsErrorCode(err)})`,
         );
       }
       // Check and reserve with no await in between, so two calls cannot both pass.
@@ -1970,7 +1976,8 @@ export function createHandlers(
         if (!appended) {
           entry.recorded = "no";
           for (const k of keys) seen.delete(k);
-          throw err;
+          // fs errors carry absolute paths in their message; surface only the display path and code.
+          throw new Error(`cannot write the ledger ${displayPath(path)} (${fsErrorCode(err)})`);
         }
       }
       if (duplicate) {
