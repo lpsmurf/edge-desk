@@ -16,14 +16,21 @@ describe("protocolFeeFromEnv", () => {
       expect(() => protocolFeeFromEnv({ WORLD_PROTOCOL_FEE: v })).toThrow(ConfigError);
     }
   });
-  it("falls back to EDGE_WORLD_PROTOCOL_FEE_PER_CONTRACT; WORLD_PROTOCOL_FEE wins when both are set", () => {
+  it("uses EDGE_WORLD_PROTOCOL_FEE_PER_CONTRACT with the MCP bound, and refuses disagreeing settings", () => {
     expect(protocolFeeFromEnv({ EDGE_WORLD_PROTOCOL_FEE_PER_CONTRACT: "0" })).toBe(0);
-    expect(
-      protocolFeeFromEnv({ WORLD_PROTOCOL_FEE: "0.01", EDGE_WORLD_PROTOCOL_FEE_PER_CONTRACT: "0" }),
-    ).toBe(0.01);
+    expect(protocolFeeFromEnv({ EDGE_WORLD_PROTOCOL_FEE_PER_CONTRACT: "0.1" })).toBe(0.1);
+    // Same bound as the MCP World-order tools (0..0.1): 0.2 is refused, not silently "verified".
+    expect(() => protocolFeeFromEnv({ EDGE_WORLD_PROTOCOL_FEE_PER_CONTRACT: "0.2" })).toThrow(ConfigError);
+    expect(() => protocolFeeFromEnv({ EDGE_WORLD_PROTOCOL_FEE_PER_CONTRACT: "x" })).toThrow(ConfigError);
+    // Blank legacy falls back; equal values are fine; different values are refused.
     expect(
       protocolFeeFromEnv({ WORLD_PROTOCOL_FEE: " ", EDGE_WORLD_PROTOCOL_FEE_PER_CONTRACT: "0.02" }),
     ).toBe(0.02);
-    expect(() => protocolFeeFromEnv({ EDGE_WORLD_PROTOCOL_FEE_PER_CONTRACT: "x" })).toThrow(ConfigError);
+    expect(protocolFeeFromEnv({ WORLD_PROTOCOL_FEE: "0", EDGE_WORLD_PROTOCOL_FEE_PER_CONTRACT: "0" })).toBe(
+      0,
+    );
+    expect(() =>
+      protocolFeeFromEnv({ WORLD_PROTOCOL_FEE: "0.01", EDGE_WORLD_PROTOCOL_FEE_PER_CONTRACT: "0" }),
+    ).toThrow(/disagree/);
   });
 });

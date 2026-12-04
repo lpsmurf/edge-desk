@@ -42,6 +42,7 @@ import {
   displayPath,
   type Envelope,
   formatReport,
+  MAX_WORLD_PROTOCOL_FEE_PER_CONTRACT,
   openLedgerWriter,
   paperLedgerPath,
   protocolFeeFromEnv,
@@ -510,8 +511,8 @@ export function parseYtdExtreme(
 export const WORLD_TICKET_MAX_ENTRIES = 200;
 /** Tickets stay readable this long after expiry, so a late PayBox approval can still be recorded. */
 export const WORLD_TICKET_RETAIN_AFTER_EXPIRY_MS = 60 * 60_000;
-/** World protocol fee above this per contract is treated as a typo. */
-export const MAX_WORLD_PROTOCOL_FEE_PER_CONTRACT = 0.1;
+/** World protocol fee above this per contract is treated as a typo (shared with the scan's config). */
+export { MAX_WORLD_PROTOCOL_FEE_PER_CONTRACT };
 
 export const WORLD_ORDER_INSTRUCTION =
   "Show this ticket to the user. Only after their explicit go-ahead, call check_world_order with a fresh world_orderbook read, then submit world_buy_outcome ONCE with these arguments plus the user's credential_id, under an approval-gated grant; the user approves in PayBox. Never resubmit this ticket.";

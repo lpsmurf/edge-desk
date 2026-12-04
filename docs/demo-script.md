@@ -69,7 +69,7 @@ fs.writeFileSync(`${D}/book.json`, JSON.stringify({ wallet: W, positionsReadAt: 
 | Live step | If it fails | Fallback command | What it shows |
 |---|---|---|---|
 | World MCP / PayBox read (0:20) | PayBox or World MCP down | `node apps/mcp/dist/cli.js ideas --min-edge 0.02` | Live ideas from World's REST API (Keychain key) with fair value, net edge and data ages |
-| Same, no network | No World key or no network | `node apps/mcp/dist/cli.js evaluate --world-json "$D/hourly.json" --stake 10` | Full evaluation on the recorded hourly book; verdict `NOT-ACTIONABLE` (market closed), all inputs with sources |
+| Same, World down | No World key or World unreachable (Phoenix still reachable: Edge Desk reads Phoenix live) | `node apps/mcp/dist/cli.js evaluate --world-json "$D/hourly.json" --stake 10` | Full evaluation on the recorded hourly book; verdict `NOT-ACTIONABLE` (market closed), all inputs with sources. With no network at all it returns "Phoenix reference unavailable": use the screen recording instead |
 | Barrier pricing (optional) | — | `node apps/mcp/dist/cli.js evaluate --world-json "$D/barrier.json" --stake 10 --ytd-low 47000 --ytd-source "demo value" --ytd-observed-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"` | Touch fair value, both sides filled through the book, verdict `STALE` (recorded book) |
 | World ticket (0:55) | No edge, or no PayBox grant | Show the `prepare_world_order` refusal or ticket; do not submit | "No edge, no ticket" is the point |
 | World positions (1:25) | Test wallet holds no positions | `node apps/mcp/dist/cli.js book --positions-json "$D/book.json"` | BTC delta of 50 recorded barrier YES contracts and a capped partial Phoenix hedge (dummy wallet) |
