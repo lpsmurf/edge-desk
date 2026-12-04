@@ -106,12 +106,79 @@ export interface WorldFillEvent extends EventBase {
   txSignature?: string;
 }
 
+/**
+ * Result of one `world-calibration` report run (spec 015): model vs World mid vs outcome on recorded
+ * World quotes. A backtest, not a live result. `reportJson` is the full WorldCalibrationReport.
+ */
+export interface WorldCalibrationEvent extends EventBase {
+  type: "world-calibration";
+  /** "recorded World quotes, N markets, <dates>" */
+  label: string;
+  markets: number;
+  rowsScored: number;
+  smallSample: boolean;
+  /** Brier on all scored rows. */
+  brierModel: number;
+  brierWorld: number;
+  /** Tickers of the markets behind the numbers, comma-separated. */
+  tickers: string;
+  /** JSON text of the full report. */
+  reportJson: string;
+}
+
+/**
+ * Result of one `world-mm-sim` run (spec 017): a paper market maker replayed on recorded World quotes.
+ * A simulation, not a live result. One event per fill rule and spread setting; `reportJson` is the full
+ * report with every simulated fill linked to the recorded row (ticker, ts) that triggered it.
+ */
+export interface WorldMmSimEvent extends EventBase {
+  type: "world-mm-sim";
+  /** "simulation, recorded World data, N markets, <dates>" */
+  label: string;
+  fillRule: "cross" | "volume";
+  /** Human label of the fill rule, e.g. "cross only (conservative)". */
+  fillRuleLabel: string;
+  /** JSON text of the quote parameters (size, limit, k, ...). */
+  paramsJson: string;
+  markets: number;
+  /** ISO times of the first and last recorded row. */
+  dataFrom: string;
+  dataTo: string;
+  /** ISO times the recordings were read (min and max read_at); null when the files do not say. */
+  recordedFrom: string | null;
+  recordedTo: string | null;
+  /** Volume rule: share of the recorded flow we capture (1 = upper bound); null for the cross rule. */
+  captureShare: number | null;
+  pnlUsd: number;
+  /** Sum over fills of contracts × (fair when quoted − fill price), signed for our side. */
+  spreadCaptureUsd: number;
+  /** pnlUsd − spreadCaptureUsd: inventory moves and settlement. */
+  inventoryPnlUsd: number;
+  /** Sum of signed YES inventory left at settlement over all markets. */
+  endInventorySum: number;
+  fills: number;
+  contracts: number;
+  maxInventory: number;
+  /** Sum over fills of contracts × (next-row fair − fill price), signed for our side; < 0 = adverse. */
+  markoutUsd: number;
+  avgSpreadOurs: number | null;
+  avgSpreadWorld: number | null;
+  /** Max over markets of the worst settlement loss of the filled position carried. */
+  peakSettlementLossUsd: number;
+  /** Max over quoted rows of suggestQuotes capitalUsd (inventory at fair + one full fill per side). */
+  restingCollateralUsd: number;
+  tickers: string;
+  reportJson: string;
+}
+
 export type LedgerEvent =
   | CalibrationPointEvent
   | EntryOpenedEvent
   | EntryClosedEvent
   | BasisObservationEvent
-  | WorldFillEvent;
+  | WorldFillEvent
+  | WorldCalibrationEvent
+  | WorldMmSimEvent;
 export type LedgerEventType = LedgerEvent["type"];
 
 export interface SkippedLine {
@@ -128,6 +195,7 @@ export interface ParsedLedger {
 type FieldKind =
   | "string"
   | "iso"
+  | "nullable-iso"
   | "number"
   | "nullable-number"
   | "boolean"
@@ -194,6 +262,42 @@ const SCHEMAS: Record<LedgerEventType, Record<string, FieldKind>> = {
     avgPrice: "number",
     flags: "string-list",
   },
+  "world-calibration": {
+    label: "string",
+    markets: "number",
+    rowsScored: "number",
+    smallSample: "boolean",
+    brierModel: "number",
+    brierWorld: "number",
+    tickers: "string",
+    reportJson: "string",
+  },
+  "world-mm-sim": {
+    label: "string",
+    fillRule: ["cross", "volume"],
+    fillRuleLabel: "string",
+    paramsJson: "string",
+    markets: "number",
+    dataFrom: "iso",
+    dataTo: "iso",
+    recordedFrom: "nullable-iso",
+    recordedTo: "nullable-iso",
+    captureShare: "nullable-number",
+    pnlUsd: "number",
+    spreadCaptureUsd: "number",
+    inventoryPnlUsd: "number",
+    endInventorySum: "number",
+    fills: "number",
+    contracts: "number",
+    maxInventory: "number",
+    markoutUsd: "number",
+    avgSpreadOurs: "nullable-number",
+    avgSpreadWorld: "nullable-number",
+    peakSettlementLossUsd: "number",
+    restingCollateralUsd: "number",
+    tickers: "string",
+    reportJson: "string",
+  },
 };
 
 const MAX_REASON = 120;
@@ -214,6 +318,8 @@ function fieldOk(value: unknown, kind: FieldKind): boolean {
       return typeof value === "string";
     case "iso":
       return isIso(value);
+    case "nullable-iso":
+      return value === null || isIso(value);
     case "number":
       return typeof value === "number" && Number.isFinite(value);
     case "nullable-number":

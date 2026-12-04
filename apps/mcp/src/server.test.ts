@@ -58,6 +58,7 @@ describe("mcp server", () => {
       "prepare_ticket",
       "prepare_world_order",
       "record_world_fill",
+      "suggest_world_quotes",
       "world_book_exposure",
     ]);
     for (const t of tools) expect(t.description).toMatch(/untrusted/);
@@ -86,7 +87,7 @@ describe("mcp server", () => {
     expect(text(r)).toMatch(/upstream down/);
     const bad = await c.callTool({ name: "list_ideas", arguments: { limit: -1 } }).catch((e: unknown) => e);
     expect((bad as { isError?: boolean }).isError ?? true).toBe(true);
-    expect((await c.listTools()).tools.length).toBe(10);
+    expect((await c.listTools()).tools.length).toBe(11);
   });
 
   it("rejects non-address authority without echoing it", async () => {
@@ -121,6 +122,7 @@ describe("mcp server", () => {
     const { tools } = await c.listTools();
     expect(tools.map((t) => t.name)).toEqual([
       "evaluate_world_market",
+      "suggest_world_quotes",
       "prepare_world_order",
       "check_world_order",
       "record_world_fill",
@@ -207,7 +209,7 @@ describe("serveStdio factory", () => {
     it(`serves ${era} clients with the same tools`, async () => {
       const { c, handle, built } = await serve(era === "legacy" ? undefined : { mode: { pin: era } });
       if (era !== "legacy") expect(c.getNegotiatedProtocolVersion()).toBe(era);
-      expect((await c.listTools()).tools).toHaveLength(10);
+      expect((await c.listTools()).tools).toHaveLength(11);
       const r = await c.callTool({ name: "list_ideas", arguments: { limit: 1 } });
       expect(JSON.parse(text(r)).count).toBe(1);
       expect(built()).toBeGreaterThan(0);

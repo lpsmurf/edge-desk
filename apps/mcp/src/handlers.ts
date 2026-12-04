@@ -22,8 +22,11 @@ import {
   longWindowVolAnnualized,
   type PhoenixReference,
   parseLedger,
+  type QuoteParams,
   realizedVolAnnualized,
   type SportsReference,
+  type SuggestedQuotes,
+  suggestQuotes,
   summarizeLedger,
   validateLedgerEvent,
   type WorldFillEvent,
@@ -228,6 +231,48 @@ export type EvaluateWorldResult =
       inputHash: string;
       evaluation: Evaluation;
       snapshotSource: WorldMarketSnapshot["source"];
+      notes: string[];
+    }
+  | { ok: false; reason: string };
+
+export interface SuggestWorldQuotesInput {
+  /** Raw `world_get_markets` output for one market, passed by the agent. */
+  market: unknown;
+  /** Raw `world_orderbook` output, passed by the agent. */
+  orderbook: unknown;
+  /** ISO time the agent read the two World outputs. */
+  read_at: string;
+  /** Signed YES contracts held (negative = short YES / long NO). */
+  inventory: number;
+  params?: { [K in keyof QuoteParams]?: QuoteParams[K] | undefined } | undefined;
+}
+
+export type SuggestWorldQuotesResult =
+  | {
+      ok: true;
+      ticker: string;
+      /** "World 42/71, Edge Desk 54/58" (YES bid/ask in cents). */
+      comparison: string;
+      fair: {
+        yes: number;
+        method: "updown-lognormal-twap";
+        /** Phoenix minus Chainlink at the open minute, USD; null when unknown (fair then unadjusted). */
+        basisUsd: number | null;
+        inputs: { S: number; K: number; tauSec: number; sigmaAnnual: number; twapSec: number };
+        source: string;
+        readAt: string;
+      };
+      quotes: SuggestedQuotes;
+      world: {
+        yesBid: number | null;
+        yesAsk: number | null;
+        noBid: number | null;
+        noAsk: number | null;
+        source: string;
+        /** Older side's book time, ISO; null when World sent no book. */
+        bookAt: string | null;
+        readAt: string;
+      };
       notes: string[];
     }
   | { ok: false; reason: string };
@@ -661,6 +706,8 @@ export type WorldBookExposureResult =
 
 export interface Handlers {
   evaluateWorldMarket(input: EvaluateWorldInput, call?: CallOptions): Promise<EvaluateWorldResult>;
+  /** Advisory two-sided quotes around Edge Desk's fair, next to World's. Never places anything. */
+  suggestWorldQuotes(input: SuggestWorldQuotesInput): Promise<SuggestWorldQuotesResult>;
   /** Evaluation → World order ticket + PayBox world_buy_outcome arguments. Never submits. */
   prepareWorldOrder(input: { evaluationId: string }): Promise<PrepareWorldOrderResult>;
   /** Re-walks a fresh World book (and a fresh Phoenix reference) against a ticket. */
@@ -1436,6 +1483,98 @@ export function createHandlers(
           "Nothing is signed or traded by this evaluation.",
           ...feeConfig.notes,
         ],
+      };
+    },
+
+    async suggestWorldQuotes({ market, orderbook, read_at, inventory, params }) {
+      const nowMs = clock();
+      if (!Number.isFinite(inventory) || Math.abs(inventory) > 1e6) {
+        return {
+          ok: false,
+          reason: "inventory must be a finite number of YES contracts (|inventory| <= 1e6)",
+        };
+      }
+      const parsed = parseWorldMcpSnapshot({ market, orderbook, read_at }, { nowMs });
+      if (!parsed.ok) return { ok: false, reason: parsed.reason };
+      const snapshot = parsed.snapshot;
+      // Same path as evaluate_world_market; the stake only sizes a ticket and does not change fair.
+      const fresh = await evaluateSnapshot(snapshot, { stakeUsd: 10 }, nowMs);
+      if (!fresh.ok) return fresh;
+      const { evaluation, reference, evalNowMs } = fresh;
+      if (evaluation.fair === null || evaluation.verdict === "stale") {
+        return { ok: false, reason: `no quotes: ${evaluation.verdict}: ${evaluation.reasons.join("; ")}` };
+      }
+      // Same rule as the stake: without a Phoenix open-minute check or a verified subtitle, the open price
+      // (the strike) is unverified and no quotes are suggested.
+      if (reference.openRefUsd === undefined && snapshot.openPriceVerified !== true) {
+        return {
+          ok: false,
+          reason:
+            "no quotes: open price unverified (no Phoenix candle at the open minute and the subtitle did not match)",
+        };
+      }
+      // Quotes are an Up/Down model (TWAP window, time to close); barrier and sports fairs are not quoted.
+      if (evaluation.fair.method !== "updown-lognormal-twap") {
+        return { ok: false, reason: "no quotes: suggest_world_quotes supports hourly Up/Down markets only" };
+      }
+      // Core evaluate already priced fair on Phoenix spot minus the open-minute basis (spec 013/015);
+      // use it as is so quotes and evaluations can never disagree.
+      const fi = evaluation.fair.inputs;
+      const basisUsd = evaluation.fair.basis?.usd ?? null;
+      const fairYesValue = evaluation.fair.yes;
+      let quotes: SuggestedQuotes;
+      try {
+        quotes = suggestQuotes({
+          fair: fairYesValue,
+          sigmaAnnual: fi.sigmaAnnual,
+          tauSec: fi.tauSec,
+          twapWindowSec: fi.twapSec,
+          inventory,
+          params: Object.fromEntries(
+            Object.entries(params ?? {}).filter(([, v]) => v !== undefined),
+          ) as Partial<QuoteParams>,
+        });
+      } catch (err) {
+        return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+      }
+      const y = snapshot.book.yes;
+      const n = snapshot.book.no;
+      const bookTs = [y?.tsSec, n?.tsSec].filter((t): t is number => typeof t === "number");
+      const c = (p: number | null | undefined) =>
+        p === null || p === undefined ? "-" : (p * 100).toFixed(0);
+      const notes = [
+        "Advisory only: Edge Desk places no quotes or orders. World offers no public way to post resting quotes; real quoting needs LP access arranged with World.",
+        "World data was passed by the agent and is not verified by Edge Desk; Phoenix was read live.",
+        basisUsd === null
+          ? "Open-minute Phoenix-to-Chainlink basis unavailable (open minute outside the candle window): fair is not basis-adjusted."
+          : `Fair adjusted by the open-minute basis: Phoenix minus World open = ${basisUsd.toFixed(2)} USD.`,
+        "Half-spread = floor + k x phi(PhiInv(fair)) x sqrt(min(dt, T_eff)/T_eff) (1-sigma move of fair over the quote interval); skewed against inventory; no quotes inside the TWAP window.",
+        "World fees for a liquidity provider are unknown; capital and worst case exclude fees.",
+        ...evaluation.reasons.map((r) => `Evaluation: ${r}`),
+      ];
+      return {
+        ok: true,
+        ticker: snapshot.ticker,
+        comparison: `World ${c(y?.bid)}/${c(y?.ask)}, Edge Desk ${c(quotes.yesBid)}/${c(quotes.yesAsk)} (YES bid/ask, cents)`,
+        fair: {
+          yes: fairYesValue,
+          method: "updown-lognormal-twap",
+          basisUsd,
+          inputs: fi,
+          source: reference.source,
+          readAt: new Date(reference.readAtMs).toISOString(),
+        },
+        quotes,
+        world: {
+          yesBid: y?.bid ?? null,
+          yesAsk: y?.ask ?? null,
+          noBid: n?.bid ?? null,
+          noAsk: n?.ask ?? null,
+          source: snapshot.source,
+          bookAt: bookTs.length ? new Date(Math.min(...bookTs) * 1000).toISOString() : null,
+          readAt: new Date(snapshot.readAtMs).toISOString(),
+        },
+        notes: [...notes, `Evaluated at ${new Date(evalNowMs).toISOString()}.`],
       };
     },
 
