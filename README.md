@@ -26,6 +26,9 @@ your MCP client's add command: node apps/mcp/dist/index.js
 
 Tools: `list_ideas`, `explain_idea`, `prepare_ticket`, `ledger_summary`. Without `WORLD_API_KEY` they return
 fixture data, clearly labelled and never tradable. No tool signs or submits; agents prepare, you sign.
+The server speaks MCP 2026-07-28 over stdio (`serveStdio` from `@modelcontextprotocol/server`) and still serves
+2025-era clients that open with `initialize`. Each tool is rate limited in process (default 60 calls per minute,
+burst 20; set `EDGE_MCP_RATE_PER_MIN` / `EDGE_MCP_RATE_BURST`).
 The same engine runs from the terminal: `node apps/mcp/dist/cli.js ideas --json`. See [skill/SKILL.md](skill/SKILL.md).
 
 ## Built during the hackathon

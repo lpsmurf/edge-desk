@@ -1,0 +1,47 @@
+{
+  "_synthetic": "HAND-MADE test fixture, not Polymarket data. Shape of Gamma GET /markets (three Yes/No result markets of a Bundesliga game).",
+  "markets": [
+    {
+      "slug": "bun-elv-stu-2026-12-06-elv",
+      "question": "Will SV 07 Elversberg win on 2026-12-06?",
+      "sportsMarketType": "moneyline",
+      "gameStartTime": "2026-12-06 16:30:00+00",
+      "outcomes": "[\"Yes\", \"No\"]",
+      "clobTokenIds": "[\"2001\", \"2002\"]",
+      "groupItemTitle": "SV 07 Elversberg",
+      "closed": false,
+      "acceptingOrders": true,
+      "events": [
+        { "slug": "bun-elv-stu-2026-12-06", "title": "SV 07 Elversberg vs. VfB Stuttgart", "closed": false }
+      ]
+    },
+    {
+      "slug": "bun-elv-stu-2026-12-06-draw",
+      "question": "Will SV 07 Elversberg vs. VfB Stuttgart end in a draw?",
+      "sportsMarketType": "moneyline",
+      "gameStartTime": "2026-12-06 16:30:00+00",
+      "outcomes": "[\"Yes\", \"No\"]",
+      "clobTokenIds": "[\"2003\", \"2004\"]",
+      "groupItemTitle": "Draw (SV 07 Elversberg vs. VfB Stuttgart)",
+      "closed": false,
+      "acceptingOrders": true,
+      "events": [
+        { "slug": "bun-elv-stu-2026-12-06", "title": "SV 07 Elversberg vs. VfB Stuttgart", "closed": false }
+      ]
+    },
+    {
+      "slug": "bun-elv-stu-2026-12-06-stu",
+      "question": "Will VfB Stuttgart win on 2026-12-06?",
+      "sportsMarketType": "moneyline",
+      "gameStartTime": "2026-12-06 16:30:00+00",
+      "outcomes": "[\"Yes\", \"No\"]",
+      "clobTokenIds": "[\"2005\", \"2006\"]",
+      "groupItemTitle": "VfB Stuttgart",
+      "closed": false,
+      "acceptingOrders": true,
+      "events": [
+        { "slug": "bun-elv-stu-2026-12-06", "title": "SV 07 Elversberg vs. VfB Stuttgart", "closed": false }
+      ]
+    }
+  ]
+}

@@ -6,6 +6,7 @@ import {
   createTicket,
   createTwoLegTicket,
   DEFAULT_TICKET_LIMITS,
+  expectedOrderFromSummary,
   isQuoteFresh,
   requoteHoldMs,
   secondsLeft,
@@ -21,13 +22,35 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { approveAction, lateBySec, nextPollDelay, sameRequest } from "@/lib/approve";
 import { fmtAge } from "@/lib/format";
 import { hedgePlanForIdea } from "@/lib/hedge-from-idea";
+import {
+  blocksNewOrder,
+  isResolved,
+  type PendingOrder,
+  type PendingSummary,
+  type PendingTx,
+  parseLastValidBlockHeight,
+  pendingFromTicket,
+  resolveWithStatus,
+  verifyLastValidBlockHeight,
+} from "@/lib/pending-orders";
 import { fetchTxStatus, quoteFromResponse, requestTicket, solscanTx } from "@/lib/ticket-client";
 import type { TicketRouteError, TicketRouteOk } from "@/lib/ticket-route";
 import { deriveTraderAccount } from "@/lib/trader-pda";
+import {
+  acquirePendingSlot,
+  fetchConfirmedBlockHeight,
+  readPendingOrder,
+  updatePendingOrder,
+  usePendingOrder,
+  withWalletOrderLock,
+} from "@/lib/use-pending-order";
 import { shortAddress, WalletError } from "@/lib/wallet";
 import { useWallet } from "./wallet";
 
-export type TicketSource = { kind: "hedge"; idea: Idea } | { kind: "manual" } | { kind: "copy-trade" };
+export type TicketSource =
+  | { kind: "hedge"; idea: Idea }
+  | { kind: "manual"; initial?: TicketRequest }
+  | { kind: "copy-trade" };
 
 const SYMBOLS = ["SOL", "BTC", "ETH"] as const;
 const MANUAL_DEFAULT: TicketRequest = { symbol: "SOL", side: "long", baseUnits: 0.01, maxSlippageBps: 50 };
@@ -53,6 +76,14 @@ function useTick(ms: number): number {
   }, [ms]);
   return now;
 }
+
+const PENDING_LABEL: Record<PendingOrder["state"], string> = {
+  "awaiting-signature": "Wallet prompt was open; outcome unknown",
+  sent: "Sent, confirming",
+  unknown: "Outcome unknown",
+  confirmed: "Confirmed",
+  failed: "Failed on-chain",
+};
 
 const STATE_LABEL: Record<Ticket["state"], string> = {
   draft: "Draft",
@@ -89,7 +120,9 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
     [source],
   );
   const dataMode = source.kind === "hedge" ? source.idea.dataMode : "live";
-  const [form, setForm] = useState<TicketRequest>(plan?.ok ? plan.request : MANUAL_DEFAULT);
+  const [form, setForm] = useState<TicketRequest>(
+    plan?.ok ? plan.request : source.kind === "manual" ? (source.initial ?? MANUAL_DEFAULT) : MANUAL_DEFAULT,
+  );
   const [sizeText, setSizeText] = useState(String(form.baseUnits));
   const [ticket, setTicket] = useState<Ticket | null>(null);
   const ticketRef = useRef<Ticket | null>(null);
@@ -97,10 +130,29 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
   const [error, setError] = useState<TicketRouteError | { code: string; message: string } | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
   const [busy, setBusy] = useState<"quote" | "sign" | null>(null);
+  // The per-wallet pending order lives outside the drawer (localStorage), so closing it, reopening
+  // it or reloading keeps the hold on a sent or unknown order.
+  const { pending, dismiss } = usePendingOrder(account?.address ?? null);
+  /** The ticket this drawer sent to the wallet, for mirroring its state into the pending store. */
+  const tracked = useRef<{
+    ticketId: string;
+    wallet: string;
+    summary: PendingSummary;
+    tx: PendingTx;
+  } | null>(null);
+  const [dismissMsg, setDismissMsg] = useState<string | null>(null);
 
   const commit = useCallback((t: Ticket) => {
     ticketRef.current = t;
     if (alive.current) setTicket(t);
+    // Keeps writing after the drawer closed: the wallet may answer later.
+    // Only ever changes the record this drawer created (same recordId), inside the wallet's lock.
+    const tr = tracked.current;
+    if (tr && tr.ticketId === t.id) {
+      void updatePendingOrder(tr.wallet, tr.tx.recordId, (cur) =>
+        pendingFromTicket(cur, t, tr.wallet, tr.summary, Date.now(), tr.tx),
+      );
+    }
   }, []);
 
   // onClose changes identity on every parent render; read it through a ref so focus stays put.
@@ -126,6 +178,41 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
       commit(applyEvent(t, { type: "expire" }, now));
     }
   }, [now, commit]);
+
+  // Resume confirmation of a pending order this drawer is not already polling (reopened or reloaded).
+  useEffect(() => {
+    if (!pending?.signature || isResolved(pending)) return;
+    if (tracked.current?.ticketId === pending.ticketId && alive.current) return;
+    const { signature, wallet, recordId } = pending;
+    let cancelled = false;
+    void (async () => {
+      let delay = POLL_MS;
+      const startedAt = Date.now();
+      while (!cancelled && Date.now() - startedAt < CONFIRM_GIVE_UP_MS) {
+        await sleep(delay);
+        if (cancelled) return;
+        const status = await fetchTxStatus(signature);
+        delay = nextPollDelay(delay, status !== null);
+        if (cancelled) return;
+        let gone = false;
+        let done = false;
+        await updatePendingOrder(wallet, recordId, (cur) => {
+          if (cur.signature !== signature) {
+            gone = true;
+            return undefined;
+          }
+          const next = resolveWithStatus(cur, status, Date.now());
+          done = isResolved(next);
+          return next !== cur ? next : undefined;
+        });
+        const cur = readPendingOrder(wallet);
+        if (gone || done || !cur || cur.recordId !== recordId || isResolved(cur)) return;
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [pending]);
 
   /** Apply an event now; an illegal move keeps the ticket, shows the reason and throws. */
   function step(t: Ticket, event: TicketEvent): Ticket {
@@ -158,7 +245,7 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
 
   /** Build + simulate on the server and show it. Never continues to the wallet. */
   async function quote(from: Ticket): Promise<void> {
-    if (!account) return;
+    if (!account || blocksNewOrder(readPendingOrder(account.address))) return;
     setBusy("quote");
     setError(null);
     setWarning(null);
@@ -258,10 +345,17 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
     try {
       // The exact bytes, against the connected account and our own derivation of its trader PDA,
       // right before the prompt. The server's claimed trader account must match too.
+      // The order in the bytes must be the summary shown, and the summary the user's own request.
       try {
         const traderAccount = await deriveTraderAccount(account.address);
         if (data.summary.traderAccount !== traderAccount) throw new TxCheckError("trader-account");
-        verifyOrderTx(data.txBase64, { feePayer: account.address, traderAccount });
+        const expected = expectedOrderFromSummary(data.summary, t0.request);
+        verifyOrderTx(data.txBase64, {
+          feePayer: account.address,
+          traderAccount,
+          order: expected.order,
+          recentBlockhash: expected.recentBlockhash,
+        });
       } catch (err) {
         fail(t, {
           code: "unsafe-transaction",
@@ -269,39 +363,120 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
         });
         return;
       }
-      // Throws ticket-expired past the client deadline: no prompt opens after it.
-      t = step(t, { type: "request-signature" });
-      commit(t);
-      let signature: string;
-      try {
-        signature = await signAndSend(data.txBase64, account.address);
-      } catch (err) {
-        if (err instanceof WalletError && err.code === "rejected") {
-          t = step(step(t, { type: "reject" }), { type: "reopen" });
-          commit(t);
-          setError({ code: "rejected", message: err.message });
-        } else if (err instanceof WalletError && err.code !== "wallet-error") {
-          // Refused before the wallet was asked (mismatch, network, support): nothing was sent.
-          fail(t, { code: err.code, message: err.message });
-        } else {
-          // Not a rejection: the wallet may have sent it anyway.
-          t = step(t, { type: "unknown", reason: err instanceof Error ? err.message : "wallet error" });
-          commit(t);
-          setWarning(
-            "The wallet reported an error, but the order may have been sent — check your wallet and " +
-              "Solscan before retrying. New quotes are blocked for 90 s.",
-          );
-        }
+      // Server-supplied: parse strictly and refuse the ticket otherwise (fail closed), or a "0" or ""
+      // would let the pending order be dismissed at once. Then bound it by the chain's current
+      // confirmed height (read independently): a claimed height already past, or far ahead, is refused.
+      const claimed = parseLastValidBlockHeight(data.summary.lastValidBlockHeight);
+      const lvbh =
+        claimed === null ? null : verifyLastValidBlockHeight(claimed, await fetchConfirmedBlockHeight());
+      if (lvbh === null) {
+        fail(t, {
+          code: "unsafe-transaction",
+          message:
+            claimed === null
+              ? "The ticket's expiry block (lastValidBlockHeight) is missing or malformed."
+              : "The ticket's expiry block (lastValidBlockHeight) does not match the chain, or the chain could not be read.",
+        });
         return;
       }
-      if (t.quote && lateBySec(t.quote, Date.now()) > 0) {
-        setWarning(
-          `The wallet answered ${lateBySec(t.quote, Date.now())}s after the ticket expired. The order was ` +
-            "sent with its original price limit; check the fill.",
+      // Throws ticket-expired past the client deadline: no prompt opens after it.
+      const asking = step(t, { type: "request-signature" });
+      const track = {
+        ticketId: asking.id,
+        wallet: account.address,
+        summary: {
+          symbol: data.summary.symbol,
+          side: data.summary.side,
+          baseUnits: data.summary.baseUnits,
+          worstPriceUsd: data.summary.worstPriceUsd,
+          maxSlippageBps: data.summary.maxSlippageBps,
+        },
+        tx: {
+          recordId: crypto.randomUUID(),
+          // Checked above against the transaction bytes (verifyOrderTx).
+          blockhash: data.summary.recentBlockhash,
+          lastValidBlockHeight: lvbh,
+        },
+      };
+      // One order per wallet at a time, across tabs: an exclusive Web Lock around re-reading the
+      // store, writing the pending record (read back), the wallet prompt and storing the signature.
+      // No Web Locks or a record that cannot be stored: refuse before the wallet is asked.
+      const locked = await withWalletOrderLock(account.address, async () => {
+        const record = pendingFromTicket(
+          readPendingOrder(account.address),
+          asking,
+          track.wallet,
+          track.summary,
+          Date.now(),
+          track.tx,
         );
+        if (!record) return { kind: "storage" as const };
+        const slot = acquirePendingSlot(record);
+        if (slot !== "ok") return { kind: slot };
+        t = asking;
+        tracked.current = track;
+        commit(t);
+        let signature: string;
+        try {
+          signature = await signAndSend(data.txBase64, account.address);
+        } catch (err) {
+          if (err instanceof WalletError && err.code === "rejected") {
+            t = step(step(t, { type: "reject" }), { type: "reopen" });
+            commit(t);
+            setError({ code: "rejected", message: err.message });
+          } else if (err instanceof WalletError && err.code !== "wallet-error") {
+            // Refused before the wallet was asked (mismatch, network, support): nothing was sent.
+            fail(t, { code: err.code, message: err.message });
+          } else {
+            // Not a rejection: the wallet may have sent it anyway.
+            t = step(t, { type: "unknown", reason: err instanceof Error ? err.message : "wallet error" });
+            commit(t);
+            setWarning(
+              "The wallet reported an error, but the order may have been sent — check your wallet and " +
+                "Solscan before retrying. New quotes are blocked for 90 s.",
+            );
+          }
+          return { kind: "done" as const };
+        }
+        if (t.quote && lateBySec(t.quote, Date.now()) > 0) {
+          setWarning(
+            `The wallet answered ${lateBySec(t.quote, Date.now())}s after the ticket expired. The order was ` +
+              "sent with its original price limit; check the fill.",
+          );
+        }
+        t = step(t, { type: "sent", signature });
+        commit(t);
+        return { kind: "sent" as const, signature };
+      });
+      if (locked.kind === "no-locks") {
+        setError({
+          code: "no-web-locks",
+          message:
+            "This browser cannot lock orders across tabs (Web Locks API), so Edge Desk will not open the " +
+            "wallet. Use a current Chrome, Firefox, Safari or Edge.",
+        });
+        return;
       }
-      t = step(t, { type: "sent", signature });
-      commit(t);
+      if (locked.kind === "busy") {
+        setError({ code: "pending-order", message: "Another tab is placing an order for this wallet." });
+        return;
+      }
+      const r = locked.value;
+      if (r.kind === "pending") {
+        setError({ code: "pending-order", message: "An earlier order for this wallet is still pending." });
+        return;
+      }
+      if (r.kind === "storage") {
+        setError({
+          code: "storage-unavailable",
+          message:
+            "The pending order could not be saved in this browser (storage full or blocked), so the wallet " +
+            "was not asked to sign. Allow site storage and try again.",
+        });
+        return;
+      }
+      if (r.kind !== "sent") return;
+      const signature = r.signature;
       await confirm(t, signature);
     } catch {
       // TicketError already surfaced by step().
@@ -315,7 +490,11 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
   const left = ticket ? secondsLeft(ticket, now) : 0;
   const state = ticket?.state ?? "draft";
   const holdSec = ticket ? Math.ceil(requoteHoldMs(ticket, now) / 1000) : 0;
+  const pendingBlocks = blocksNewOrder(pending);
+  const showPending =
+    !!pending && (pending.ticketId !== ticket?.id || pending.state === "unknown" || !ticket);
   const locked =
+    pendingBlocks ||
     state === "awaiting-signature" ||
     state === "sent" ||
     state === "confirmed" ||
@@ -335,6 +514,7 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
     formMatches,
     hasAccount: !!account,
     busy: busy !== null,
+    pendingOrder: pendingBlocks,
     nowMs: now,
   });
   const limits = ticket?.limits ?? DEFAULT_TICKET_LIMITS;
@@ -382,6 +562,46 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
           </button>
         </div>
 
+        {showPending && pending && (
+          <div
+            role="status"
+            className="mt-4 rounded border border-warn/60 bg-warn/10 px-3 py-2 text-xs text-warn"
+          >
+            <p>
+              {isResolved(pending) ? "Last order" : "Pending order"}: {pending.summary.side}{" "}
+              {pending.summary.baseUnits} {pending.summary.symbol}, limit {usd(pending.summary.worstPriceUsd)}{" "}
+              · {PENDING_LABEL[pending.state]} · {fmtAge(Math.max(0, (now - pending.createdAtMs) / 1000))} ago
+            </p>
+            {pending.signature && (
+              <a
+                className="num mt-1 inline-block underline"
+                href={solscanTx(pending.signature)}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {shortAddress(pending.signature)} on Solscan
+              </a>
+            )}
+            {pendingBlocks && (
+              <p className="mt-1">New orders for this wallet are blocked until it resolves.</p>
+            )}
+            {!pending.signature && !isResolved(pending) && (
+              <p className="mt-1">
+                No signature was returned: check your wallet's activity or the explorer for this wallet before
+                trading again.
+              </p>
+            )}
+            <button
+              type="button"
+              onClick={async () => setDismissMsg(await dismiss())}
+              className="mt-2 rounded border border-line px-2 py-0.5 text-dim hover:text-ink"
+            >
+              {isResolved(pending) ? "Dismiss" : "Dismiss (checks it can no longer land)"}
+            </button>
+            {dismissMsg && <p className="mt-1">Not dismissed: {dismissMsg}</p>}
+          </div>
+        )}
+
         {blocked && (
           <p className="mt-4 rounded border border-warn/50 bg-warn/10 px-3 py-2 text-warn">{blocked}</p>
         )}
@@ -412,7 +632,8 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
 
         {source.kind === "copy-trade" && (
           <p className="mt-3 text-dim">
-            Copying a trader&apos;s position needs the leaderboard (spec 008). Use a manual order meanwhile.
+            Copying a trader is manual: pick a market and side yourself. Nothing is copied or placed
+            automatically.
           </p>
         )}
 

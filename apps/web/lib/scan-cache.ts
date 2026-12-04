@@ -1,4 +1,4 @@
-import { type Envelope, runScan } from "@edge-desk/recorder";
+import { type Envelope, protocolFeeFromEnv, runScan } from "@edge-desk/recorder";
 
 const TTL_MS = 5_000;
 const ERROR_TTL_MS = 2_000;
@@ -40,5 +40,11 @@ export function createScanCache(
   };
 }
 
-/** Fixture World data unless WORLD_API_KEY is set. */
-export const getScan = createScanCache(() => runScan({ fixtures: !process.env.WORLD_API_KEY }));
+/** Fixture World data unless WORLD_API_KEY is set; WORLD_PROTOCOL_FEE (if set) verifies fees. */
+export const getScan = createScanCache(() => {
+  const fee = protocolFeeFromEnv();
+  return runScan({
+    fixtures: !process.env.WORLD_API_KEY,
+    ...(fee === undefined ? {} : { protocolFeePerContract: fee }),
+  });
+});

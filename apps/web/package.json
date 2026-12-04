@@ -15,6 +15,7 @@
     "@edge-desk/recorder": "workspace:*",
     "@edge-desk/ticket": "workspace:*",
     "@edge-desk/venue-phoenix": "workspace:*",
+    "@edge-desk/venue-world": "workspace:*",
     "@solana/addresses": "8.6.0",
     "@wallet-standard/app": "^1.1.1",
     "@wallet-standard/base": "^1.1.1",

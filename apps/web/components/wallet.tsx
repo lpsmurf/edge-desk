@@ -14,6 +14,7 @@ import {
   sortWallets,
   WalletError,
 } from "@/lib/wallet";
+import { SignTest } from "./sign-test";
 
 interface WalletState {
   wallets: Wallet[];
@@ -130,6 +131,7 @@ export function WalletButton() {
         <span className="num rounded bg-line/40 px-1.5 py-0.5 text-ink" title={account.address}>
           {shortAddress(account.address)}
         </span>
+        <SignTest wallet={wallet} account={account} />
         <button type="button" onClick={() => void disconnect()} className={`${btn} text-dim`}>
           Disconnect
         </button>

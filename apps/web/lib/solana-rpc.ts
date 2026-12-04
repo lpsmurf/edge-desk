@@ -109,3 +109,55 @@ export async function getSignatureStatus(signature: string, opts: RpcOptions): P
   const c = s.confirmationStatus;
   return c === "processed" || c === "confirmed" || c === "finalized" ? c : "pending";
 }
+
+/**
+ * Like {@link getSignatureStatus}, but searching the full transaction history and telling "not
+ * found" apart from "found, not yet confirmed". Used to decide that an expired order did not land.
+ */
+export async function lookupSignature(
+  signature: string,
+  opts: RpcOptions,
+): Promise<{ found: boolean; status: SignatureStatus }> {
+  const result = await rpcCall<{
+    value: ({ err: unknown; confirmationStatus?: string | null } | null)[];
+  }>("getSignatureStatuses", [[signature], { searchTransactionHistory: true }], opts);
+  const s = result.value[0];
+  if (!s) return { found: false, status: "pending" };
+  if (s.err !== null && s.err !== undefined) return { found: true, status: "failed" };
+  const c = s.confirmationStatus;
+  // Found in history without a commitment level: old enough to be rooted.
+  return { found: true, status: c === "processed" || c === "confirmed" ? c : "finalized" };
+}
+
+/** Current block height at the given commitment. */
+async function getBlockHeight(commitment: "finalized" | "confirmed", opts: RpcOptions): Promise<number> {
+  const h = await rpcCall<unknown>("getBlockHeight", [{ commitment }], opts);
+  if (typeof h !== "number" || !Number.isSafeInteger(h) || h < 0) throw new RpcError("rpc-error");
+  return h;
+}
+
+/** Current block height at "finalized" commitment. */
+export const getFinalizedBlockHeight = (opts: RpcOptions): Promise<number> =>
+  getBlockHeight("finalized", opts);
+
+/**
+ * Current block height at "confirmed" commitment: the reference for checking a ticket's claimed
+ * lastValidBlockHeight before the wallet is asked.
+ */
+export const getConfirmedBlockHeight = (opts: RpcOptions): Promise<number> =>
+  getBlockHeight("confirmed", opts);
+
+/**
+ * isBlockhashValid at "confirmed" commitment. Not "finalized": a recent, not-yet-finalized blockhash
+ * reads as invalid there although a transaction using it can still land; at "confirmed" it reads as
+ * valid, so it keeps blocking a dismissal.
+ */
+export async function isBlockhashValid(blockhash: string, opts: RpcOptions): Promise<boolean> {
+  const r = await rpcCall<{ value?: unknown }>(
+    "isBlockhashValid",
+    [blockhash, { commitment: "confirmed" }],
+    opts,
+  );
+  if (typeof r?.value !== "boolean") throw new RpcError("rpc-error");
+  return r.value;
+}

@@ -20,10 +20,16 @@
     "@edge-desk/core": "workspace:*",
     "@edge-desk/recorder": "workspace:^",
     "@edge-desk/ticket": "workspace:*",
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@edge-desk/venue-phoenix": "workspace:*",
+    "@edge-desk/venue-polymarket": "workspace:*",
+    "@edge-desk/venue-world": "workspace:*",
+    "@modelcontextprotocol/server": "2.4.0",
     "zod": "^4.6.7"
   },
   "bin": {
     "edge": "./dist/cli.js"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.4.0"
   }
 }

@@ -1,0 +1,31 @@
+{
+  "_synthetic": "HAND-MADE test fixture, not Polymarket data. Shape of Gamma GET /markets (one moneyline market of an NBA game).",
+  "markets": [
+    {
+      "slug": "nba-cle-chi-2026-12-03",
+      "question": "Cavaliers vs. Bulls",
+      "sportsMarketType": "moneyline",
+      "gameStartTime": "2026-12-04 01:00:00+00",
+      "outcomes": "[\"Cavaliers\", \"Bulls\"]",
+      "clobTokenIds": "[\"1001\", \"1002\"]",
+      "groupItemTitle": null,
+      "closed": false,
+      "active": true,
+      "acceptingOrders": true,
+      "bestBid": 0.6,
+      "bestAsk": 0.62,
+      "events": [{ "slug": "nba-cle-chi-2026-12-03", "title": "Cavaliers vs. Bulls", "closed": false }]
+    },
+    {
+      "slug": "nba-cle-chi-2026-12-03-spread-home-4pt5",
+      "question": "Spread: Cavaliers (-4.5)",
+      "sportsMarketType": "spreads",
+      "gameStartTime": "2026-12-04 01:00:00+00",
+      "outcomes": "[\"Cavaliers\", \"Bulls\"]",
+      "clobTokenIds": "[\"1003\", \"1004\"]",
+      "closed": false,
+      "acceptingOrders": true,
+      "events": [{ "slug": "nba-cle-chi-2026-12-03", "title": "Cavaliers vs. Bulls", "closed": false }]
+    }
+  ]
+}

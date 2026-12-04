@@ -1,0 +1,55 @@
+{
+  "accounts": {
+    "CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH": {
+      "isInitialized": true,
+      "marketLedger": "EuN449EkoqQsvgtYB2eNQJpWEhJsfkU5XPay1zK15Wnj",
+      "noMint": "8oFmBag6qzn7PbbL8qjzPr3qn57v9HT1MZTATVrYRADk",
+      "redemptionStatus": null,
+      "yesMint": "8Mdc49VoBihKXDbSgk81FBWKSLQ7UTteUum9SGh3T2Py"
+    }
+  },
+  "canCloseEarly": true,
+  "closeTime": 1798750800,
+  "closedAt": null,
+  "disputeWindowSeconds": 300,
+  "earlyCloseCondition": null,
+  "eventTicker": "WXBTCYR-26LOW",
+  "expirationTime": 4102444800,
+  "fractionalTradingEnabled": false,
+  "kind": "world_markets",
+  "marketType": "binary",
+  "metadata": {
+    "_v": 1,
+    "chainlink_market_id": "50d4617e966e9bb916e4ce2b76a380ab944c92606fb493e9c6e56ed905881ec4",
+    "dispute_length_seconds": 300
+  },
+  "noAsk": "0.76255848",
+  "noBid": "0.73745389",
+  "noSubTitle": "No",
+  "openInterest": 237228103,
+  "openInterestFp": "237228103",
+  "openTime": 1788307200,
+  "result": "",
+  "rulesPrimary": {
+    "template": "Resolves YES if the price of Bitcoin (BTC/USD) trades {threshold} at any point during 2026; otherwise resolves NO.",
+    "tokens": { "threshold": { "type": "string", "value": "below $45,000" } }
+  },
+  "rulesSecondary": {
+    "template": "The Bitcoin price is the BTC/USD price reported on-chain by Chainlink; the lowest price reached at any time during 2026 determines resolution.",
+    "tokens": {}
+  },
+  "status": "active",
+  "subtitle": "",
+  "ticker": "WXBTCYR-26LOW-B45K",
+  "title": "Below $45,000",
+  "trades24h": 3,
+  "tradesTotal": 94,
+  "uniqueTraders": 73,
+  "updatedAt": 1788479461,
+  "volume": 265535059,
+  "volume24hFp": "4982554",
+  "volumeFp": "265535059",
+  "yesAsk": "0.26255385",
+  "yesBid": "0.23725024",
+  "yesSubTitle": "Yes"
+}

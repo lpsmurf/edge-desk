@@ -12,6 +12,8 @@
       "!.agent",
       "!.agents",
       "!specs",
+      "!packages/venue-world/fixtures/mcp/sports/world-games.json",
+      "!services/recorder/fixtures/world-history",
       "!**/*.md"
     ]
   },

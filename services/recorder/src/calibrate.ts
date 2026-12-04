@@ -1,6 +1,6 @@
 // Calibration backtest: fair-value model vs. what Phoenix prices did, per asset x window x offset.
 // Run: pnpm --filter @edge-desk/recorder calibrate [--assets BTC,ETH,SOL] [--days 7] [--windows 15,60]
-//        [--ledger data/calibration.jsonl] [--no-write]
+//        [--ledger <path>] (default <repo>/data/calibration.jsonl) [--no-write]
 // Read-only against Phoenix; writes calibration-point events to a local ledger unless --no-write.
 import { parseArgs } from "node:util";
 import {
@@ -16,6 +16,7 @@ import {
   type WindowSkipReason,
 } from "@edge-desk/core";
 import { createPhoenixReader } from "@edge-desk/venue-phoenix";
+import { calibrationLedgerPath } from "./paths.js";
 import { openLedgerWriter } from "./store.js";
 
 const MINUTE_MS = 60_000;
@@ -39,7 +40,7 @@ async function main(): Promise<void> {
       assets: { type: "string", default: "BTC,ETH,SOL" },
       days: { type: "string", default: "7" },
       windows: { type: "string", default: "15,60" },
-      ledger: { type: "string", default: "data/calibration.jsonl" },
+      ledger: { type: "string", default: calibrationLedgerPath() },
       "no-write": { type: "boolean", default: false },
     },
   });

@@ -1,9 +1,10 @@
 // Ledger report: everything printed is computed from ledger events only (spec 002 FR-007).
-// Run: pnpm --filter @edge-desk/recorder report --ledger data/ledger.jsonl
+// Run: pnpm --filter @edge-desk/recorder report [--ledger <path>] (default <repo>/data/ledger.jsonl)
 // Read-only: never writes or locks the ledger.
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { type LedgerSummary, parseLedger, summarizeLedger } from "@edge-desk/core";
+import { paperLedgerPath } from "./paths.js";
 import { readLedgerText } from "./store.js";
 
 const f = (n: number | null, d = 4): string => (n === null ? "-" : n.toFixed(d));
@@ -51,7 +52,7 @@ export function formatReport(s: LedgerSummary, skipped: number, path: string): s
 }
 
 async function main(): Promise<void> {
-  const { values } = parseArgs({ options: { ledger: { type: "string", default: "data/ledger.jsonl" } } });
+  const { values } = parseArgs({ options: { ledger: { type: "string", default: paperLedgerPath() } } });
   const path = values.ledger as string;
   const text = await readLedgerText(path);
   if (text === "") {
