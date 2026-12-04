@@ -855,13 +855,13 @@ async function preparePhoenix(
   };
 }
 
-/** payboxRequestId / txSignature of every world-fill in the ledger text, keyed "rid:" / "sig:". */
 /** errno code of an fs error ("ENOENT"); never the message, which embeds absolute paths. */
 function fsErrorCode(err: unknown): string {
   const code = (err as { code?: unknown } | null)?.code;
   return typeof code === "string" ? code : "unknown error";
 }
 
+/** payboxRequestId / txSignature of every world-fill in the ledger text, keyed "rid:" / "sig:". */
 function worldFillIds(text: string): Set<string> {
   const set = new Set<string>();
   for (const e of parseLedger(text).events) {
@@ -2035,7 +2035,18 @@ export function createHandlers(
 
     async ledgerSummary() {
       const paths = ledgerPaths();
-      const calibration = await readLedgerText(paths.calibration);
+      // fs errors carry absolute paths in their message; report only the display path and errno code.
+      const unreadable = (path: string, err: unknown): LedgerSummaryResult => ({
+        available: false,
+        reason: `cannot read the ledger ${displayPath(path)} (${fsErrorCode(err)})`,
+        command: CALIBRATE_COMMAND,
+      });
+      let calibration: string;
+      try {
+        calibration = await readLedgerText(paths.calibration);
+      } catch (err) {
+        return unreadable(paths.calibration, err);
+      }
       if (calibration === "") {
         return {
           available: false,
@@ -2043,7 +2054,12 @@ export function createHandlers(
           command: CALIBRATE_COMMAND,
         };
       }
-      const paper = await readLedgerText(paths.paper);
+      let paper: string;
+      try {
+        paper = await readLedgerText(paths.paper);
+      } catch (err) {
+        return unreadable(paths.paper, err);
+      }
       const sources =
         paper === ""
           ? [displayPath(paths.calibration)]

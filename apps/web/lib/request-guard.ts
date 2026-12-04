@@ -59,15 +59,36 @@ export function checkHost(headers: Headers, env: Env = process.env): GuardReject
 }
 
 /**
+ * The request's own origin as a URL: scheme + Host header. Loopback hosts use the scheme the
+ * request arrived on (`requestProtocol`, http in dev); any other (allowed, hosted) host is served
+ * over https. Null when the Host is missing or not allowed.
+ */
+function ownOrigin(headers: Headers, requestProtocol: string, env: Env): URL | null {
+  const host = normalizeHost(headers.get("host"));
+  if (!isAllowedHost(host, env)) return null;
+  const scheme = LOCAL_HOSTNAMES.has(hostname(host)) ? requestProtocol : "https:";
+  try {
+    return new URL(`${scheme}//${host}`);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Same-origin gate for /api: runs before the rate limiter so a cross-site no-cors request cannot
- * spend the shared bucket. Browsers always send Sec-Fetch-Site / Origin on cross-site requests;
- * non-browser clients (curl, MCP) send neither and pass.
+ * spend the shared bucket. A cross-site Sec-Fetch-Site is refused; an Origin must equal the
+ * request's own origin exactly (scheme, hostname and effective port), not merely be an allowed
+ * host: another local port (localhost:9999) is a different origin.
+ * Requests with neither Origin nor Sec-Fetch-Site pass on purpose: browsers send at least one of
+ * them on every cross-site request, so only non-browser clients (curl, the MCP server, the CLI)
+ * arrive headerless, and those are not a CSRF vector; the Host allowlist still applies to them.
  */
 export function checkSameOrigin(
   method: string,
   pathname: string,
   headers: Headers,
   env: Env = process.env,
+  requestProtocol = "http:",
 ): GuardRejection | null {
   const crossSite: GuardRejection = {
     status: 403,
@@ -78,13 +99,21 @@ export function checkSameOrigin(
   if (site !== null && site !== "same-origin" && site !== "none") return crossSite;
   const origin = headers.get("origin");
   if (origin !== null) {
-    let host: string;
+    let from: URL;
     try {
-      host = new URL(origin).host;
+      from = new URL(origin);
     } catch {
       return crossSite;
     }
-    if (!isAllowedHost(host, env)) return crossSite;
+    const own = ownOrigin(headers, requestProtocol, env);
+    if (
+      own === null ||
+      from.protocol !== own.protocol ||
+      from.hostname !== own.hostname ||
+      from.port !== own.port
+    ) {
+      return crossSite;
+    }
   }
   if (method === "POST" && pathname === "/api/ticket/phoenix") {
     const type = (headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase();

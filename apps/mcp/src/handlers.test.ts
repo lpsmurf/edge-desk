@@ -283,6 +283,31 @@ describe("handlers", () => {
         expect(r.report).toContain("Calibration (2 backtest points)");
       }
     });
+
+    it("a ledger read error reports the file name and errno code, never the absolute path", async () => {
+      // A path through a regular file fails with ENOTDIR (like <checkout>/AGENTS.md/ledger.jsonl).
+      const file = join(dir, "AGENTS.md");
+      writeFileSync(file, "x");
+      const calBad = createHandlers(env("live"), () => ({
+        calibration: join(file, "calibration.jsonl"),
+        paper: join(dir, "ledger.jsonl"),
+      }));
+      const r1 = await calBad.ledgerSummary();
+      expect(r1).toEqual({
+        available: false,
+        reason: "cannot read the ledger calibration.jsonl (ENOTDIR)",
+        command: "pnpm --filter @edge-desk/recorder calibrate",
+      });
+      const cal = join(dir, "calibration.jsonl");
+      writeFileSync(cal, `${JSON.stringify(point("a", 0.8, true))}\n`);
+      const paperBad = createHandlers(env("live"), () => ({
+        calibration: cal,
+        paper: join(file, "ledger.jsonl"),
+      }));
+      const r2 = await paperBad.ledgerSummary();
+      expect(r2).toMatchObject({ available: false, reason: "cannot read the ledger ledger.jsonl (ENOTDIR)" });
+      expect(JSON.stringify([r1, r2])).not.toContain(dir);
+    });
   });
 });
 

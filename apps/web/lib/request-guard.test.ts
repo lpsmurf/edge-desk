@@ -49,7 +49,31 @@ describe("same-origin gate", () => {
     expect(get({ "sec-fetch-site": "same-origin" })).toBeNull();
     expect(get({ "sec-fetch-site": "none" })).toBeNull();
     expect(get({})).toBeNull();
-    expect(get({ origin: "http://localhost:3055" })).toBeNull();
+    expect(get({ host: "localhost:3055", origin: "http://localhost:3055" })).toBeNull();
+  });
+  it("requires Origin to equal the request's own origin, not just an allowed host", () => {
+    // Codex P2: another local port is another origin.
+    expect(get({ host: "localhost:3055", origin: "http://localhost:9999" })?.status).toBe(403);
+    expect(get({ host: "localhost:3055", origin: "https://localhost:3055" })?.status).toBe(403);
+    expect(get({ host: "localhost:3055", origin: "http://127.0.0.1:3055" })?.status).toBe(403);
+    expect(get({ origin: "http://localhost:3055" })?.status).toBe(403); // no Host to compare with
+    expect(get({ host: "[::1]:3055", origin: "http://[::1]:3055" })).toBeNull();
+    expect(
+      checkSameOrigin(
+        "GET",
+        "/api/x",
+        h({ host: "localhost", origin: "https://localhost:443" }),
+        {},
+        "https:",
+      ),
+    ).toBeNull();
+    const env = { EDGE_ALLOWED_HOSTS: "demo.example.com" };
+    const hosted = (origin: string) =>
+      checkSameOrigin("GET", "/api/x", h({ host: "demo.example.com", origin }), env, "http:");
+    expect(hosted("https://demo.example.com")).toBeNull();
+    expect(hosted("http://demo.example.com")?.status).toBe(403);
+    expect(hosted("https://demo.example.com:8443")?.status).toBe(403);
+    expect(hosted("https://localhost")?.status).toBe(403);
   });
   it("requires application/json for POST /api/ticket/phoenix", () => {
     const post = (ct?: string) =>
