@@ -20,6 +20,8 @@ export const leaderboardPath = (): string => resolve(DATA_DIR, "leaderboard.json
 export const tradersCachePath = (): string => resolve(DATA_DIR, "traders.json");
 /** Directory of snapshots saved by `world-snapshot` (raw World MCP output + validated snapshot). */
 export const worldSnapshotDir = (): string => resolve(DATA_DIR, "world-mcp");
+/** Committed World quote history (spec 015 T001) read by `world-calibration` and `world-mm-sim`. */
+export const worldHistoryDir = (): string => resolve(REPO_ROOT, "services/recorder/fixtures/world-history");
 
 export const CALIBRATE_COMMAND = "pnpm --filter @edge-desk/recorder calibrate";
 export const LEADERBOARD_COMMAND = "pnpm --filter @edge-desk/recorder leaderboard";

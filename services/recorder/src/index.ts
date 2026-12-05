@@ -17,6 +17,7 @@ export {
   paperLedgerPath,
   REPO_ROOT,
   WORLD_SNAPSHOT_COMMAND,
+  worldHistoryDir,
   worldSnapshotDir,
 } from "./paths.js";
 export { formatReport } from "./report.js";
@@ -35,3 +36,14 @@ export {
   SUPPORTED_SERIES,
 } from "./run-scan.js";
 export { openLedgerWriter, readLedgerText } from "./store.js";
+export {
+  buildRows,
+  loadMarkets,
+  loadPhoenix,
+  openBases,
+  PHOENIX_FILE,
+  type PhoenixFile,
+  type WorldMarketFile,
+} from "./world-calibration-lib.js";
+export { buildMmSimReport, type MmSimReport, type MmSimRun, SIM_LABEL } from "./world-mm-sim.js";
+export type { FillRule, SimTotals } from "./world-mm-sim-lib.js";
