@@ -10,6 +10,12 @@ coverage/
 .env
 .env.*
 !.env.example
+# key material (Solana keypairs, certificates) must never be committed
+*.pem
+*.key
+*.p12
+*keypair*.json
+id.json
 
 # local data from the recorder
 data/
