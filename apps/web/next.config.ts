@@ -15,6 +15,11 @@ const config: NextConfig = {
   poweredByHeader: false,
   // The recorder reads fixture files relative to its own location; load it from node_modules as-is.
   serverExternalPackages: ["@edge-desk/recorder"],
+  // The evidence routes read the committed World recordings at runtime; ship them with those routes.
+  outputFileTracingIncludes: {
+    "/api/world-calibration": ["../../services/recorder/fixtures/world-history/*.json"],
+    "/api/world-mm-sim": ["../../services/recorder/fixtures/world-history/*.json"],
+  },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },
