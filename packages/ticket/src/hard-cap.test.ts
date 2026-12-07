@@ -16,10 +16,10 @@ describe("$100 hard notional cap", () => {
     const r = checkPhoenixQuote(
       {
         symbol: "SOL",
-        side: "long",
+        side: "short",
         baseUnits: 2,
         markPriceUsd: 150,
-        worstPriceUsd: 150.75,
+        worstPriceUsd: 149.25,
         oraclePriceUsd: 150,
         maxSlippageBps: 50,
         builtAt: new Date(now).toISOString(),

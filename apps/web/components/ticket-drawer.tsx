@@ -19,7 +19,7 @@ import {
   verifyOrderTx,
 } from "@edge-desk/ticket";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { approveAction, lateBySec, nextPollDelay, sameRequest } from "@/lib/approve";
+import { approveAction, canAskWallet, lateBySec, nextPollDelay, sameRequest } from "@/lib/approve";
 import { fmtAge } from "@/lib/format";
 import { hedgePlanForIdea } from "@/lib/hedge-from-idea";
 import {
@@ -417,6 +417,8 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
       // store, writing the pending record (read back), the wallet prompt and storing the signature.
       // No Web Locks or a record that cannot be stored: refuse before the wallet is asked.
       const locked = await withWalletOrderLock(account.address, async () => {
+        // Re-checked here, after the async checks above: no pending record and no prompt once expired.
+        if (!canAskWallet(data.summary, asking.quote, Date.now())) return { kind: "expired" as const };
         const record = pendingFromTicket(
           readPendingOrder(account.address),
           asking,
@@ -477,6 +479,14 @@ export function TicketDrawer({ source, onClose }: { source: TicketSource; onClos
         return;
       }
       const r = locked.value;
+      if (r.kind === "expired") {
+        setError({
+          code: "ticket-expired",
+          message:
+            "The quote expired before the wallet opened, so it was not asked to sign. Refresh the quote and review it.",
+        });
+        return;
+      }
       if (r.kind === "pending") {
         setError({ code: "pending-order", message: "An earlier order for this wallet is still pending." });
         return;
