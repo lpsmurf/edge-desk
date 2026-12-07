@@ -1,4 +1,4 @@
-// "the agent prepares, you approve in Solflare": a link that carries ONLY an order request.
+// "Your agent prepares, you approve in Solflare": a link that carries ONLY an order request.
 // Never put tx bytes, a wallet address, a signature or a key in it; parsing ignores any extra param.
 import { pinnedPhoenixMarket } from "./phoenix-markets.js";
 import { DEFAULT_TICKET_LIMITS, type TicketRequest, type TicketSide } from "./state.js";

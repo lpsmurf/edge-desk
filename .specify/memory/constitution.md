@@ -40,7 +40,7 @@ tested. Venue packages never import each other; only `packages/ticket` combines 
 - Secrets live in macOS Keychain or host environment variables. Only an empty `.env.example` is committed.
 - API keys (World, odds providers) stay server-side behind a rate-limited proxy; never shipped to the browser.
 - Before a ticket is shown for signing, the quote is re-fetched and checked against the ticket's limits.
-- Any change to transaction building, fees or signing gets a second review (Codex) in addition to the the agent review.
+- Any change to transaction building, fees or signing gets a second review (Codex) in addition to the AI code review.
 - `cso` / `security-review` run on the release branch before submission.
 
 ## Development Workflow

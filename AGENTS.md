@@ -1,6 +1,6 @@
 # AGENTS.md — Edge Desk
 
-Rules for every agent (the agent, Codex, Kimi) working in this repo. The constitution in
+Rules for every AI coding agent working in this repo. The constitution in
 `.specify/memory/constitution.md` wins where anything conflicts.
 
 ## Before you change code

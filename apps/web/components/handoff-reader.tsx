@@ -6,7 +6,7 @@ import { useEffect, useRef } from "react";
 export type HandoffState = HandoffParse;
 
 /**
- * Reads a "the agent prepares, you approve" link once, hands the validated request to the page and
+ * Reads a "Your agent prepares, you approve" link once, hands the validated request to the page and
  * strips the params so a reload does not re-open the drawer. Renders nothing; never quotes or signs.
  */
 export function HandoffReader({ onHandoff }: { onHandoff: (h: HandoffState) => void }) {

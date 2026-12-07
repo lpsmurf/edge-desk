@@ -1,4 +1,4 @@
-// Hand-off link for "the agent prepares, you approve in Solflare". Pure: validates and builds a URL
+// Hand-off link for "Your agent prepares, you approve in Solflare". Pure: validates and builds a URL
 // that carries only the order request. Nothing here signs, sends or touches a wallet.
 import { buildHandoffUrl, type HandoffRequest, validateHandoff } from "@edge-desk/ticket";
 

@@ -1,6 +1,6 @@
 # Edge Desk — build plan
 
-Working name; change it before the repo goes public.
+This is the build plan written on 2 Dec. What shipped is in the README; the name Edge Desk is final.
 
 **Hackathon:** Solana "Perps and Prediction Markets". Submissions close **Tue 8 Dec 2026, 16:00 ET (22:00 CET)**.
 **Judges:** World (world.xyz prediction markets), Phoenix (perps), Solflare (wallet).
@@ -84,11 +84,11 @@ edge-desk/
 ├── services/
 │   ├── recorder/              logs quotes, fair values and outcomes (paper ledger)
 │   └── altfins-export/        reads signals.jsonl, writes scored cards
-├── skill/                     SKILL.md for the MCP client / Solana Agent Kit
+├── skill/                     SKILL.md for MCP clients / Solana Agent Kit
 ├── docs/                      PLAN.md, architecture.md, security.md, demo-script.md
 ├── .github/                   workflows, PR and issue templates, dependabot.yml
 ├── .env.example               empty values only
-├── AGENTS.md  agent.md  README.md  LICENSE  SECURITY.md
+├── AGENTS.md  README.md  LICENSE  SECURITY.md
 ```
 
 Rules that keep it clean:
@@ -98,7 +98,7 @@ Rules that keep it clean:
 
 ## 5. Spec Kit workflow
 
-Spec Kit (`specify`) is not installed on this Mac yet; install with `uv tool install specify-cli --from git+https://github.com/github/spec-kit.git`, then `specify init --here --ai agent`.
+Spec Kit (`specify`) is not installed on this Mac yet; install with `uv tool install specify-cli --from git+https://github.com/github/spec-kit.git`, then `specify init --here --ai codex`.
 
 **Constitution** (`.specify/memory/constitution.md`), short, six gates:
 1. Non-custodial: the user signs every transaction in their own wallet.
@@ -140,7 +140,7 @@ Spec Kit (`specify`) is not installed on this Mac yet; install with `uv tool ins
 | Thu 3 Dec | Specs 001 and 002 | Scanner lists live markets with fair value and edge; recorder is logging |
 | Fri 4 Dec | Specs 003 and 004 | One small real hedged trade signed in Solflare, with builder fees landing |
 | Sat 5 Dec | Spec 005 | Terminal deployed; a stranger can go from idea to ticket |
-| Sun 6 Dec | Specs 006 and 007 | the MCP client lists ideas and prepares a ticket through the MCP |
+| Sun 6 Dec | Specs 006 and 007 | An MCP client lists ideas and prepares a ticket through the MCP |
 | Mon 7 Dec | Spec 008 if data allows. Security review, fixes, README, demo script | `cso` findings fixed or documented; release candidate tagged |
 | Tue 8 Dec | Record video, submit by 12:00 ET | Submission confirmed, four hours of buffer |
 
@@ -148,23 +148,23 @@ Spec Kit (`specify`) is not installed on this Mac yet; install with `uv tool ins
 
 ## 8. Who builds what
 
-Planning was done on agent. The build session runs on agent as orchestrator: it owns the specs, reviews every PR, and hands each task to the cheapest agent that can do it.
+The build session runs as an orchestrator: it owns the specs, reviews every PR, and hands each task to the cheapest agent that can do it.
 
 | Work | Agent | Model |
 |---|---|---|
-| Specs, architecture decisions, pricing model design, PR review, merge | Orchestrator (main session) | agent |
-| Mapping code to port from `polysharp` and `altfins-bots` | `core-investigator` | agent |
-| API and SDK doc lookups (World, Phoenix Rise, Solflare adapter) | `main-researcher` | agent |
-| Well-specified code: venue clients, ticket builder, web views, MCP tools | `implementer` | agent |
-| Hard or risky code: Up/Down pricing, hedge sizing, transaction assembly | `implementer` | agent |
-| Running tests, builds and linters against `main` | `qa-test` | agent |
-| Independent diff review before each PR | `code-review` | agent |
+| Specs, architecture decisions, pricing model design, PR review, merge | Orchestrator (main session) | AI agent |
+| Mapping code to port from `polysharp` and `altfins-bots` | `core-investigator` | AI agent |
+| API and SDK doc lookups (World, Phoenix Rise, Solflare adapter) | `main-researcher` | AI agent |
+| Well-specified code: venue clients, ticket builder, web views, MCP tools | `implementer` | AI agent |
+| Hard or risky code: Up/Down pricing, hedge sizing, transaction assembly | `implementer` | AI agent |
+| Running tests, builds and linters against `main` | `qa-test` | AI agent |
+| Independent diff review before each PR | `code-review` | AI agent |
 | Second opinion on transaction and fee code; bulk mechanical work (CI, templates, test scaffolds) | Codex, through the AX task board (`delegate-work`) | Codex default |
 
 Rules:
 - One worktree per concurrent task (`wt switch -c`), one branch and one PR per spec.
 - Two agents never write the same files at once; `packages/core` is finished before venue work fans out.
-- Anything that touches signing or fees gets a Codex review on top of the the agent review.
+- Anything that touches signing or fees gets a Codex review on top of the AI code review.
 - No agent runs with approvals bypassed.
 
 Setup still missing on this Mac: `pnpm` (`npm i -g pnpm` or `corepack enable`) and Spec Kit's `specify`.

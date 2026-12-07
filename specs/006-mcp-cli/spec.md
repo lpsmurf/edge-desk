@@ -5,7 +5,7 @@
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - An agent asks for mispriced markets (Priority: P1)
-In the MCP client (or any MCP client), a user asks "what's mispriced on World right now?". The agent calls `list_ideas` and gets ranked ideas with net edge, reasons and data ages, and can call `explain_idea` for the inputs and fee breakdown.
+In any MCP client, a user asks "what's mispriced on World right now?". The agent calls `list_ideas` and gets ranked ideas with net edge, reasons and data ages, and can call `explain_idea` for the inputs and fee breakdown.
 
 **Independent Test**: Start the MCP server over stdio, call `list_ideas` in fixture mode, and receive schema-valid ideas with `dataMode: "fixture"`.
 
@@ -16,7 +16,7 @@ The agent calls `prepare_ticket` for an actionable idea, a Phoenix hedge, or a c
 `edge ideas`, `edge explain <id>`, `edge ticket <id>`, `edge leaderboard`, `edge calibration` print the same data as the MCP tools, with `--json`.
 
 ### User Story 4 - Skill package (Priority: P2)
-`skill/SKILL.md` lets the MCP client / Solana Agent Kit users install the tools, with safety notes (no keys, prepare-only).
+`skill/SKILL.md` lets MCP-client and Solana Agent Kit users install the tools, with safety notes (no keys, prepare-only).
 
 ### Edge Cases
 - No World key: tools return fixture data clearly labelled; `prepare_ticket` refuses for fixture ideas.
@@ -31,7 +31,7 @@ The agent calls `prepare_ticket` for an actionable idea, a Phoenix hedge, or a c
 - **FR-005**: Each tool result includes `dataMode` and `generatedAt`.
 
 ## Success Criteria *(mandatory)*
-- **SC-001**: `your MCP client's add command: node apps/mcp/dist/index.js` works and the tools list in the MCP client.
+- **SC-001**: Adding `node apps/mcp/dist/index.js` as an MCP server works and the tools list in the MCP client.
 - **SC-002**: Handler unit tests cover every tool incl. error paths; an in-process MCP client test calls each tool.
 
 ## Assumptions

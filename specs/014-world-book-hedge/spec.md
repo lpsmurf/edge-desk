@@ -7,7 +7,7 @@
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - "How much BTC am I really long or short across my World bets?" (Priority: P1)
-the agent reads `world_positions` for the user's wallet through World's MCP and passes it to Edge Desk's
+The agent reads `world_positions` for the user's wallet through World's MCP and passes it to Edge Desk's
 `world_book_exposure`. Edge Desk prices each crypto position (Up/Down from spec 011, barriers from 013), computes
 each position's delta to BTC (change in value per $1 move), sums them, and returns the book's net BTC delta in
 USD and BTC, plus a suggested Phoenix BTC perp order that would offset it.

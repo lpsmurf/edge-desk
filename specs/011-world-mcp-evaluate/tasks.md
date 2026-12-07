@@ -7,5 +7,5 @@
 - [ ] T005 [US1] mcp `evaluate_world_market` tool + `edge evaluate --world-json` CLI; evaluation id + input hash — *agent*
 - [ ] T006 [US1] Skill text: "With World's MCP" section — *agent*
 - [ ] T007 [US2] recorder `world-snapshot` command + web "Recorded live from World MCP" label — *agent*
-- [ ] T008 Live check: a the agent session with both MCPs prices the current hourly BTC market (manual, read-only) — *the agent*
+- [ ] T008 Live check: a the agent session with both MCPs prices the current hourly BTC market (manual, read-only) — *agent*
 - [ ] T009 Codex review of `depth.ts` and `evaluate.ts` (fees) — *Codex*

@@ -32,7 +32,7 @@ form agrees within 0.5 percentage points for 20 parameter sets; already-touched 
 - **FR-003**: The settlement rule MUST be parsed from World market data (`rulesPrimary` / `rulesSecondary`). Verified 2026-12-03 for `WXBTCYR-26LOW-B45K`: YES if Chainlink on-chain BTC/USD trades below the threshold at any point during 2026 (continuous touch, not daily close). Markets whose rules don't parse are unsupported.
 - **FR-004**: Year-to-date extreme MUST be an explicit input with source and time (World market metadata, a public price API, or user-confirmed), never inferred from 14 days of candles.
 - **FR-005**: Discrete monitoring correction (barrier shift by 0.5826·σ·√Δt) when settlement uses periodic closes.
-- **FR-006**: agent writes the maths; Codex reviews it.
+- **FR-006**: The orchestrator writes the maths; Codex reviews it.
 
 ## Success Criteria *(mandatory)*
 - **SC-001**: Closed form vs seeded Monte Carlo within 0.5 pp on 20 cases (tested).

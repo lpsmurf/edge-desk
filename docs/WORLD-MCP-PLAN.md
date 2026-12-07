@@ -7,7 +7,7 @@
 World is a judge, and World ships an MCP (through PayBox). Today Edge Desk prices World markets from
 fixtures because we have no World API key. World's MCP gives live markets, order books, quote history and
 positions with no key. These six specs make Edge Desk the analysis layer that sits next to World's MCP:
-the agent reads World through World's MCP, Edge Desk says what it is worth, and the user approves.
+The agent reads World through World's MCP, Edge Desk says what it is worth, and the user approves.
 
 ## What we verified on 2026-12-03 (read-only calls through PayBox)
 
@@ -27,12 +27,12 @@ the agent reads World through World's MCP, Edge Desk says what it is worth, and 
 
 | Spec | Feature | Priority | Depends on | Model |
 |---|---|---|---|---|
-| [011](../specs/011-world-mcp-evaluate/spec.md) | `evaluate_world_market`: Edge Desk prices a market the agent read from World's MCP, edge after the real spread | P1 | — | agent; agent for depth-walk maths |
+| [011](../specs/011-world-mcp-evaluate/spec.md) | `evaluate_world_market`: Edge Desk prices a market the agent read from World's MCP, edge after the real spread | P1 | — | agents |
 | [012](../specs/012-world-order-approval/spec.md) | World order prepared by Edge Desk, approved by the user in PayBox; optional Phoenix hedge in Solflare | P1 | 011 | agent; Codex review |
 | [013](../specs/013-barrier-pricer/spec.md) | Price year-high / year-low / above-$X touch markets | P2 | 011 | agent |
 | [014](../specs/014-world-book-hedge/spec.md) | Read World positions, compute BTC exposure, suggest a Phoenix hedge | P2 | 011, 013 | agent |
 | [015](../specs/015-world-calibration/spec.md) | Is World calibrated? Model vs World quotes vs outcomes from World's own history | P3 | 011 | agent |
-| [017](../specs/017-world-liquidity-desk/spec.md) | Liquidity desk: suggested tight quotes + paper market maker on recorded World data (no real quoting: World has no public maker access) | P2 | 011, 015 recordings | agent / agent |
+| [017](../specs/017-world-liquidity-desk/spec.md) | Liquidity desk: suggested tight quotes + paper market maker on recorded World data (no real quoting: World has no public maker access) | P2 | 011, 015 recordings | agent |
 | [016](../specs/016-sports-fair-value/spec.md) | Sports markets priced from a de-vigged bookmaker line | P3 | 011, odds key | agent |
 
 Spec numbers start at 011 because `009-*` and `010-pitch` are already branch names.
@@ -41,7 +41,7 @@ Spec numbers start at 011 because `009-*` and `010-pitch` are already branch nam
 
 1. **Thu 3 Dec**: specs (this PR). Start 011.
 2. **Fri 4 Dec**: finish 011, build 012. Codex review of 012.
-3. **Sat 5 Dec**: 013 (maths, agent) and 015 in parallel worktrees.
+3. **Sat 5 Dec**: 013 (maths) and 015 in parallel worktrees.
 4. **Sun 6 Dec**: 014. 016 only if an odds key is in hand.
 5. **Mon 7 Dec**: demo recording on live World data, README and PLAN.md facts, cso / security review.
 6. **Tue 8 Dec**: go public, submit by 12:00 ET.

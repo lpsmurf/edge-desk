@@ -2,12 +2,12 @@
 
 **Feature Branch**: `011-world-mcp-evaluate` | **Created**: 2026-12-03 | **Status**: Draft
 
-**Input**: "the agent reads a market and its order book from World's MCP; Edge Desk returns fair value, edge after the real spread and fees, and a stake size, using live Phoenix data. No World API key needed."
+**Input**: "The agent reads a market and its order book from World's MCP; Edge Desk returns fair value, edge after the real spread and fees, and a stake size, using live Phoenix data. No World API key needed."
 
 ## User Scenarios & Testing *(mandatory)*
 
-### User Story 1 - Ask the agent whether a World market is mispriced (Priority: P1)
-A trader asks the agent "is the BTC hourly Up/Down market worth buying?". the agent finds the market with World's
+### User Story 1 - Ask an AI agent whether a World market is mispriced (Priority: P1)
+A trader asks their AI agent "is the BTC hourly Up/Down market worth buying?". The agent finds the market with World's
 MCP (`world_search`, `world_get_markets`, `world_orderbook`), then calls Edge Desk's `evaluate_world_market`
 with what it read. Edge Desk answers with fair YES/NO, the price you would actually pay for a given stake
 (walking the order book), every fee, the net edge per side, a Kelly stake, and a plain verdict.
@@ -51,7 +51,7 @@ real MCP read, labelled with its read time, priced with the same function.
 
 ## Success Criteria *(mandatory)*
 - **SC-001**: On the recorded 2026-12-03 payload, fair value and average fill price match a hand calculation to 4 decimals (tested).
-- **SC-002**: A the agent session with World's MCP and Edge Desk's MCP goes from "is this BTC market mispriced?" to a priced answer in one exchange, with no World API key.
+- **SC-002**: An agent session with World's MCP and Edge Desk's MCP goes from "is this BTC market mispriced?" to a priced answer in one exchange, with no World API key.
 - **SC-003**: Malformed or mismatched payloads are rejected with a named reason (tested for at least 8 cases).
 
 ## Key Entities

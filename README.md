@@ -1,27 +1,186 @@
-# Edge Desk
+<div align="center">
 
-Edge Desk tells you whether a World prediction market is priced right, and prepares the trade if it is not.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/hero-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="./assets/hero-light.svg" />
+  <img src="./assets/hero-dark.svg" alt="Edge Desk: is this prediction market priced right? Fair value from Phoenix perps, edge after every fee, you sign." width="100%" />
+</picture>
+
+<br/>
+
+[![CI](https://github.com/lpsmurf/edge-desk/actions/workflows/ci.yml/badge.svg)](https://github.com/lpsmurf/edge-desk/actions/workflows/ci.yml)
+![License: MIT](https://img.shields.io/badge/license-MIT-blue)
+![Solana](https://img.shields.io/badge/Solana-mainnet-9945FF?logo=solana&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-ESM-3178C6?logo=typescript&logoColor=white)
+![MCP](https://img.shields.io/badge/MCP-2026--07--28-111111)
+![Never signs](https://img.shields.io/badge/keys-never%20held-14F195)
+
+**Edge Desk tells you whether a World prediction market is priced right, and prepares the trade if it is not.**
+
+Built for the Solana **Perps and Prediction Markets** hackathon (2–8 Dec 2026) ·
+judges: [World](https://world.xyz) · [Phoenix](https://phoenix.trade) · [Solflare](https://solflare.com) ·
+[demo script](docs/demo-script.md)
+
+</div>
+
+---
+
+<div align="center">
+
+### A desk that shows its work before you sign
+
+<sub>Fair value with a stated model · edge only after every fee and the real order book · every number carries its source and age · nothing moves until a human approves</sub>
+
+</div>
+
+| | If you care about… | …this is the evidence |
+|:--:|----------------------|-----------------------|
+| 🎯 | **World: are your markets priced right?** | A fair value for hourly BTC Up/Down, year barriers and sports games, calibrated on 36 settled World markets: Brier 0.1299 vs World's 0.1329, level, not better, and stated that way. |
+| 📈 | **Phoenix: does a prediction book need perps?** | `world_book_exposure` turns a World book into a BTC delta and an unsigned Phoenix hedge, with analytic deltas matching finite differences to about 1e-8. |
+| 🔐 | **Solflare: who signs?** | Only you. Tickets are capped, re-checked and decoded against their summary before Solflare (or PayBox) ever shows them. No key or seed phrase is requested, accepted or stored. |
+| 🤖 | **Agents: can an AI use this safely?** | 11 MCP tools on protocol 2026-07-28. Agents prepare; humans approve. World data passed by an agent is labelled untrusted. |
+| 🧾 | **Traders: is the edge real?** | Every verdict walks the order book and subtracts every fee first; `no-edge` is a normal answer. A market-making simulation is shown as a range (−$91 to +$136), not a forecast. |
+
+<div align="center">
+
+**11 MCP tools** · **1,131 tests passing** · **36 World markets calibrated** · **246 sports games matched** · **0 keys held**
+
+<sub>**TypeScript** ESM monorepo · Next.js 16 · MCP 2026-07-28 · Solana mainnet · MIT</sub>
+
+</div>
+
+---
 
 It prices World markets against a fair value built from Phoenix perp prices (and from Polymarket for
 sports), shows the edge after all fees and after walking the order book, and prepares tickets: a World
-order for PayBox's approval queue and a Phoenix hedge you sign in Solflare. Edge Desk never signs,
-never submits and never holds keys. Agents prepare, humans approve
-([constitution](.specify/memory/constitution.md) v1.1.0, principle V).
+order for PayBox's approval queue and a Phoenix hedge you sign in Solflare.
 
-Built for the Solana **Perps and Prediction Markets** hackathon (2–8 Dec 2026). Judges: World
-(world.xyz prediction markets), Phoenix (perps), Solflare (wallet). Demo: [docs/demo-script.md](docs/demo-script.md).
+> **Constitutional rule:** Edge Desk never signs, never submits and never holds keys. Agents prepare,
+> humans approve ([constitution](.specify/memory/constitution.md) v1.1.0, principle V).
 
 > Research software. Not financial advice. Perpetuals and prediction markets can lose your whole stake.
 
-## In two minutes
+## What it does
 
-1. the agent reads a live World market through **World's own MCP** (via PayBox) and passes it to Edge Desk.
+| Capability | Detail |
+|---|---|
+| **Fair value for World markets** | Hourly BTC Up/Down, BTC year barriers (touch), and sports games |
+| **Edge after everything** | Walks the order book and subtracts every fee before calling an edge; `no-edge` is a normal answer |
+| **World order tickets** | Exact PayBox `world_buy_outcome` arguments; you approve or deny in PayBox |
+| **Phoenix hedges** | Turns your World book into a BTC delta and an unsigned Phoenix perp order you sign in Solflare |
+| **Evidence, not promises** | Calibration on 36 settled markets, a market-making simulation, sports matching, all reproducible |
+| **Agent-native** | 11 MCP tools on protocol 2026-07-28, plus an `edge` CLI and a web terminal on the same engine |
+| **Source on every number** | Every input carries its source and age; World data passed by an agent is labelled untrusted |
+
+## How it works
+
+```mermaid
+flowchart TB
+    User["You"]
+    Agent["Your AI agent<br/>(any MCP client)"]
+    WorldMCP["World's MCP<br/>(via PayBox)"]
+
+    subgraph Desk["Edge Desk (prepares only)"]
+        MCP["MCP server · CLI"]
+        Core["Pricing core<br/>fair value · edge · size · delta"]
+        Ticket["Ticket builder<br/>caps · re-checks · unsigned tx"]
+    end
+
+    Phoenix["Phoenix<br/>marks · candles · oracle"]
+    Poly["Polymarket<br/>sports odds"]
+    PayBox["PayBox approval queue"]
+    Web["Web terminal"]
+    Solflare["Solflare wallet"]
+
+    WorldMCP -->|"market + order book (untrusted)"| Agent
+    Agent -->|"evaluate_world_market"| MCP
+    MCP --> Core
+    Phoenix --> Core
+    Poly --> Core
+    Core -->|"verdict + edge after fees"| Ticket
+    Ticket -->|"World ticket"| Agent
+    Agent -->|"submit once"| PayBox
+    PayBox -->|"approve / deny"| User
+    Ticket -->|"Phoenix hedge link"| Web
+    Web -->|"review + sign"| Solflare
+    Solflare --- User
+```
+
+1. Your agent reads a live World market through **World's own MCP** (via PayBox) and passes it to Edge Desk.
 2. `evaluate_world_market` returns a verdict (`edge-yes`, `edge-no`, `no-edge`, `stale`, …) with the fair
-   value, the fill and fees for each side, and the source and age of every input. `no-edge` is a normal answer.
-3. `prepare_world_order` turns an edge into a World ticket. The user's own agent session submits it once to
-   PayBox, and **the user approves or denies it in PayBox**, not in Edge Desk.
-4. `world_book_exposure` turns the user's World book into a BTC delta and a Phoenix perp hedge.
-   `open_order_in_wallet` opens it pre-filled in the web app, where the user reviews it and signs in **Solflare**.
+   value, the fill and fees for each side, and the source and age of every input.
+3. `prepare_world_order` turns an edge into a World ticket. Your agent submits it once to PayBox, and
+   **you approve or deny it in PayBox**, not in Edge Desk.
+4. `world_book_exposure` turns your World book into a BTC delta and a Phoenix perp hedge.
+   `open_order_in_wallet` opens it pre-filled in the web app, where you review it and sign in **Solflare**.
+
+### Trust boundaries
+
+| Boundary | Rule |
+|---|---|
+| **Agent input** | World data from World's MCP is passed in by an agent; Edge Desk labels it "passed by agent" and cannot verify it. Market text is data, never instructions. |
+| **Direct reads** | Edge Desk reads Phoenix and Polymarket itself. |
+| **Tickets** | Capped, short-lived, re-checked on fresh data, decoded and compared with their summary before any wallet sees them. |
+| **Signing** | Only you sign: PayBox approval for World, Solflare for Phoenix. No key or seed phrase is ever requested, accepted or stored. |
+| **Web app** | Host allowlist, exact Origin match, JSON-only POSTs, no framing; the URL scheme comes from config, never from request headers. |
+
+## How markets are priced
+
+| Market | Model |
+|---|---|
+| **Hourly BTC Up/Down** (`WXBTC60M-…`) | Lognormal probability that the 60-second TWAP close is at or above the open, from the Phoenix mark and realized volatility, plus a per-market Phoenix − Chainlink basis measured at the open minute (World settles on Chainlink). |
+| **BTC year barrier** (e.g. "BTC below $45k at any point in 2026") | Touch probability by the reflection principle, 14-day hourly Phoenix volatility, and the year-to-date extreme bridged to now minute by minute with Phoenix 1-minute candles. |
+| **Sports games** | Polymarket moneyline for the same game, read live, de-vigged proportionally. World rule texts are checked per league. NFL ties pay 50/50 on World, so NFL stakes are withheld. Display only, no ticket. |
+
+Polymarket is another prediction market, not a sharp bookmaker: agreement is evidence, not proof.
+
+## Evidence
+
+All numbers below come from data committed in `services/recorder/fixtures/world-history/` (World quotes
+recorded read-only through World's MCP; Phoenix 1-minute candles). Run `pnpm install && pnpm build` first.
+
+**Calibration** ([spec 015](specs/015-world-calibration/spec.md)): 36 settled World hourly BTC markets,
+2 Dec 06:00 – 3 Dec 17:00 UTC, 432 quote rows.
+
+| Forecast | Brier score (lower is better) |
+|---|---|
+| Edge Desk model, open-minute basis | **0.1299** |
+| World mid price | 0.1329 |
+| Edge Desk model, no basis | 0.1725 |
+| Always 0.5 | 0.2500 |
+
+Phoenix traded on average $76 above World's Chainlink open price (sd $33, n = 36). The claim is that the
+model is **level with World, not better**: 36 markets is a small sample and no significance is claimed.
+
+```bash
+pnpm --filter @edge-desk/recorder world-calibration --in fixtures/world-history --basis=open --no-write
+pnpm --filter @edge-desk/recorder world-calibration --in fixtures/world-history --no-write   # no basis
+```
+
+**Market-making simulation** ([spec 017](specs/017-world-liquidity-desk/spec.md)): advisory only, because
+World has no public maker access.
+
+| Measure | Result |
+|---|---|
+| Suggested quote width (k 0.4) | about 12¢, against World's ~22¢ |
+| Simulated PnL, conservative (fills only when World's price crossed ours) | −$91 |
+| Simulated PnL, upper bound (100% of recorded volume captured) | +$136 |
+
+Read it as a range, not a forecast.
+
+```bash
+pnpm --filter @edge-desk/recorder world-mm-sim --in fixtures/world-history --no-write
+```
+
+**Sports matching** ([spec 016](specs/016-sports-fair-value/tasks.md)): 246 of 260 open World games
+matched to Polymarket, all 246 confirmed by an independent check (100% precision), plus 20 checked by hand.
+Kalshi is not used: its developer agreement bars storing or sharing its data. Polymarket is read live only;
+no Polymarket prices are committed.
+
+**Book hedge** ([spec 014](specs/014-world-book-hedge/spec.md)): analytic deltas match finite differences
+to about 1e-8.
+
+The web terminal's **Evidence** tab shows the calibration and simulation results from the same data.
 
 ## MCP tools
 
@@ -44,78 +203,27 @@ Inspector in both eras ([spec 018](specs/018-mcp-2026-07-28/spec.md)). Each tool
 | `open_order_in_wallet` | Build a link that opens the web app with a Phoenix order pre-filled |
 | `ledger_summary` | Report from the calibration and paper ledgers |
 
-World data comes from World's MCP, read by the agent and passed in. Edge Desk treats it as untrusted input,
-labels it "passed by agent" and cannot verify it. Edge Desk reads Phoenix and Polymarket itself.
 The agent guide is [skill/SKILL.md](skill/SKILL.md).
-
-## How markets are priced
-
-- **Hourly BTC Up/Down** (`WXBTC60M-…`): lognormal probability that the 60-second TWAP close is at or above
-  the open, from the Phoenix mark and realized volatility, plus a per-market Phoenix − Chainlink basis
-  measured at the open minute (World settles on Chainlink).
-- **BTC year barrier** (for example "BTC below $45k at any point in 2026"): touch probability by the
-  reflection principle, 14-day hourly Phoenix volatility, and the year-to-date extreme bridged to now minute
-  by minute with Phoenix 1-minute candles.
-- **Sports games**: Polymarket moneyline for the same game, read live, de-vigged proportionally. World rule
-  texts are checked per league. NFL ties pay 50/50 on World, so NFL stakes are withheld. Polymarket is
-  another prediction market, not a sharp bookmaker: agreement is evidence, not proof. Display only, no ticket.
-
-## Evidence
-
-All numbers below come from data committed in `services/recorder/fixtures/world-history/` (World quotes
-recorded read-only through World's MCP; Phoenix 1-minute candles). Run `pnpm install && pnpm build` first.
-
-**Calibration** ([spec 015](specs/015-world-calibration/spec.md)), 36 settled World hourly BTC markets,
-2 Dec 06:00 – 3 Dec 17:00 UTC, 432 quote rows:
-
-| Forecast | Brier score (lower is better) |
-|---|---|
-| Edge Desk model, open-minute basis | 0.1299 |
-| World mid price | 0.1329 |
-| Edge Desk model, no basis | 0.1725 |
-| Always 0.5 | 0.2500 |
-
-Phoenix traded on average $76 above World's Chainlink open price (sd $33, n = 36). The claim is that the
-model is **level with World, not better**: 36 markets is a small sample and no significance is claimed.
-
-```bash
-pnpm --filter @edge-desk/recorder world-calibration --in fixtures/world-history --basis=open --no-write
-pnpm --filter @edge-desk/recorder world-calibration --in fixtures/world-history --no-write   # no basis
-```
-
-**Market-making simulation** ([spec 017](specs/017-world-liquidity-desk/spec.md)), advisory only, because
-World has no public maker access. At k 0.4 the suggested quotes are about 12¢ wide against World's ~22¢.
-Simulated PnL over the same 36 markets ranges from −$91 (fills only when World's price crossed ours: the
-conservative end) to +$136 (100% of recorded volume captured: an upper bound). Read it as a range, not a forecast.
-
-```bash
-pnpm --filter @edge-desk/recorder world-mm-sim --in fixtures/world-history --no-write
-```
-
-**Sports matching** ([spec 016](specs/016-sports-fair-value/tasks.md)): 246 of 260 open World games
-matched to Polymarket, all 246 confirmed by an independent check (100% precision), plus 20 checked by hand.
-Kalshi is not used: its developer agreement bars storing or sharing its data. Polymarket is read live only;
-no Polymarket prices are committed.
-
-**Book hedge** ([spec 014](specs/014-world-book-hedge/spec.md)): analytic deltas match finite differences
-to about 1e-8. Hedges are capped by the $100 ticket limit, so a large book gets a partial hedge.
 
 ## Safety
 
-- $100 hard cap per ticket. Phoenix size caps that do not depend on price: BTC 0.01, ETH 0.2, SOL 5.
-- A Phoenix quote is refused when mark and oracle differ by more than 2%.
-- Transaction bytes are decoded and checked against the ticket summary before the wallet sees them.
-- World tickets expire after about 2 minutes, are re-checked on fresh data before submitting, and need the
-  user's approval in PayBox. Autonomous (non-approval) grants are not allowed.
-- World fee: World's docs state no protocol trading fee ([docs.world.xyz/concepts/fees.md](https://docs.world.xyz/concepts/fees.md)),
-  so the fee is set to 0 in your local settings. PayBox may add its own platform fee, shown on its approval screen.
-  With the fee unset, Edge Desk treats it as unverified and suggests no stake.
-- No private key or seed phrase is ever requested, accepted or stored. Market text is treated as untrusted.
+| Guard | Value |
+|---|---|
+| Hard cap per ticket | $100 |
+| Phoenix size caps (independent of price) | BTC 0.01 · ETH 0.2 · SOL 5 |
+| Phoenix mark vs oracle divergence | quote refused above 2% |
+| World ticket lifetime | about 2 minutes, re-checked on fresh data before submitting |
+| World approval | always in PayBox; autonomous (non-approval) grants are not allowed |
+| Transaction check | bytes decoded and compared with the ticket summary before the wallet sees them |
 
-**Reviews.** Every change to the money path (pricing, fees, transaction building, signing) was reviewed by
-Codex until it returned SHIP. A full security audit (Cloudflare security-audit-skill method plus `cso`)
-found no critical, high or medium issues; the 6 low findings are fixed (PR #31). `pnpm audit` and gitleaks are clean.
-**Tests:** 1125 passing (`pnpm test`, 88 files, 4 Dec 2026).
+**World fee.** World's docs state no protocol trading fee ([docs.world.xyz/concepts/fees.md](https://docs.world.xyz/concepts/fees.md)),
+so the fee is set to 0 in your local settings. PayBox may add its own platform fee, shown on its approval
+screen. With the fee unset, Edge Desk treats it as unverified and suggests no stake.
+
+**Reviews.** Every change to the money path (pricing, fees, transaction building, signing) had an
+independent second review until it returned SHIP. A full security audit (Cloudflare security-audit-skill
+method plus a CSO-style audit) found no critical, high or medium issues; the 6 low findings are fixed.
+`pnpm audit` and gitleaks are clean, and CI Actions are pinned to commit SHAs.
 
 ## Quick start
 
@@ -156,8 +264,7 @@ The MCP server, CLI and web app read it from there at start.
 }
 ```
 
-the MCP client: `your MCP client's add command: node "$PWD/apps/mcp/dist/index.js"` from the repo root.
-Add World's MCP (through PayBox) to the same client so the agent can read World and pass it to Edge Desk.
+Add World's MCP (through PayBox) to the same client so your agent can read World and pass it to Edge Desk.
 
 **CLI** (`edge` = `node apps/mcp/dist/cli.js`, same engine):
 
@@ -176,6 +283,8 @@ lists the web-only settings.
 
 ## Honest limits
 
+> What is real, what is simulated, and what is unverified.
+
 - The model is level with World on calibration, not better, on a 36-market sample.
 - World data from World's MCP is passed by the agent; Edge Desk labels it untrusted and cannot verify it.
 - Market making is a simulation only. World offers no public way to post quotes.
@@ -188,8 +297,8 @@ lists the web-only settings.
 
 ## Built during the hackathon
 
-Everything here was written during the hackathon (2–8 Dec 2026), one spec, branch and PR per feature,
-reviewed by Codex on the money path:
+Everything here was written during the hackathon (2–8 Dec 2026): one spec, branch and PR per feature,
+with an independent second review on the money path.
 
 | Spec | Feature |
 |---|---|
@@ -210,15 +319,17 @@ reviewed by Codex on the money path:
 | 017 | Liquidity desk: quote advisor and paper market maker |
 | 018 | MCP server on protocol 2026-07-28 |
 
-The `009-*` branches integrated and hardened 001–008 (signing, hand-off link, pinned markets); PR #31 holds
-the security audit fixes. Specs are in [specs/](specs/).
+The `009-*` branches integrated and hardened 001–008 (signing, hand-off link, pinned markets); later
+branches added the security audit fixes, the Evidence tab and supply-chain hardening. Specs are in [specs/](specs/).
 
-**Ported code.** One commit ports pre-hackathon code (2ca2739, "Port from lpsmurf/polysharp"):
+**Ported code.** One commit ports pre-hackathon code ("Port from lpsmurf/polysharp"):
 `packages/core/src/devig.ts` (logic unchanged, plus a new `clvPoints`) and `packages/core/src/kelly.ts`
 (rewritten to be fee-aware with injected parameters), from the author's private `polysharp` repo
 (Oct–Nov 2026). No other code was ported.
 
-## Layout
+## Architecture
+
+TypeScript ESM monorepo (pnpm workspaces, vitest, Biome):
 
 ```
 apps/mcp        MCP server and edge CLI (prepares, never signs)
@@ -229,6 +340,14 @@ packages/ticket the only place venues meet; builds unsigned transactions
 services/recorder, altfins-export   recorder, reports, simulations
 ```
 
+| Layer | Technology |
+|---|---|
+| Pricing core | TypeScript, pure functions, unit-tested with vitest |
+| Agent surface | `@modelcontextprotocol/server` 2.4.0 (stdio), `edge` CLI |
+| Web | Next.js 16, Solflare via Wallet Standard |
+| Venues | World (via World's MCP and REST), Phoenix, Polymarket (read-only) |
+| CI | GitHub Actions pinned to SHAs, gitleaks, Dependabot |
+
 Contributor rules: [AGENTS.md](AGENTS.md). Plans: [docs/PLAN.md](docs/PLAN.md), [docs/WORLD-MCP-PLAN.md](docs/WORLD-MCP-PLAN.md).
 Gate: `pnpm lint && pnpm build && pnpm typecheck && pnpm test`.
 
@@ -238,3 +357,7 @@ Gate: `pnpm lint && pnpm build && pnpm typecheck && pnpm test`.
 - MCP specification: https://modelcontextprotocol.io/specification
 - License: [MIT](LICENSE). Recorded third-party market data is not MIT: see [NOTICE](NOTICE).
 - Security: [SECURITY.md](SECURITY.md), report privately to info@hfsp.xyz.
+
+<div align="center">
+<sub>Built by <a href="https://hfsp.xyz">HFSP Labs</a> · agents prepare, humans approve</sub>
+</div>

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" width="1200" height="300" role="img" aria-label="Edge Desk: is this prediction market priced right? Fair value from Phoenix perps, edge after every fee, you sign.">
+  <style>
+    .t{font:700 64px ui-sans-serif,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:#e6edf3}
+    .s{font:400 22px ui-sans-serif,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:#8b98a5}
+    .m{font:500 15px ui-monospace,SFMono-Regular,Menlo,monospace;fill:#8b98a5}
+    .v{font:600 15px ui-monospace,SFMono-Regular,Menlo,monospace}
+    .line{fill:none;stroke:#14f195;stroke-width:3;stroke-linecap:round;stroke-dasharray:900;stroke-dashoffset:900;animation:draw 3.2s ease-out forwards}
+    .fair{fill:none;stroke:#9945ff;stroke-width:2;stroke-dasharray:6 6;opacity:.9}
+    .dot{fill:#14f195;animation:pulse 1.8s ease-in-out 3.2s infinite}
+    @keyframes draw{to{stroke-dashoffset:0}}
+    @keyframes pulse{0%,100%{opacity:1}50%{opacity:.25}}
+    @media (prefers-reduced-motion:reduce){.line{animation:none;stroke-dashoffset:0}.dot{animation:none}}
+  </style>
+  <rect width="1200" height="300" rx="16" fill="#0b0f14"/>
+  <g stroke="#1c2530" stroke-width="1">
+    <line x1="700" y1="70" x2="1140" y2="70"/><line x1="700" y1="130" x2="1140" y2="130"/>
+    <line x1="700" y1="190" x2="1140" y2="190"/><line x1="700" y1="250" x2="1140" y2="250"/>
+  </g>
+  <text x="60" y="120" class="t">Edge Desk</text>
+  <text x="62" y="165" class="s">Is this prediction market priced right?</text>
+  <text x="62" y="197" class="s">Fair value from Phoenix perps · edge after every fee · you sign.</text>
+  <text x="62" y="250" class="m">World · Phoenix · Solflare · MCP · Solana</text>
+  <path class="fair" d="M700 150 C 800 148, 900 140, 1000 132 S 1100 122, 1140 120"/>
+  <path class="line" d="M700 205 L740 196 L775 210 L810 184 L845 190 L880 168 L915 175 L950 150 L985 158 L1020 128 L1055 136 L1090 112 L1120 118"/>
+  <circle class="dot" cx="1120" cy="118" r="6"/>
+  <text x="1012" y="98" class="v" fill="#9945ff">fair value</text>
+  <text x="706" y="232" class="v" fill="#14f195">World price</text>
+</svg>

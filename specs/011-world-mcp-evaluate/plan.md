@@ -3,7 +3,7 @@
 **Branch**: `011-world-mcp-evaluate` | **Date**: 2026-12-03 | **Spec**: [spec.md](spec.md)
 
 ## Summary
-A new MCP tool `evaluate_world_market` and CLI command `edge evaluate`. the agent passes in what it read from
+A new MCP tool `evaluate_world_market` and CLI command `edge evaluate`. The agent passes in what it read from
 World's MCP (market, order book, read time). Edge Desk validates it, fetches Phoenix mark and volatility
 itself, prices the market with the existing Up/Down model, walks the order book for the stake, applies
 fees, and returns an evaluation with sources and ages.
