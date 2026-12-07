@@ -8,6 +8,8 @@ const RETRY_DELAY_MS = 300;
 const PAGE_LIMIT = 100;
 const MAX_PAGES = 20;
 
+/** Printable ASCII, no spaces: anything else cannot be a valid header value. */
+const VALID_API_KEY = /^[\x21-\x7e]+$/;
 export type WorldErrorKind = "config" | "http" | "network" | "timeout" | "aborted" | "parse";
 
 export class WorldError extends Error {
@@ -123,17 +125,17 @@ export function createWorldClient(options: WorldClientOptions = {}): WorldClient
         res = await untilAborted(
           fetchImpl(`${baseUrl}${path}`, {
             headers: { "x-api-key": key, accept: "application/json" },
+            // Never forward the key to another host: a redirect is an error, not a hop.
+            redirect: "error",
             signal: controller.signal,
           }),
           controller.signal,
           fail,
         );
-      } catch (err) {
+      } catch {
         if (controller.signal.aborted) throw fail();
-        throw new WorldError(
-          "network",
-          `request failed: ${err instanceof Error ? err.message : String(err)}`,
-        );
+        // Fixed text: a raw fetch error can quote request headers, including the key.
+        throw new WorldError("network", `GET ${path}: request failed`);
       }
       if (!res.ok) {
         await res.body?.cancel().catch(() => undefined);
@@ -155,6 +157,14 @@ export function createWorldClient(options: WorldClientOptions = {}): WorldClient
   async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
     if (!apiKey) {
       throw new WorldError("config", "WORLD_API_KEY is not set; pass apiKey or export WORLD_API_KEY");
+    }
+    // A key with whitespace or control characters (e.g. a stray pasted newline) would make the
+    // header invalid, and Node's error text echoes the header value. Refuse it without echoing it.
+    if (!VALID_API_KEY.test(apiKey)) {
+      throw new WorldError(
+        "config",
+        "WORLD_API_KEY is malformed (it must be printable characters with no spaces)",
+      );
     }
     let res = await attempt(path, apiKey, signal);
     if (res.status === 429 || res.status >= 500) {

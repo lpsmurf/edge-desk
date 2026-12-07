@@ -34,7 +34,7 @@ import {
   setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
 import { DEFAULT_TIMEOUT_MS, normaliseMarketStats, withDeadline } from "./client.js";
-import { assertMarkFresh, PhoenixOrderError, TICKET_TTL_MS } from "./fresh.js";
+import { assertMarkFresh, PhoenixOrderError, ticketExpiresAtMs } from "./fresh.js";
 import { matchesPinnedMarket } from "./markets.js";
 import { invalidateSharedClient, sharedPhoenixClient, type TicketReads, ticketReads } from "./session.js";
 
@@ -614,7 +614,7 @@ export async function buildOrderWith(
         lastValidBlockHeight: latest.lastValidBlockHeight.toString(),
         source: "phoenix",
         builtAt: new Date(builtAtMs).toISOString(),
-        expiresAt: new Date(builtAtMs + TICKET_TTL_MS).toISOString(),
+        expiresAt: new Date(ticketExpiresAtMs(builtAtMs, Date.parse(mark.fetchedAt))).toISOString(),
       },
     };
   } catch (err) {

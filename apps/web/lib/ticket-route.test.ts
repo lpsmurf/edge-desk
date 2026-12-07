@@ -388,4 +388,8 @@ describe("limitsFromEnv", () => {
       DEFAULT_TICKET_LIMITS,
     );
   });
+
+  it("never raises the notional above the $100 hard cap", () => {
+    expect(limitsFromEnv({ TICKET_MAX_NOTIONAL_USD: "1000" }).maxNotionalUsd).toBe(100);
+  });
 });

@@ -61,6 +61,14 @@ export const MARK_MAX_FUTURE_SKEW_MS = 2_000;
 /** A built ticket is valid for this long; the UI must call {@link assertTicketFresh} before signing. */
 export const TICKET_TTL_MS = 30_000;
 
+/**
+ * Ticket expiry: TICKET_TTL_MS after the older of build time and the mark's own timestamp, so the
+ * price a signature relies on is never older than the TTL at signing.
+ */
+export function ticketExpiresAtMs(builtAtMs: number, markTimeMs: number): number {
+  return Math.min(builtAtMs, markTimeMs) + TICKET_TTL_MS;
+}
+
 /** Throws "stale-market-data" unless the mark is at most 10 s old and at most 2 s in the future. */
 export function assertMarkFresh(markTimeMs: number, nowMs: number): void {
   if (

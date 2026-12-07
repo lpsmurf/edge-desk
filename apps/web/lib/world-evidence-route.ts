@@ -243,8 +243,8 @@ function cached<T extends { available: true }>(compute: (dir: string) => Promise
     } catch (err) {
       cache.delete(dir);
       const code = (err as NodeJS.ErrnoException).code;
-      const why =
-        code === "ENOENT" ? "missing files" : err instanceof Error ? err.message : "unreadable files";
+      // Fixed text only: a raw error message carries the absolute local path.
+      const why = code === "ENOENT" ? "missing files" : "unreadable files";
       // never leak the absolute local path
       return {
         status: 404,

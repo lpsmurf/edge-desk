@@ -214,3 +214,20 @@ describe("barrier market order flow (spec 013)", () => {
     expect(p.status === "refused" && p.reason).toMatch(/not-actionable|needs YTD extreme/);
   });
 });
+
+describe("fractional World markets (audit run-2)", () => {
+  it("prepares a ticket for less than one contract instead of flooring it to zero", async () => {
+    const m = make();
+    const w = world();
+    (w.market as Record<string, unknown>).fractionalTradingEnabled = true;
+    // YES ask is about $0.2527, so a $0.20 stake buys about 0.79 of a contract.
+    const r = await m.h.evaluateWorldMarket({ ...w, stakeUsd: 0.2, bankrollUsd: 1000, ytdExtreme: ytd() });
+    if (!r.ok) throw new Error(r.reason);
+    const stake = r.evaluation.suggestedStakeUsd;
+    expect(stake).toBeGreaterThan(0);
+    expect(stake).toBeLessThan(0.2527);
+    const p = await m.h.prepareWorldOrder({ evaluationId: r.evaluationId });
+    if (p.status !== "prepared") throw new Error(p.reason);
+    expect(JSON.stringify(p.ticket)).toContain(`"sizeAtomicUsdc":"${Math.ceil(stake * 1e6 - 1e-6)}"`);
+  });
+});
