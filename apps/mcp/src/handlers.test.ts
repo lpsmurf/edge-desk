@@ -128,7 +128,7 @@ describe("handlers", () => {
           summary: {
             symbol: "SOL",
             side: "short",
-            baseUnits: 2,
+            baseUnits: 0.5, // $50 notional: under the $100 hard cap, so the byte check is what fails
             markPriceUsd: 100,
             oraclePriceUsd: 100,
             worstPriceUsd: 99.5,
@@ -224,7 +224,9 @@ describe("handlers", () => {
 
     it("a normal short passes the A-1 checks and reaches the byte check", async () => {
       // traderAccount "nope" fails the byte check after the limits: unavailable, not refused.
-      expect(await mk(builtShort()).prepareTicket({ phoenix: p })).toMatchObject({ status: "unavailable" });
+      expect(await mk(builtShort()).prepareTicket({ phoenix: { ...p, baseUnits: 1 } })).toMatchObject({
+        status: "unavailable",
+      });
     });
   });
 

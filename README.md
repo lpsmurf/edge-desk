@@ -43,7 +43,7 @@ judges: [World](https://world.xyz) · [Phoenix](https://phoenix.trade) · [Solfl
 
 <div align="center">
 
-**11 MCP tools** · **1,131 tests passing** · **36 World markets calibrated** · **246 sports games matched** · **0 keys held**
+**11 MCP tools** · **1,142 tests passing** · **36 World markets calibrated** · **246 sports games matched** · **0 keys held**
 
 <sub>**TypeScript** ESM monorepo · Next.js 16 · MCP 2026-07-28 · Solana mainnet · MIT</sub>
 

@@ -128,3 +128,18 @@ describe("calibrationReading", () => {
     ).toBe("Not enough scored rows to compare.");
   });
 });
+
+describe("evidence routes never leak absolute paths", () => {
+  it("answers an unreadable recordings path with fixed text", async () => {
+    const parent = mkdtempSync(join(tmpdir(), "edge-evidence-"));
+    const notADir = join(parent, "file-not-dir");
+    copyFileSync(join(dir, readdirSync(dir).find((f) => f.endsWith(".json")) as string), notADir);
+    try {
+      const { status, body } = await handleWorldCalibrationRequest(notADir);
+      expect(status).toBe(404);
+      expect(JSON.stringify(body)).not.toContain(parent);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+});

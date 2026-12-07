@@ -1,6 +1,13 @@
 import { createTicket, type Ticket, type TicketEvent, transition } from "@edge-desk/ticket";
 import { describe, expect, it } from "vitest";
-import { approveAction, clientQuoteTimes, lateBySec, nextPollDelay, sameRequest } from "./approve";
+import {
+  approveAction,
+  canAskWallet,
+  clientQuoteTimes,
+  lateBySec,
+  nextPollDelay,
+  sameRequest,
+} from "./approve";
 
 const T0 = Date.parse("2026-12-03T00:00:00Z");
 const request = { symbol: "SOL", side: "short" as const, baseUnits: 0.01, maxSlippageBps: 50 };
@@ -96,5 +103,27 @@ describe("confirmation polling", () => {
     expect(f.state).toBe("failed");
     expect(f.unknownAtMs).toBeNull();
     expect(approveAction({ ...base, ticket: f, nowMs: T0 + 2000 }).kind).toBe("requote");
+  });
+});
+
+describe("canAskWallet (final gate before the wallet, audit run-2)", () => {
+  // Mark at 0 s, built at 8 s, received at 10 s: server expiry 30 s (mark + TTL), client deadline 32 s.
+  const summary = { expiresAt: new Date(30_000).toISOString() };
+  const quote = { expiresAtMs: 32_000 };
+
+  it("allows signing while both deadlines hold", () => {
+    expect(canAskWallet(summary, quote, 29_999)).toBe(true);
+  });
+
+  it("refuses once the server's absolute expiry passed, even inside the client deadline", () => {
+    // e.g. clicked at 29 s, block-height read finished at 31 s
+    expect(canAskWallet(summary, quote, 30_000)).toBe(false);
+    expect(canAskWallet(summary, quote, 31_000)).toBe(false);
+  });
+
+  it("refuses past the client deadline, without a quote, or with a malformed expiry", () => {
+    expect(canAskWallet({ expiresAt: new Date(60_000).toISOString() }, quote, 32_000)).toBe(false);
+    expect(canAskWallet(summary, undefined, 1_000)).toBe(false);
+    expect(canAskWallet({ expiresAt: "garbage" }, quote, 1_000)).toBe(false);
   });
 });

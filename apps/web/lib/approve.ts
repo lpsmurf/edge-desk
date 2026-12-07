@@ -81,6 +81,25 @@ export function approveAction(p: ApproveInput): ApproveAction {
   }
 }
 
+/**
+ * Last gate, inside the wallet lock right before the wallet is asked: both the server's absolute
+ * ticket expiry (which bounds the Phoenix mark's age) and the client's received-time deadline must
+ * still hold. Earlier checks run before slow async steps (PDA derivation, block-height read).
+ */
+export function canAskWallet(
+  summary: { expiresAt: string },
+  quote: Pick<TicketQuote, "expiresAtMs"> | null | undefined,
+  nowMs: number,
+): boolean {
+  if (!quote || !isQuoteFresh(quote, nowMs)) return false;
+  try {
+    assertTicketFresh(summary, nowMs);
+  } catch {
+    return false;
+  }
+  return true;
+}
+
 /** Client-clock quote: the deadline is when we received it plus the server's TTL, so clock skew cannot stretch it. */
 export function clientQuoteTimes(
   summary: { builtAt: string; expiresAt: string },

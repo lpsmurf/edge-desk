@@ -55,8 +55,11 @@ export interface TicketLimits {
 }
 
 /** Demo limits (FR-004): $100 notional, 50 bps slippage, 30 s expiry. */
+/** Hard ceiling on any ticket's notional: settings may lower the limit, never raise it. */
+export const HARD_MAX_NOTIONAL_USD = 100;
+
 export const DEFAULT_TICKET_LIMITS: Readonly<TicketLimits> = {
-  maxNotionalUsd: 100,
+  maxNotionalUsd: HARD_MAX_NOTIONAL_USD,
   maxSlippageBps: 50,
   ttlMs: 30_000,
 };
@@ -175,10 +178,11 @@ export function checkQuoteLimits(
   quote: Pick<TicketQuote, "notionalUsd" | "maxSlippageBps" | "builtAtMs" | "expiresAtMs">,
   limits: TicketLimits,
 ): TicketFailure | null {
-  if (!finitePositive(quote.notionalUsd) || quote.notionalUsd > limits.maxNotionalUsd) {
+  const maxNotionalUsd = Math.min(limits.maxNotionalUsd, HARD_MAX_NOTIONAL_USD);
+  if (!finitePositive(quote.notionalUsd) || !(quote.notionalUsd <= maxNotionalUsd)) {
     return {
       code: "over-limit",
-      message: `Order notional is above the $${limits.maxNotionalUsd} limit.`,
+      message: `Order notional is above the $${maxNotionalUsd} limit.`,
     };
   }
   if (

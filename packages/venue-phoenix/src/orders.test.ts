@@ -1,6 +1,7 @@
 import { flight } from "@ellipsis-labs/rise";
 import { AccountRole, address } from "@solana/kit";
 import { describe, expect, it } from "vitest";
+import { TICKET_TTL_MS, ticketExpiresAtMs } from "./fresh.js";
 import {
   assembleUnsignedTx,
   assertMarkFresh,
@@ -144,6 +145,11 @@ describe("freshness", () => {
       expect.objectContaining({ code: "stale-market-data" }),
     );
   });
+  it("ticket expiry is measured from the older of build time and the mark time", () => {
+    expect(ticketExpiresAtMs(now, now - 8_000)).toBe(now - 8_000 + TICKET_TTL_MS);
+    expect(ticketExpiresAtMs(now, now + 1_000)).toBe(now + TICKET_TTL_MS);
+  });
+
   it("assertTicketFresh refuses at and after expiresAt", () => {
     const summary = { expiresAt: new Date(now + 30_000).toISOString() };
     expect(() => assertTicketFresh(summary, now + 29_999)).not.toThrow();

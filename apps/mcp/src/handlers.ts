@@ -55,6 +55,7 @@ import {
   checkPhoenixSize,
   DEFAULT_TICKET_LIMITS,
   expectedOrderFromSummary,
+  HARD_MAX_NOTIONAL_USD,
   isPublicKey,
   isSignature,
   pinnedPhoenixMarket,
@@ -748,7 +749,11 @@ export function ticketLimitsFromEnv(env: Record<string, string | undefined>): Ti
     return Number.isFinite(n) && ok(n) ? n : dflt;
   };
   return {
-    maxNotionalUsd: num(env.TICKET_MAX_NOTIONAL_USD, (n) => n > 0, DEFAULT_TICKET_LIMITS.maxNotionalUsd),
+    // Settings can only lower the $100 hard cap.
+    maxNotionalUsd: Math.min(
+      num(env.TICKET_MAX_NOTIONAL_USD, (n) => n > 0, DEFAULT_TICKET_LIMITS.maxNotionalUsd),
+      HARD_MAX_NOTIONAL_USD,
+    ),
     maxSlippageBps: num(
       env.TICKET_MAX_SLIPPAGE_BPS,
       (n) => Number.isInteger(n) && n >= 1 && n <= 5000,
@@ -1660,7 +1665,11 @@ export function createHandlers(
             stakeUsd: ev.suggestedStakeUsd,
             avgPrice: sideEval.price,
             netEdgePerContract: sideEval.netEdgePerContract,
-            contracts: Math.floor((ev.suggestedStakeUsd + 1e-9) / sideEval.price),
+            // Fractional markets buy stake / price contracts; only whole-contract markets round down
+            // (the evaluation already sized those stakes to whole contracts).
+            contracts: snapshot.fractionalTrading
+              ? ev.suggestedStakeUsd / sideEval.price
+              : Math.floor((ev.suggestedStakeUsd + 1e-9) / sideEval.price),
           },
           limits,
           nowMs,

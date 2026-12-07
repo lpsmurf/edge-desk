@@ -3,6 +3,7 @@ import {
   checkPhoenixSize,
   DEFAULT_TICKET_LIMITS,
   expectedOrderFromSummary,
+  HARD_MAX_NOTIONAL_USD,
   isPublicKey,
   type OrderTxExpectation,
   type TicketLimits,
@@ -237,7 +238,11 @@ export function limitsFromEnv(env: Record<string, string | undefined>): TicketLi
     return Number.isFinite(n) && ok(n) ? n : dflt;
   };
   return {
-    maxNotionalUsd: num(env.TICKET_MAX_NOTIONAL_USD, (n) => n > 0, DEFAULT_TICKET_LIMITS.maxNotionalUsd),
+    // Settings can only lower the $100 hard cap.
+    maxNotionalUsd: Math.min(
+      num(env.TICKET_MAX_NOTIONAL_USD, (n) => n > 0, DEFAULT_TICKET_LIMITS.maxNotionalUsd),
+      HARD_MAX_NOTIONAL_USD,
+    ),
     maxSlippageBps: num(
       env.TICKET_MAX_SLIPPAGE_BPS,
       (n) => Number.isInteger(n) && n >= 1 && n <= 5000,
