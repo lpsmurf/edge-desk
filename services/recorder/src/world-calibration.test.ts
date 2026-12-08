@@ -24,9 +24,9 @@ describe("world-calibration on the saved fixtures", () => {
     const phoenix = await loadPhoenix(join(DIR, PHOENIX_FILE));
     const bases = openBases(markets, phoenix.candles);
     const r = scoreWorldCalibration(buildRows(markets, phoenix.candles, (m) => bases.get(m.ticker)));
-    expect(r.rowsScored).toBe(432);
-    expect(r.all.brierModel).toBeCloseTo(0.1299, 4);
-    expect(r.all.brierWorld).toBeCloseTo(0.1329, 4);
+    expect(r.rowsScored).toBe(7488);
+    expect(r.all.brierModel).toBeCloseTo(0.1482, 4);
+    expect(r.all.brierWorld).toBeCloseTo(0.145, 4);
   });
 
   it("rejects a market whose result is neither yes nor no", async () => {
@@ -36,14 +36,14 @@ describe("world-calibration on the saved fixtures", () => {
     expect(() => buildRows([bad], phoenix.candles)).toThrow(/unsupported result/);
   });
 
-  it("scores all 36 markets and labels the sample", async () => {
+  it("scores all 625 markets and labels the sample", async () => {
     const markets = await loadMarkets(DIR);
     const phoenix = await loadPhoenix(join(DIR, PHOENIX_FILE));
     const r = scoreWorldCalibration(buildRows(markets, phoenix.candles));
-    expect(markets).toHaveLength(36);
-    expect(r.markets).toBe(36);
+    expect(markets).toHaveLength(625);
+    expect(r.markets).toBe(625);
     expect(r.smallSample).toBe(false);
-    expect(r.label).toMatch(/^recorded World quotes, 36 markets, 2026-12-0\d to 2026-12-0\d$/);
+    expect(r.label).toMatch(/^recorded World quotes, 625 markets, 2026-11-08 to 2026-12-08$/);
     expect(r.rowsScored + r.rowsSkipped.missingQuote + r.rowsSkipped.missingModel).toBe(r.rowsTotal);
     expect(r.all.bucketsModel).toHaveLength(10);
   });
@@ -66,7 +66,7 @@ describe("world-calibration on the saved fixtures", () => {
     const markets = await loadMarkets(DIR);
     const phoenix = await loadPhoenix(join(DIR, PHOENIX_FILE));
     const bases = openBases(markets, phoenix.candles);
-    expect(bases.size).toBe(36);
+    expect(bases.size).toBe(625);
     const plain = buildRows(markets, phoenix.candles);
     const adj = buildRows(markets, phoenix.candles, (m) => bases.get(m.ticker));
     expect(adj).toHaveLength(plain.length);

@@ -66,6 +66,9 @@ importers:
       '@edge-desk/venue-phoenix':
         specifier: workspace:*
         version: link:../../packages/venue-phoenix
+      '@edge-desk/venue-polymarket':
+        specifier: workspace:*
+        version: link:../../packages/venue-polymarket
       '@edge-desk/venue-world':
         specifier: workspace:*
         version: link:../../packages/venue-world
@@ -193,6 +196,9 @@ importers:
       '@edge-desk/venue-phoenix':
         specifier: workspace:*
         version: link:../../packages/venue-phoenix
+      '@edge-desk/venue-polymarket':
+        specifier: workspace:*
+        version: link:../../packages/venue-polymarket
       '@edge-desk/venue-world':
         specifier: workspace:*
         version: link:../../packages/venue-world

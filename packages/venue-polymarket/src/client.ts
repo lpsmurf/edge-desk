@@ -53,6 +53,65 @@ export interface PolymarketClient {
   openMoneylineGames(tagId: number): Promise<Sourced<PmGameEvent[]>>;
   /** CLOB /book for one outcome token: best bid and ask with the book timestamp. */
   book(tokenId: string): Promise<Sourced<PmBookTop>>;
+  /** Gamma event of a crypto Up/Down market (`<asset>-updown-<1h|15m>-<openTs>`); null when not found. */
+  upDownEvent(asset: string, interval: "1h" | "15m", openTs: number): Promise<Sourced<PmUpDown | null>>;
+  /** CLOB /prices-history for one outcome token between Unix seconds, one point per `fidelityMin` minutes. */
+  pricesHistory(
+    tokenId: string,
+    range: { startTs: number; endTs: number; fidelityMin: number },
+  ): Promise<Sourced<{ t: number; p: number }[]>>;
+}
+
+/** A crypto Up/Down market: "Up" wins when the Chainlink TWAP at the end is >= the price at the start. */
+export interface PmUpDown {
+  slug: string;
+  upToken: string;
+  downToken: string;
+  /** true / false once resolved, null while open or unresolved. */
+  upWon: boolean | null;
+  closed: boolean;
+  startTs: number;
+  endTs: number;
+  volumeUsd: number | null;
+  description: string;
+}
+
+/** Parse a Gamma event holding one Up/Down market; throws on a shape it does not recognise. */
+export function parseUpDown(raw: unknown, slug: string): PmUpDown {
+  const e = raw as { markets?: unknown };
+  const m = (Array.isArray(e?.markets) ? e.markets[0] : undefined) as Record<string, unknown> | undefined;
+  if (!m) throw new Error("event has no market");
+  const arr = (v: unknown): string[] => {
+    const x = typeof v === "string" ? (JSON.parse(v) as unknown) : v;
+    if (!Array.isArray(x) || !x.every((y) => typeof y === "string")) throw new Error("bad list field");
+    return x as string[];
+  };
+  const outcomes = arr(m.outcomes);
+  const tokens = arr(m.clobTokenIds);
+  const prices = arr(m.outcomePrices);
+  const up = outcomes.indexOf("Up");
+  const down = outcomes.indexOf("Down");
+  if (up < 0 || down < 0 || tokens.length !== outcomes.length) throw new Error("not an Up/Down market");
+  const startTs = Date.parse(String(m.eventStartTime ?? "")) / 1000;
+  const endTs = Date.parse(String(m.endDate ?? "")) / 1000;
+  if (!Number.isFinite(startTs) || !Number.isFinite(endTs) || endTs <= startTs)
+    throw new Error("bad market times");
+  const closed = m.closed === true;
+  const pu = Number(prices[up]);
+  const pd = Number(prices[down]);
+  const upWon = closed && pu === 1 && pd === 0 ? true : closed && pu === 0 && pd === 1 ? false : null;
+  const vol = Number(m.volume);
+  return {
+    slug,
+    upToken: tokens[up] as string,
+    downToken: tokens[down] as string,
+    upWon,
+    closed,
+    startTs,
+    endTs,
+    volumeUsd: Number.isFinite(vol) ? vol : null,
+    description: String(m.description ?? ""),
+  };
 }
 
 /** Gamma caps a page at 100 items whatever `limit` asks for (seen 2026-12-04). */
@@ -164,6 +223,45 @@ export function createPolymarketClient(opts: PolymarketClientOptions = {}): Poly
         source: `Polymarket Gamma open moneyline markets tag=${tagId}`,
         fetchedAtMs,
       };
+    },
+
+    async upDownEvent(asset, interval, openTs) {
+      if (!/^[a-z]{2,10}$/.test(asset)) throw new PolymarketError("invalid", "asset must be a-z");
+      if (!Number.isInteger(openTs) || openTs <= 0)
+        throw new PolymarketError("invalid", "openTs must be Unix seconds");
+      const slug = `${asset}-updown-${interval}-${openTs}`;
+      const { json, fetchedAtMs } = await getJson(`${GAMMA_URL}/events/slug/${slug}`);
+      let data: PmUpDown | null = null;
+      if (json !== null) {
+        try {
+          data = parseUpDown(json, slug);
+        } catch (err) {
+          throw new PolymarketError("invalid", err instanceof Error ? err.message : "invalid Up/Down event");
+        }
+      }
+      return { data, source: `Polymarket Gamma event ${slug}`, fetchedAtMs };
+    },
+
+    async pricesHistory(tokenId, { startTs, endTs, fidelityMin }) {
+      if (!/^[0-9]{1,100}$/.test(tokenId))
+        throw new PolymarketError("invalid", "token id must be decimal digits");
+      const qs = new URLSearchParams({
+        market: tokenId,
+        startTs: String(Math.trunc(startTs)),
+        endTs: String(Math.trunc(endTs)),
+        fidelity: String(Math.trunc(fidelityMin)),
+      });
+      const { json, fetchedAtMs } = await getJson(`${CLOB_URL}/prices-history?${qs}`);
+      const hist = (json as { history?: unknown } | null)?.history;
+      if (!Array.isArray(hist)) throw new PolymarketError("invalid", "price history missing");
+      const data = hist
+        .filter(
+          (h): h is { t: number; p: number } =>
+            typeof h?.t === "number" && typeof h?.p === "number" && h.p >= 0 && h.p <= 1,
+        )
+        .map((h) => ({ t: h.t, p: h.p }))
+        .sort((a, b) => a.t - b.t);
+      return { data, source: "Polymarket CLOB prices-history", fetchedAtMs };
     },
 
     async book(tokenId) {

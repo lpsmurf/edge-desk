@@ -18,32 +18,34 @@ describe("handleWorldCalibrationRequest", () => {
     expect(status).toBe(200);
     if (!body.available) throw new Error(body.reason);
     expect(body.label).toBe(
-      "recorded World quotes, 36 markets, 2026-12-02 to 2026-12-03; basis open-minute (per market, known at open)",
+      "recorded World quotes, 625 markets, 2026-11-08 to 2026-12-08; basis open-minute (per market, known at open)",
     );
     expect(body.kind).toBe("backtest");
     expect(body.source).toBe("services/recorder/fixtures/world-history");
-    expect(body.markets).toBe(36);
+    expect(body.markets).toBe(625);
     expect(body.smallSample).toBe(false);
     expect(body.minMarkets).toBe(30);
-    expect(body.rowsScored).toBe(432);
+    expect(body.rowsScored).toBe(7488);
     expect(body.rowsSkipped).toEqual({ missingQuote: 0, missingModel: 0 });
-    expect(body.all.brierModel).toBeCloseTo(0.1299, 4);
-    expect(body.all.brierWorld).toBeCloseTo(0.1329, 4);
-    expect(body.nonWide.brierModel).toBeCloseTo(0.0314, 4);
-    expect(body.nonWide.brierWorld).toBeCloseTo(0.033, 4);
-    expect(body.brierModelNoBasis).toBeCloseTo(0.1725, 4);
-    expect(body.basis.n).toBe(36);
-    expect(body.basis.mean).toBeCloseTo(76.0, 1);
-    expect(body.basis.sd).toBeCloseTo(33.1, 1);
+    expect(body.all.brierModel).toBeCloseTo(0.1482, 4);
+    expect(body.all.brierWorld).toBeCloseTo(0.145, 4);
+    expect(body.nonWide.brierModel).toBeCloseTo(0.0847, 4);
+    expect(body.nonWide.brierWorld).toBeCloseTo(0.0819, 4);
+    expect(body.brierModelNoBasis).toBeCloseTo(0.1736, 4);
+    expect(body.basis.n).toBe(625);
+    expect(body.basis.mean).toBeCloseTo(71.5, 1);
+    expect(body.basis.sd).toBeCloseTo(33.9, 1);
     expect(body.all.bucketsModel).toHaveLength(10);
     expect(body.all.bucketsWorld).toHaveLength(10);
-    expect(body.all.bucketsModel[0]).toMatchObject({ lo: 0, count: 91 });
-    expect(body.all.bucketsWorld[0]).toMatchObject({ lo: 0, count: 85 });
-    expect(body.all.clvLastRow).toMatchObject({ n: 134, toward: 76, away: 58 });
+    expect(body.all.bucketsModel[0]).toMatchObject({ lo: 0, count: 1193 });
+    expect(body.all.bucketsWorld[0]).toMatchObject({ lo: 0, count: 1136 });
+    expect(body.all.clvLastRow).toMatchObject({ n: 2549, toward: 1318, away: 1230 });
     expect(body.recordedFrom).toBe("2026-12-03T18:46:18Z");
-    expect(body.recordedTo).toBe("2026-12-03T18:50:19Z");
-    expect(body.phoenix.fetchedAt).toBe("2026-12-03T18:55:29.216Z");
-    expect(body.reading).toBe("Level with World, not better; 36 markets is too small to claim a difference.");
+    expect(body.recordedTo).toBe("2026-12-08T14:10:19Z");
+    expect(body.phoenix.fetchedAt).toBe("2026-12-08T14:11:47.366Z");
+    expect(body.reading).toBe(
+      "Level with World, not better; a gap under 0.01 on 625 markets is not claimed as a difference.",
+    );
   });
 
   it("serves the cached result on repeat calls", async () => {
@@ -61,27 +63,27 @@ describe("handleWorldMmSimRequest", () => {
     const { status, body } = await handleWorldMmSimRequest(dir);
     expect(status).toBe(200);
     if (!body.available) throw new Error(body.reason);
-    expect(body.label).toBe("simulation, recorded World data, 36 markets, 2026-12-02 to 2026-12-03");
+    expect(body.label).toBe("simulation, recorded World data, 625 markets, 2026-11-08 to 2026-12-08");
     expect(body.kind).toBe("simulation");
     expect(body.runs).toHaveLength(12);
     expect([...new Set(body.runs.map((r) => r.k))]).toEqual([0.2, 0.4, 0.8]);
     const cross = run(body.runs, 0.4, null);
     expect(cross.fillRule).toBe("cross");
-    expect(cross.totals.avgSpreadOurs).toBeCloseTo(0.122, 3);
-    expect(cross.totals.avgSpreadWorld).toBeCloseTo(0.217, 3);
-    expect(cross.totals.pnlUsd).toBeCloseTo(-91.41, 2);
-    expect(cross.totals.spreadCaptureUsd).toBeCloseTo(56.28, 2);
-    expect(cross.totals.inventoryPnlUsd).toBeCloseTo(-147.69, 2);
-    expect(cross.totals.fills).toBe(80);
-    expect(run(body.runs, 0.4, 1).totals.pnlUsd).toBeCloseTo(136.24, 2);
-    expect(run(body.runs, 0.2, null).totals.pnlUsd).toBeCloseTo(-154.29, 2);
-    expect(run(body.runs, 0.8, 1).totals.pnlUsd).toBeCloseTo(111.3, 2);
+    expect(cross.totals.avgSpreadOurs).toBeCloseTo(0.126, 3);
+    expect(cross.totals.avgSpreadWorld).toBeCloseTo(0.197, 3);
+    expect(cross.totals.pnlUsd).toBeCloseTo(-2380.28, 2);
+    expect(cross.totals.spreadCaptureUsd).toBeCloseTo(1251.81, 2);
+    expect(cross.totals.inventoryPnlUsd).toBeCloseTo(-3632.09, 2);
+    expect(cross.totals.fills).toBe(1721);
+    expect(run(body.runs, 0.4, 1).totals.pnlUsd).toBeCloseTo(163.17, 2);
+    expect(run(body.runs, 0.2, null).totals.pnlUsd).toBeCloseTo(-3258.51, 2);
+    expect(run(body.runs, 0.8, 1).totals.pnlUsd).toBeCloseTo(163.57, 2);
     expect(body.fillRuleNotes.cross).toMatch(/NEXT recorded row/);
     expect(body.fillRuleNotes.volume).toMatch(/^Assumption/);
-    expect(body.dataFrom).toBe("2026-12-02T06:04:59.000Z");
-    expect(body.dataTo).toBe("2026-12-03T17:59:59.000Z");
+    expect(body.dataFrom).toBe("2026-11-08T14:04:59.000Z");
+    expect(body.dataTo).toBe("2026-12-08T13:59:30.000Z");
     expect(body.recordedFrom).toBe("2026-12-03T18:46:18Z");
-    expect(body.phoenix.fetchedAt).toBe("2026-12-03T18:55:29.216Z");
+    expect(body.phoenix.fetchedAt).toBe("2026-12-08T14:11:47.366Z");
   });
 });
 

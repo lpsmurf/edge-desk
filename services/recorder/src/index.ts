@@ -6,10 +6,12 @@ export {
   MAX_WORLD_PROTOCOL_FEE_PER_CONTRACT,
   protocolFeeFromEnv,
 } from "./config.js";
+export type { CryptoReport, EdgeResult, VenueScore } from "./crypto-vs-polymarket-lib.js";
 export type { LeaderboardFile, Row as LeaderboardRow } from "./leaderboard.js";
 export {
   CALIBRATE_COMMAND,
   calibrationLedgerPath,
+  crossVenueReportDir,
   DATA_DIR,
   displayPath,
   LEADERBOARD_COMMAND,

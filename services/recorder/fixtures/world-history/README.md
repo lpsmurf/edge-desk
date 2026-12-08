@@ -1,4 +1,19 @@
-# World hourly BTC Up/Down history (36 settled markets)
+# World hourly BTC Up/Down history (625 settled markets)
+
+Two recordings, both read-only; nothing was traded.
+
+## Backfill (589 markets, 2026-12-08)
+
+`pnpm --filter @edge-desk/recorder world-backfill --days 30` (World REST API with the Keychain key:
+`/api/v1/events` finalized + `/api/v1/market/<ticker>` + `/price-history`, resolution 300 s), recorded
+2026-12-08 13:4x-14:10 UTC. It covers every settled hourly market that closed from 8 Nov to 8 Dec 2026,
+except 95 markets from 13 Nov 06:00 to 16 Nov 22:00 UTC, for which World returns no price rows. Each file is
+checked before it is written (ticker, finalized, 60-minute window, `result` agrees with open/close price,
+rows inside the hour and in order, `0 <= bid <= ask <= 1`) and existing files are never overwritten.
+Cross-check: the 28 markets that overlap the MCP copies below have identical prices; one row differs only in
+`slotId` (by 2, the quirk noted below). `phoenix-btc-1m.json` was refetched for the whole span.
+
+## First copies (36 markets, 2026-12-03)
 
 Recorded 2026-12-03 between 18:46 and 19:00 UTC from World's MCP via PayBox, read-only
 (`world_get_markets` + `world_market_prices`, resolution 300 s). Nothing was traded.

@@ -22,6 +22,9 @@ export const tradersCachePath = (): string => resolve(DATA_DIR, "traders.json");
 export const worldSnapshotDir = (): string => resolve(DATA_DIR, "world-mcp");
 /** Committed World quote history (spec 015 T001) read by `world-calibration` and `world-mm-sim`. */
 export const worldHistoryDir = (): string => resolve(REPO_ROOT, "services/recorder/fixtures/world-history");
+/** Committed World vs Polymarket summaries (aggregates only: no Polymarket prices). */
+export const crossVenueReportDir = (): string =>
+  resolve(REPO_ROOT, "services/recorder/fixtures/crypto-vs-polymarket");
 
 export const CALIBRATE_COMMAND = "pnpm --filter @edge-desk/recorder calibrate";
 export const LEADERBOARD_COMMAND = "pnpm --filter @edge-desk/recorder leaderboard";

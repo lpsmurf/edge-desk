@@ -54,6 +54,33 @@ export interface WorldClient {
   getOrderbookByMint(mint: string, opts?: ReadOptions): Promise<WorldOrderbookResponse>;
   /** Top of book for one outcome mint. */
   getQuote(mint: string, opts?: ReadOptions): Promise<Quote>;
+  /** Finalized events of one series, markets inlined, all pages (capped at MAX_PAGES). */
+  listFinalizedEvents(seriesTicker: string, opts?: ReadOptions): Promise<WorldEvent[]>;
+  /** One market by ticker, as World returns it (settled markets carry `result` and open/close prices). */
+  getMarket(marketTicker: string, opts?: ReadOptions): Promise<Record<string, unknown>>;
+  /** Top-of-book history for both sides between Unix seconds, sampled every `resolutionS` seconds. */
+  getPriceHistory(
+    marketTicker: string,
+    range: { startTs: number; endTs: number; resolutionS: number },
+    opts?: ReadOptions,
+  ): Promise<WorldPriceHistory>;
+}
+
+/** One sampled top-of-book row of `price-history` (prices in USD per contract, 0..1). */
+export interface WorldPriceRow {
+  ts: number;
+  bid: number | null;
+  ask: number | null;
+  bidQty: number | null;
+  askQty: number | null;
+  slotId: number;
+}
+
+export interface WorldPriceHistory {
+  yesMint: string;
+  noMint: string;
+  yes: WorldPriceRow[];
+  no: WorldPriceRow[];
 }
 
 /** Rejects with the abort reason; clears its timer and listener on settle; the timer never holds the process. */
@@ -233,6 +260,20 @@ export function createWorldClient(options: WorldClientOptions = {}): WorldClient
     },
     getOrderbook,
     getOrderbookByMint,
+    listFinalizedEvents: (seriesTicker, opts) => listEvents(seriesTicker, "finalized", opts),
+    getMarket: (marketTicker, opts) =>
+      getJson<Record<string, unknown>>(`/api/v1/market/${encodeURIComponent(marketTicker)}`, opts?.signal),
+    getPriceHistory(marketTicker, { startTs, endTs, resolutionS }, opts) {
+      const qs = new URLSearchParams({
+        startTs: String(Math.trunc(startTs)),
+        endTs: String(Math.trunc(endTs)),
+        resolution: String(Math.trunc(resolutionS)),
+      });
+      return getJson<WorldPriceHistory>(
+        `/api/v1/market/${encodeURIComponent(marketTicker)}/price-history?${qs}`,
+        opts?.signal,
+      );
+    },
     async getQuote(mint, opts) {
       const ob = await getOrderbookByMint(mint, opts);
       return normaliseQuote(ob, mint, now().toISOString());

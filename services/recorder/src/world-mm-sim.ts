@@ -83,7 +83,7 @@ export function buildMmSimReport(
     notes: [
       "Simulation on recorded World top-of-book rows (5-minute resolution, ~$10 per side). No individual trades were recorded; only each market's total volume.",
       "Positions settle at the real outcome ($1 YES, 0 NO). World fees for an LP are unknown and not charged.",
-      `${markets.length} markets over ~1.5 days: a small sample, no claim of profitability either way.`,
+      `${markets.length} markets over ~${Math.max(1, Math.round((Date.parse(dataTo) - Date.parse(dataFrom)) / 86_400_000))} days; quotes are simulated, not traded, so no claim of profitability either way.`,
       "Read results as a range: the cross rule is the conservative low end; volume-share runs are assumptions (100% capture is an upper bound) and are not a headline.",
     ],
     dataFrom,
