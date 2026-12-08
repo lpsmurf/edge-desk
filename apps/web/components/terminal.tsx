@@ -3,6 +3,7 @@ import { Suspense, useState } from "react";
 import useSWR from "swr";
 import type { IdeasResponse } from "@/lib/types";
 import { useNow } from "@/lib/use-now";
+import { ConnectTab } from "./connect-tab";
 import { CopyTradersTab } from "./copy-traders-tab";
 import { EvidenceTab } from "./evidence-tab";
 import { HandoffReader, type HandoffState } from "./handoff-reader";
@@ -13,7 +14,7 @@ import { TicketDrawer, type TicketSource } from "./ticket-drawer";
 import { WalletButton } from "./wallet";
 import { WorldSnapshotPanel } from "./world-snapshot-panel";
 
-const TABS = ["Scanner", "Copy traders", "Ledger", "Evidence"] as const;
+const TABS = ["Scanner", "Copy traders", "Ledger", "Evidence", "Connect your agent"] as const;
 type Tab = (typeof TABS)[number];
 
 const fetcher = async (url: string): Promise<IdeasResponse> => {
@@ -137,6 +138,7 @@ export function Terminal() {
         {tab === "Copy traders" && <CopyTradersTab onPreview={() => setTicket({ kind: "copy-trade" })} />}
         {tab === "Ledger" && <LedgerTab />}
         {tab === "Evidence" && <EvidenceTab />}
+        {tab === "Connect your agent" && <ConnectTab />}
       </section>
 
       {idea && data && (
