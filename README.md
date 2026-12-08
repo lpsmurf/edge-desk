@@ -43,7 +43,7 @@ judges: [World](https://world.xyz) · [Phoenix](https://phoenix.trade) · [Solfl
 
 <div align="center">
 
-**11 MCP tools** · **1,146 tests passing** · **625 World markets calibrated** · **246 sports games matched** · **0 keys held**
+**11 MCP tools** · **1,152 tests passing** · **625 World markets calibrated** · **246 sports games matched** · **0 keys held**
 
 <sub>**TypeScript** ESM monorepo · Next.js 16 · MCP 2026-07-28 · Solana mainnet · MIT</sub>
 
@@ -175,6 +175,23 @@ cover it. Quoting this tight is not a profitable strategy on this evidence.
 
 ```bash
 pnpm --filter @edge-desk/recorder world-mm-sim --in fixtures/world-history --no-write
+```
+
+**World vs Polymarket on crypto Up/Down** (`crypto-vs-polymarket`): the same Chainlink windows on both venues,
+BTC/ETH/SOL/XRP. Polymarket prices are read live and only these aggregates are kept.
+
+| Sample | Markets | World mid Brier | Polymarket Brier | Settled differently | Buy on World when Polymarket is ≥5¢ higher |
+|---|---|---|---|---|---|
+| Hourly, 14 days | 1,342 | **0.150** | 0.153 | 0 | −9.9¢ ± 2.6¢ per contract (264 trades) |
+| 15-minute, 3 days | 1,152 | **0.161** | 0.173 | 0 | −4.1¢ ± 1.4¢ per contract (968 trades) |
+
+World's quotes forecast as well as or slightly better than Polymarket's, which trades about $9M on each sample
+(Polymarket's minute history can lag World's row by up to 60 s, which costs it a little). Copying Polymarket's
+price onto World loses money. World's crypto markets are efficient; the scanner treats a gap to Polymarket
+as information, not as an edge.
+
+```bash
+pnpm --filter @edge-desk/recorder crypto-vs-polymarket --interval 1h --days 14   # needs the World key
 ```
 
 **Sports matching** ([spec 016](specs/016-sports-fair-value/tasks.md)): 246 of 260 open World games

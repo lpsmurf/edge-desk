@@ -23,11 +23,13 @@
     "world-snapshot": "tsx src/world-snapshot.ts",
     "world-calibration": "tsx src/world-calibration.ts",
     "world-mm-sim": "tsx src/world-mm-sim.ts",
-    "world-backfill": "tsx src/world-backfill.ts"
+    "world-backfill": "tsx src/world-backfill.ts",
+    "crypto-vs-polymarket": "tsx src/crypto-vs-polymarket.ts"
   },
   "dependencies": {
     "@edge-desk/core": "workspace:*",
     "@edge-desk/venue-phoenix": "workspace:*",
+    "@edge-desk/venue-polymarket": "workspace:*",
     "@edge-desk/venue-world": "workspace:*",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1"
