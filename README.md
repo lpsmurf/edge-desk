@@ -60,6 +60,16 @@ order for PayBox's approval queue and a Phoenix hedge you sign in Solflare.
 
 > Research software. Not financial advice. Perpetuals and prediction markets can lose your whole stake.
 
+> **Where you can trade:** placing a World order only works where [World](https://world.xyz) is
+> available. World blocks orders from restricted regions, and PayBox checks your location before you
+> sign. When we tested on 2026-12-08 these were Australia, Belarus, Belgium, Burundi, the Central African
+> Republic, Cuba, the DR Congo, Ethiopia, France, Germany, Iran, Iraq, Italy, Japan, Lebanon, Libya,
+> Myanmar, the Netherlands, Nicaragua, North Korea, Poland, Russia, Singapore, Somalia, South Sudan,
+> Sudan, Syria, Taiwan, Thailand, the UK, the US and its outlying islands, Venezuela, Yemen and Zimbabwe.
+> This list can change: check World's terms for where you are. Edge Desk's pricing, evidence and
+> paper ledger work anywhere; only placing World orders is restricted. Don't use a VPN to get around
+> these restrictions.
+
 ## What it does
 
 | Capability | Detail |
