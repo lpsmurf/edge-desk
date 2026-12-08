@@ -1,6 +1,7 @@
 "use client";
 import type { ReactNode } from "react";
 import useSWR from "swr";
+import type { CryptoVsPolymarketResponse } from "@/lib/crypto-vs-polymarket-route";
 import type {
   MmSimRunSummary,
   WorldCalibrationResponse,
@@ -306,10 +307,110 @@ function MmSimPanel() {
   );
 }
 
+const signedCents = (n: number | null) =>
+  n === null ? "–" : `${n < 0 ? "−" : "+"}${Math.abs(n * 100).toFixed(1)}¢`;
+
+function CrossVenuePanel() {
+  const { data, error } = useSWR<CryptoVsPolymarketResponse>("/api/crypto-vs-polymarket", fetcher, opts);
+  const height = "min-h-[24rem]";
+  if (error)
+    return (
+      <Placeholder height={height}>
+        Could not load the comparison: {String(error.message ?? error)}
+      </Placeholder>
+    );
+  if (!data) return <Placeholder height={height}>Loading World vs Polymarket…</Placeholder>;
+  if (!data.available)
+    return (
+      <Placeholder height={height}>
+        <Unavailable what="World vs Polymarket" {...data} />
+      </Placeholder>
+    );
+  const label = (i: string) => (i === "1h" ? "Hourly" : i === "15m" ? "15-minute" : i);
+  return (
+    <section aria-labelledby="ev-pm" className={`${height} space-y-2 rounded border border-line p-3`}>
+      <h2 id="ev-pm" className="text-sm font-semibold">
+        Is World more accurate than Polymarket?{" "}
+        <span className="font-normal text-dim">(same crypto Up/Down windows, settled)</span>
+      </h2>
+      <p>
+        On <span className="num">{data.totalMarkets.toLocaleString("en-US")}</span> identical markets,
+        World&apos;s prices were more accurate on{" "}
+        <span className="num text-accent">{data.worldBetterOn}</span> of{" "}
+        <span className="num">{data.comparisons}</span> coin-and-window comparisons. Copying Polymarket&apos;s
+        price onto World lost money.
+      </p>
+      <div className="overflow-x-auto">
+        <table className="w-full max-w-4xl border-collapse">
+          <caption className="pb-2 text-left text-xs text-dim">
+            Brier score of each venue&apos;s price against World&apos;s settlement (lower is better). Follow =
+            buy on World when Polymarket is at least 5¢ more confident, one $1 contract per market.
+          </caption>
+          <thead>
+            <tr className="border-b border-line text-xs text-dim">
+              {[
+                "Window",
+                "Coin",
+                "Markets",
+                "World",
+                "Polymarket",
+                "Settled differently",
+                "Follow, per $1",
+              ].map((h, i) => (
+                <th key={h} scope="col" className={`${TH} ${i < 2 ? "text-left" : "text-right"}`}>
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {data.reports.flatMap((r) =>
+              [["All", r.overall] as const, ...Object.entries(r.byAsset)].map(([coin, s]) => {
+                const follow = s.follow.find((e) => e.threshold === 0.05);
+                const better =
+                  s.brierWorld !== null && s.brierPolymarket !== null && s.brierWorld < s.brierPolymarket;
+                const all = coin === "All";
+                return (
+                  <tr
+                    key={`${r.interval}-${coin}`}
+                    className={`border-b border-line/60 ${all ? "font-medium" : ""}`}
+                  >
+                    <th scope="row" className="px-2 py-1.5 text-left font-normal">
+                      {all ? `${label(r.interval)}, ${r.days} days` : ""}
+                    </th>
+                    <td className="px-2 py-1.5">{coin.toUpperCase()}</td>
+                    <td className={`${TD} text-dim`}>{s.markets.toLocaleString("en-US")}</td>
+                    <td className={`${TD} ${better ? "text-accent" : ""}`}>{f(s.brierWorld, 4)}</td>
+                    <td className={TD}>{f(s.brierPolymarket, 4)}</td>
+                    <td className={TD}>{s.settlementMismatches}</td>
+                    <td
+                      className={`${TD} ${follow?.meanPnl != null && follow.meanPnl < 0 ? "text-loss" : ""}`}
+                    >
+                      {signedCents(follow?.meanPnl ?? null)}
+                      <span className="text-dim"> ({follow?.trades ?? 0})</span>
+                    </td>
+                  </tr>
+                );
+              }),
+            )}
+          </tbody>
+        </table>
+      </div>
+      <p className="text-xs text-dim">
+        The hourly gap is small and untested for significance; the 15-minute gap is larger. Polymarket&apos;s
+        public history is per minute, so its price can be up to 60 s older than World&apos;s row, which costs
+        it a little. Polymarket prices are read live and never stored; only these summaries are committed.
+        Generated {data.reports.map((r) => utc(r.generatedAt)).join(" and ")}.
+      </p>
+    </section>
+  );
+}
+
 /** Spec 015 T004 + spec 017 T004: recorded-data evidence for World. Read-only; nothing here trades. */
 export function EvidenceTab() {
   return (
     <div className="space-y-3">
+      <CrossVenuePanel />
       <CalibrationPanel />
       <MmSimPanel />
     </div>

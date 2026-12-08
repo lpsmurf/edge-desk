@@ -1,6 +1,13 @@
 "use client";
 import type { DataMode, Idea, Input } from "@edge-desk/core";
 import { useEffect, useRef } from "react";
+import useSWR from "swr";
+import {
+  type CrossVenueResponse,
+  crossVenueVerdict,
+  parseUpDownTicker,
+  pmAskFor,
+} from "@/lib/cross-venue-route";
 import { edgeClass, fmt, fmtCash, fmtSigned, inputAge, REASON_LABEL, SOURCE_NAME } from "@/lib/format";
 import { hedgePlanForIdea } from "@/lib/hedge-from-idea";
 import CountUp from "@/vendor/react-bits/CountUp";
@@ -58,6 +65,39 @@ function Calibration({ p }: { p: number | null }) {
       Past predictions near {b.lo.toFixed(2)}–{b.hi.toFixed(2)}: predicted {b.predicted.toFixed(3)}, realized{" "}
       {b.realized.toFixed(3)} over {b.count} windows. Backtest, not live results.
     </p>
+  );
+}
+
+function CrossVenue({ idea }: { idea: Idea }) {
+  const { data, error } = useSWR<CrossVenueResponse>(
+    parseUpDownTicker(idea.marketTicker)
+      ? `/api/cross-venue?ticker=${encodeURIComponent(idea.marketTicker)}`
+      : null,
+    (url: string) => fetch(url).then((r) => r.json() as Promise<CrossVenueResponse>),
+    { revalidateOnFocus: false, refreshInterval: 15_000 },
+  );
+  if (!parseUpDownTicker(idea.marketTicker))
+    return <p className="text-dim">Not a crypto Up/Down market; no Polymarket equivalent.</p>;
+  if (error) return <p className="text-dim">Could not reach the Polymarket check.</p>;
+  if (!data) return <p className="text-dim">Reading Polymarket…</p>;
+  if (!data.available) return <p className="text-dim">{data.reason}</p>;
+  const pm = pmAskFor(idea.outcome, data.upBid, data.upAsk);
+  const v = crossVenueVerdict(idea.price, pm);
+  return (
+    <div className="space-y-1.5 text-dim">
+      <p>
+        Same window on Polymarket ({idea.outcome}): ask <span className="num text-ink">{fmt(pm)}</span> vs
+        World ask <span className="num text-ink">{fmt(idea.price)}</span>.{" "}
+        {v && <span className={Math.abs(v.gapCents) <= 2 ? "text-ink" : "text-warn"}>{v.text}</span>}
+      </p>
+      <p className="text-xs">
+        Context: on 2,494 settled markets World&apos;s prices were more accurate than Polymarket&apos;s, and
+        copying Polymarket when they differed lost money. A gap is a reason to look, not a trade.
+      </p>
+      <p className="text-xs">
+        {data.source}, {data.fetchedAt.slice(11, 19)} UTC. Display only.
+      </p>
+    </div>
   );
 }
 
@@ -216,6 +256,9 @@ export function IdeaDrawer({
             </tr>
           </tbody>
         </table>
+
+        <H>Cross-venue check</H>
+        <CrossVenue idea={idea} />
 
         <H>Calibration evidence</H>
         <div className="text-dim">

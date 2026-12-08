@@ -43,7 +43,7 @@ judges: [World](https://world.xyz) · [Phoenix](https://phoenix.trade) · [Solfl
 
 <div align="center">
 
-**11 MCP tools** · **1,152 tests passing** · **625 World markets calibrated** · **246 sports games matched** · **0 keys held**
+**11 MCP tools** · **1,160 tests passing** · **625 World markets calibrated** · **246 sports games matched** · **0 keys held**
 
 <sub>**TypeScript** ESM monorepo · Next.js 16 · MCP 2026-07-28 · Solana mainnet · MIT</sub>
 
@@ -131,6 +131,7 @@ flowchart TB
 | **Hourly BTC Up/Down** (`WXBTC60M-…`) | Lognormal probability that the 60-second TWAP close is at or above the open, from the Phoenix mark and realized volatility, plus a per-market Phoenix − Chainlink basis measured at the open minute (World settles on Chainlink). |
 | **BTC year barrier** (e.g. "BTC below $45k at any point in 2026") | Touch probability by the reflection principle, 14-day hourly Phoenix volatility, and the year-to-date extreme bridged to now minute by minute with Phoenix 1-minute candles. |
 | **Sports games** | Polymarket moneyline for the same game, read live, de-vigged proportionally. World rule texts are checked per league. NFL ties pay 50/50 on World, so NFL stakes are withheld. Display only, no ticket. |
+| **Crypto cross-venue check** | Polymarket's live ask for the same BTC/ETH/SOL/XRP Up/Down window (same Chainlink rule, start and end checked), next to World's ask on every idea card. Display only, no ticket. |
 
 Polymarket is another prediction market, not a sharp bookmaker: agreement is evidence, not proof.
 
@@ -185,10 +186,16 @@ BTC/ETH/SOL/XRP. Polymarket prices are read live and only these aggregates are k
 | Hourly, 14 days | 1,342 | **0.150** | 0.153 | 0 | −9.9¢ ± 2.6¢ per contract (264 trades) |
 | 15-minute, 3 days | 1,152 | **0.161** | 0.173 | 0 | −4.1¢ ± 1.4¢ per contract (968 trades) |
 
-World's quotes forecast as well as or slightly better than Polymarket's, which trades about $9M on each sample
-(Polymarket's minute history can lag World's row by up to 60 s, which costs it a little). Copying Polymarket's
-price onto World loses money. World's crypto markets are efficient; the scanner treats a gap to Polymarket
-as information, not as an edge.
+**World's crypto markets are more accurate than Polymarket's.** On 2,494 identical markets World's price
+scored better on every coin in both window lengths (8 of 8), against a venue that trades about $9M on each
+sample, and when the two disagreed World was usually the one that was right: copying Polymarket's price onto
+World loses money. The 15-minute gap is clear (0.161 vs 0.173); the hourly gap is small (0.150 vs 0.153) and
+not tested for significance. Polymarket's public history is per minute, so its price can lag World's row by
+up to 60 s, which costs it a little.
+
+The scanner uses this live: each crypto idea card shows what the same side costs on Polymarket right now
+(`/api/cross-venue`, read live, never stored), and the Evidence tab shows the table above. A gap is a reason
+to look, not a trade.
 
 ```bash
 pnpm --filter @edge-desk/recorder crypto-vs-polymarket --interval 1h --days 14   # needs the World key

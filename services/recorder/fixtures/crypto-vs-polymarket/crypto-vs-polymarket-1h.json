@@ -1,0 +1,209 @@
+{
+  "interval": "1h",
+  "days": 14,
+  "generatedAt": "2026-12-08T14:52:56.831Z",
+  "note": "Prices read live from World (REST) and Polymarket (public CLOB/Gamma); only these aggregates are kept. Outcome = World's settlement. Follow trades buy at World's quoted ask, one per market, no World fee (configured 0), 1 contract.",
+  "overall": {
+    "markets": 1342,
+    "rows": 14241,
+    "brierWorld": 0.14989664205343362,
+    "brierPolymarket": 0.15344862337616844,
+    "meanAbsGap": 0.043944943507829536,
+    "outsideWorldQuote": 0.08559792149427708,
+    "settlementMismatches": 0,
+    "pmVolumeUsd": 9330025.774369977,
+    "follow": [
+      {
+        "threshold": 0.02,
+        "trades": 469,
+        "wins": 156,
+        "pnlPerContract": -43.58722349000002,
+        "meanPnl": -0.0929365106396589,
+        "stdErr": 0.018375112547648384,
+        "avgEntry": 0.4255591119189765
+      },
+      {
+        "threshold": 0.05,
+        "trades": 264,
+        "wins": 85,
+        "pnlPerContract": -26.12008317,
+        "meanPnl": -0.09893970897727274,
+        "stdErr": 0.026397606913883875,
+        "avgEntry": 0.4209094059469692
+      },
+      {
+        "threshold": 0.1,
+        "trades": 101,
+        "wins": 31,
+        "pnlPerContract": -8.389898559999999,
+        "meanPnl": -0.08306830257425742,
+        "stdErr": 0.04263011941023142,
+        "avgEntry": 0.3899989956435646
+      }
+    ]
+  },
+  "byAsset": {
+    "btc": {
+      "markets": 336,
+      "rows": 3565,
+      "brierWorld": 0.15764968441462449,
+      "brierPolymarket": 0.1603972239831702,
+      "meanAbsGap": 0.0467934670925666,
+      "outsideWorldQuote": 0.10294530154277699,
+      "settlementMismatches": 0,
+      "pmVolumeUsd": 7411194.741729003,
+      "follow": [
+        {
+          "threshold": 0.02,
+          "trades": 140,
+          "wins": 42,
+          "pnlPerContract": -5.543096140000001,
+          "meanPnl": -0.039593543857142866,
+          "stdErr": 0.03393920860460633,
+          "avgEntry": 0.33959354385714263
+        },
+        {
+          "threshold": 0.05,
+          "trades": 87,
+          "wins": 27,
+          "pnlPerContract": -3.90530899,
+          "meanPnl": -0.04488860908045977,
+          "stdErr": 0.04649474313511921,
+          "avgEntry": 0.35523343666666657
+        },
+        {
+          "threshold": 0.1,
+          "trades": 35,
+          "wins": 12,
+          "pnlPerContract": -1.0471367200000001,
+          "meanPnl": -0.029918192000000003,
+          "stdErr": 0.07714180192024206,
+          "avgEntry": 0.3727753348571429
+        }
+      ]
+    },
+    "eth": {
+      "markets": 334,
+      "rows": 3543,
+      "brierWorld": 0.14651150420686387,
+      "brierPolymarket": 0.14998546514253472,
+      "meanAbsGap": 0.043751137160598474,
+      "outsideWorldQuote": 0.08326277166243297,
+      "settlementMismatches": 0,
+      "pmVolumeUsd": 1340586.183308,
+      "follow": [
+        {
+          "threshold": 0.02,
+          "trades": 110,
+          "wins": 38,
+          "pnlPerContract": -12.72323057,
+          "meanPnl": -0.11566573245454545,
+          "stdErr": 0.03825921095324134,
+          "avgEntry": 0.46112027790909105
+        },
+        {
+          "threshold": 0.05,
+          "trades": 57,
+          "wins": 18,
+          "pnlPerContract": -7.0805509499999975,
+          "meanPnl": -0.12422019210526311,
+          "stdErr": 0.06095031782031193,
+          "avgEntry": 0.44000966578947365
+        },
+        {
+          "threshold": 0.1,
+          "trades": 22,
+          "wins": 10,
+          "pnlPerContract": -0.030004819999999648,
+          "meanPnl": -0.0013638554545454386,
+          "stdErr": 0.09901264846459353,
+          "avgEntry": 0.45590931000000007
+        }
+      ]
+    },
+    "sol": {
+      "markets": 336,
+      "rows": 3566,
+      "brierWorld": 0.14686063280118195,
+      "brierPolymarket": 0.15096883027201347,
+      "meanAbsGap": 0.043465333949803675,
+      "outsideWorldQuote": 0.08300616937745373,
+      "settlementMismatches": 0,
+      "pmVolumeUsd": 343524.06288399984,
+      "follow": [
+        {
+          "threshold": 0.02,
+          "trades": 118,
+          "wins": 46,
+          "pnlPerContract": -10.566570279999999,
+          "meanPnl": -0.08954720576271186,
+          "stdErr": 0.03723505794707963,
+          "avgEntry": 0.4793777142372883
+        },
+        {
+          "threshold": 0.05,
+          "trades": 68,
+          "wins": 27,
+          "pnlPerContract": -4.37322763,
+          "meanPnl": -0.06431217102941177,
+          "stdErr": 0.05001636176582402,
+          "avgEntry": 0.4613709945588235
+        },
+        {
+          "threshold": 0.1,
+          "trades": 28,
+          "wins": 7,
+          "pnlPerContract": -3.5619942900000003,
+          "meanPnl": -0.1272140817857143,
+          "stdErr": 0.07905544059634712,
+          "avgEntry": 0.3772140817857142
+        }
+      ]
+    },
+    "xrp": {
+      "markets": 336,
+      "rows": 3567,
+      "brierWorld": 0.14854546637815688,
+      "brierPolymarket": 0.15242287363330567,
+      "meanAbsGap": 0.04176999452901606,
+      "outsideWorldQuote": 0.07317073170731707,
+      "settlementMismatches": 0,
+      "pmVolumeUsd": 234720.78644900006,
+      "follow": [
+        {
+          "threshold": 0.02,
+          "trades": 101,
+          "wins": 30,
+          "pnlPerContract": -14.754326499999998,
+          "meanPnl": -0.1460824405940594,
+          "stdErr": 0.03757661700189139,
+          "avgEntry": 0.44311214356435635
+        },
+        {
+          "threshold": 0.05,
+          "trades": 52,
+          "wins": 13,
+          "pnlPerContract": -10.7609956,
+          "meanPnl": -0.20694222307692306,
+          "stdErr": 0.05483423235182446,
+          "avgEntry": 0.456942223076923
+        },
+        {
+          "threshold": 0.1,
+          "trades": 16,
+          "wins": 2,
+          "pnlPerContract": -3.7507627299999995,
+          "meanPnl": -0.23442267062499997,
+          "stdErr": 0.07507243435037865,
+          "avgEntry": 0.35942267062499994
+        }
+      ]
+    }
+  },
+  "missing": {
+    "noPolymarket": 0,
+    "noWorldRows": 0,
+    "fetchErrors": 2,
+    "noPairs": 0
+  }
+}
