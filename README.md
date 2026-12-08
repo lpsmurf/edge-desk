@@ -35,15 +35,15 @@ judges: [World](https://world.xyz) · [Phoenix](https://phoenix.trade) · [Solfl
 
 | | If you care about… | …this is the evidence |
 |:--:|----------------------|-----------------------|
-| 🎯 | **World: are your markets priced right?** | A fair value for hourly BTC Up/Down, year barriers and sports games, calibrated on 36 settled World markets: Brier 0.1299 vs World's 0.1329, level, not better, and stated that way. |
+| 🎯 | **World: are your markets priced right?** | A fair value for hourly BTC Up/Down, year barriers and sports games, calibrated on 625 settled World markets: Brier 0.148 vs World's 0.145, level, not better, and stated that way. |
 | 📈 | **Phoenix: does a prediction book need perps?** | `world_book_exposure` turns a World book into a BTC delta and an unsigned Phoenix hedge, with analytic deltas matching finite differences to about 1e-8. |
 | 🔐 | **Solflare: who signs?** | Only you. Tickets are capped, re-checked and decoded against their summary before Solflare (or PayBox) ever shows them. No key or seed phrase is requested, accepted or stored. |
 | 🤖 | **Agents: can an AI use this safely?** | 11 MCP tools on protocol 2026-07-28. Agents prepare; humans approve. World data passed by an agent is labelled untrusted. |
-| 🧾 | **Traders: is the edge real?** | Every verdict walks the order book and subtracts every fee first; `no-edge` is a normal answer. A market-making simulation is shown as a range (−$91 to +$136), not a forecast. |
+| 🧾 | **Traders: is the edge real?** | Every verdict walks the order book and subtracts every fee first; `no-edge` is a normal answer. A market-making simulation is shown as a range (−$2,380 to +$163 over 30 days), not a forecast. |
 
 <div align="center">
 
-**11 MCP tools** · **1,142 tests passing** · **36 World markets calibrated** · **246 sports games matched** · **0 keys held**
+**11 MCP tools** · **1,146 tests passing** · **625 World markets calibrated** · **246 sports games matched** · **0 keys held**
 
 <sub>**TypeScript** ESM monorepo · Next.js 16 · MCP 2026-07-28 · Solana mainnet · MIT</sub>
 
@@ -68,7 +68,7 @@ order for PayBox's approval queue and a Phoenix hedge you sign in Solflare.
 | **Edge after everything** | Walks the order book and subtracts every fee before calling an edge; `no-edge` is a normal answer |
 | **World order tickets** | Exact PayBox `world_buy_outcome` arguments; you approve or deny in PayBox |
 | **Phoenix hedges** | Turns your World book into a BTC delta and an unsigned Phoenix perp order you sign in Solflare |
-| **Evidence, not promises** | Calibration on 36 settled markets, a market-making simulation, sports matching, all reproducible |
+| **Evidence, not promises** | Calibration on 625 settled markets, a market-making simulation, sports matching, all reproducible |
 | **Agent-native** | 11 MCP tools on protocol 2026-07-28, plus an `edge` CLI and a web terminal on the same engine |
 | **Source on every number** | Every input carries its source and age; World data passed by an agent is labelled untrusted |
 
@@ -137,20 +137,23 @@ Polymarket is another prediction market, not a sharp bookmaker: agreement is evi
 ## Evidence
 
 All numbers below come from data committed in `services/recorder/fixtures/world-history/` (World quotes
-recorded read-only through World's MCP; Phoenix 1-minute candles). Run `pnpm install && pnpm build` first.
+recorded read-only: the first 36 markets through World's MCP, the rest with `world-backfill` from World's
+REST API; Phoenix 1-minute candles). Run `pnpm install && pnpm build` first.
 
-**Calibration** ([spec 015](specs/015-world-calibration/spec.md)): 36 settled World hourly BTC markets,
-2 Dec 06:00 – 3 Dec 17:00 UTC, 432 quote rows.
+**Calibration** ([spec 015](specs/015-world-calibration/spec.md)): 625 settled World hourly BTC markets,
+8 Nov – 8 Dec 2026 UTC, 7,488 quote rows. World serves no price history for 13–16 Nov, so 95 markets
+in that gap are missing; nothing else was left out.
 
 | Forecast | Brier score (lower is better) |
 |---|---|
-| Edge Desk model, open-minute basis | **0.1299** |
-| World mid price | 0.1329 |
-| Edge Desk model, no basis | 0.1725 |
+| Edge Desk model, open-minute basis | **0.1482** |
+| World mid price | 0.1450 |
+| Edge Desk model, no basis | 0.1736 |
 | Always 0.5 | 0.2500 |
 
-Phoenix traded on average $76 above World's Chainlink open price (sd $33, n = 36). The claim is that the
-model is **level with World, not better**: 36 markets is a small sample and no significance is claimed.
+Phoenix traded on average $71 above World's Chainlink open price (sd $34, n = 625). The claim is that the
+model is **level with World, not better**: World's mid is 0.003 ahead, inside the 0.01 gap we treat as
+noise, and no significance is claimed. On the first 36 markets the model was 0.003 ahead instead.
 
 ```bash
 pnpm --filter @edge-desk/recorder world-calibration --in fixtures/world-history --basis=open --no-write
@@ -162,11 +165,13 @@ World has no public maker access.
 
 | Measure | Result |
 |---|---|
-| Suggested quote width (k 0.4) | about 12¢, against World's ~22¢ |
-| Simulated PnL, conservative (fills only when World's price crossed ours) | −$91 |
-| Simulated PnL, upper bound (100% of recorded volume captured) | +$136 |
+| Suggested quote width (k 0.4) | about 13¢, against World's ~20¢ |
+| Simulated PnL, conservative (fills only when World's price crossed ours) | −$2,380 |
+| Simulated PnL, upper bound (100% of recorded volume captured) | +$163 |
 
-Read it as a range, not a forecast.
+Read it as a range, not a forecast. Over 30 days the conservative case loses heavily: fills that only
+happen when World's price moves through ours are adverse selection, and spread capture (+$1,252) does not
+cover it. Quoting this tight is not a profitable strategy on this evidence.
 
 ```bash
 pnpm --filter @edge-desk/recorder world-mm-sim --in fixtures/world-history --no-write
@@ -285,7 +290,8 @@ lists the web-only settings.
 
 > What is real, what is simulated, and what is unverified.
 
-- The model is level with World on calibration, not better, on a 36-market sample.
+- The model is level with World on calibration, not better, on 625 markets (World's mid is 0.003 ahead).
+- The market-making simulation loses money in its conservative case; it is advisory, not a strategy.
 - World data from World's MCP is passed by the agent; Edge Desk labels it untrusted and cannot verify it.
 - Market making is a simulation only. World offers no public way to post quotes.
 - The shapes of World fills and filled positions are partly unverified: the test wallet held no live positions.

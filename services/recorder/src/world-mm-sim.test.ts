@@ -127,7 +127,7 @@ describe("world-mm-sim on the recorded fixtures", () => {
     const r = await run();
     const closeOf = new Map((await loadMarkets(DIR)).map((m) => [m.ticker, m.market.closeTime]));
     expect(r.runs).toHaveLength(12);
-    expect(r.label).toMatch(/^simulation, recorded World data, 36 markets, /);
+    expect(r.label).toMatch(/^simulation, recorded World data, 625 markets, /);
     expect(r.marketsWithoutBasis).toEqual([]);
     expect(r.recordedFrom).toBe("2026-12-03T18:46:18Z");
     for (const { result } of r.runs) {

@@ -22,7 +22,8 @@
     "leaderboard": "tsx src/leaderboard.ts",
     "world-snapshot": "tsx src/world-snapshot.ts",
     "world-calibration": "tsx src/world-calibration.ts",
-    "world-mm-sim": "tsx src/world-mm-sim.ts"
+    "world-mm-sim": "tsx src/world-mm-sim.ts",
+    "world-backfill": "tsx src/world-backfill.ts"
   },
   "dependencies": {
     "@edge-desk/core": "workspace:*",

@@ -52,7 +52,7 @@ export interface CalibrationSubset {
 export type WorldCalibrationResponse =
   | ({
       available: true;
-      /** "recorded World quotes, 36 markets, <from> to <to>; basis ..." */
+      /** "recorded World quotes, <n> markets, <from> to <to>; basis ..." */
       label: string;
       kind: "backtest";
       /** Repo-relative directory of the recorded files. */
@@ -92,7 +92,7 @@ export interface MmSimRunSummary {
 export type WorldMmSimResponse =
   | ({
       available: true;
-      /** "simulation, recorded World data, 36 markets, <from> to <to>" */
+      /** "simulation, recorded World data, <n> markets, <from> to <to>" */
       label: string;
       kind: "simulation";
       source: string;
@@ -272,9 +272,9 @@ export function calibrationReading(r: {
   const { brierModel: m, brierWorld: w } = r.all;
   if (m === null || w === null) return "Not enough scored rows to compare.";
   if (r.markets < r.minMarkets) return `Small sample (${r.markets} markets), no claim.`;
-  // Rows within a market are correlated; at this sample size a gap under 0.01 is noise.
+  // Rows within a market are correlated, so the market count is the sample; a gap under 0.01 is not claimed.
   if (Math.abs(m - w) < 0.01) {
-    return `Level with World, not better; ${r.markets} markets is too small to claim a difference.`;
+    return `Level with World, not better; a gap under 0.01 on ${r.markets} markets is not claimed as a difference.`;
   }
   return m < w
     ? `Model scores better than World's mid on ${r.markets} markets; not yet tested for significance.`
