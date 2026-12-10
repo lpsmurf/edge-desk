@@ -1,0 +1,26 @@
+# Edge Desk MCP + Cloudflare Tunnel on one small server (spec 029). No port is opened on the host:
+# cloudflared dials out to Cloudflare, which serves https://mcp.edgedesk.hfsp.cloud.
+# /etc/edge-desk/mcp.env and /etc/edge-desk/tunnel.env live only on the server (root-owned, mode 600);
+# see docs/hosted-mcp.md for their contents. Nothing secret is committed.
+services:
+  mcp:
+    build:
+      context: ../..
+      dockerfile: deploy/hosted-mcp/Dockerfile
+    restart: unless-stopped
+    env_file: /etc/edge-desk/mcp.env
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    networks: [internal]
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    env_file: /etc/edge-desk/tunnel.env
+    depends_on: [mcp]
+    networks: [internal]
+networks:
+  internal: {}

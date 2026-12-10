@@ -8,7 +8,7 @@ Cloudflare (TLS, DDoS, optional WAF rate rule)
 127.0.0.1:8787  node apps/mcp/dist/http.js          ← new entry, EDGE_MCP_PROFILE=hosted
    ├─ GET /healthz
    └─ POST /mcp → guard (Host, Origin, client IP, concurrency, per-client + global limits)
-                 → toNodeHandler(createMcpHandler(factory, { legacy: 'stateless', maxRequestBodySize: 512 KiB }))
+                 → node:http adapter → createMcpHandler(factory, { legacy: 'stateless', maxRequestBodySize: 512 KiB })
                  → createServer(handlers, limiter, policy)   ← same server.ts, tools filtered by policy
                  → createHandlers({ idMode: 'random', polymarketEnabled, worldLive, clientId })
 ```
@@ -23,14 +23,14 @@ Cloudflare (TLS, DDoS, optional WAF rate rule)
 | `apps/mcp/src/request-log.ts` | New. The only logger the HTTP entry uses; fixed fields only (FR-009). |
 | `apps/mcp/src/server.ts` | `createServer(handlers, limiter, policy?)`: register only allowed tools; hosted description suffix. Client identity reaches handlers through the request context (`ctx.http?.req`), not a global. |
 | `apps/mcp/src/handlers.ts` | Options `idMode`, `polymarketEnabled`, `worldLive`; per-client store bounds keyed by client tag. Default behaviour unchanged for stdio. |
-| `apps/mcp/package.json` | Add `@modelcontextprotocol/node` 2.1.2 (pinned). `bin`: `edge-mcp-http`. |
+| `apps/mcp/package.json` | `bin`: `edge-mcp-http`. No new dependency. |
 | `apps/web/components/connect-tab.tsx` | "By URL" option (FR-015). |
 | `deploy/hosted-mcp/` | Dockerfile, `cloudflared.example.yml`, systemd unit example. No secrets. |
 | `docs/hosted-mcp.md`, `README.md`, `skill/SKILL.md` | Runbook, URL, hosted tool list. |
 | `.env.example` | New keys, empty or non-secret defaults. |
 
 ## Choices and why
-- **`createMcpHandler` + `toNodeHandler`** rather than a hand-written transport: it is the SDK's own HTTP entry
+- **`createMcpHandler`** rather than a hand-written transport (only the Node req/res adapter is ours): it is the SDK's own HTTP entry
   for this protocol version, serves both protocol eras from the one factory, and already enforces the body
   limit before parsing.
 - **Plain `node:http`, no Express/Hono app**: the surface is two routes; fewer dependencies to audit.

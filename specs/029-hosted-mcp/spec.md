@@ -1,6 +1,6 @@
 # Feature Specification: Hosted MCP server (add Edge Desk by URL)
 
-**Feature Branch**: `029-hosted-mcp` | **Created**: 2026-12-08 | **Status**: Draft — waiting on three owner decisions (see "Decisions") | **Depends on**: 018
+**Feature Branch**: `029-hosted-mcp` | **Created**: 2026-12-08 | **Status**: Implemented, not deployed | **Depends on**: 018
 
 **Input**: "Host Edge Desk's MCP server so anyone can add it to their AI agent by URL (e.g.
 https://mcp.edgedesk.hfsp.cloud) with no clone or build."
@@ -57,8 +57,9 @@ clients, and keeps the local (stdio) options for users who want every tool and t
 
 ### Transport
 - **FR-001**: Add an HTTP entry (`apps/mcp/src/http.ts`, run as `node apps/mcp/dist/http.js`) that serves
-  `createMcpHandler(() => createServer(handlers, limiter, policy))` at `POST /mcp` via `toNodeHandler`, with
-  `legacy: 'stateless'`. The stdio entry is unchanged. One engine, one `createServer`, one set of handlers.
+  `createMcpHandler(factory)` at `/mcp` with `legacy: 'stateless'`, mounted on plain `node:http` through a
+  ~40-line adapter (no `@modelcontextprotocol/node`/Hono dependency). The guard puts a server-set client tag on
+  the request; the factory picks that client's handlers and limiter. The stdio entry is unchanged. One engine, one `createServer`, one set of handlers.
 - **FR-002**: `GET /healthz` returns `200 ok` with no other information. Every other path returns `404`.
 - **FR-003**: Host header must equal the configured public host (`EDGE_MCP_PUBLIC_HOST`, e.g.
   `mcp.edgedesk.hfsp.cloud`); a request with an `Origin` header is refused unless that origin is in
@@ -85,7 +86,8 @@ The hosted profile is chosen by `EDGE_MCP_PROFILE=hosted` (the HTTP entry defaul
 
 - **FR-005**: Tools that are off are not registered (they do not appear in `tools/list`). An extra kill switch
   `EDGE_MCP_DISABLED_TOOLS` (comma list) can turn off any other tool without a deploy of new code.
-- **FR-006**: In the hosted profile, evaluation and ticket IDs are random (`crypto.randomBytes(16)`, base64url),
+- **FR-006**: In the hosted profile each client gets its own handlers instance (own stores), and evaluation and
+  ticket IDs are random (`crypto.randomBytes(16)`, base64url),
   so an ID is a capability only its caller holds. The input hash is still returned as `inputHash`. Stores are
   bounded per client (`EDGE_MCP_CLIENT_MAX_EVALUATIONS` 50, `..._MAX_TICKETS` 20); one client's flood evicts
   only its own entries. Local profile keeps today's deterministic IDs.
@@ -95,7 +97,8 @@ The hosted profile is chosen by `EDGE_MCP_PROFILE=hosted` (the HTTP entry defaul
 
 ### Abuse limits
 - **FR-008**: Limits, all set from env with the defaults below, refusals as `isError` tool results (or `429`
-  for HTTP-level refusals):
+  for HTTP-level refusals); the hosted global limit uses `EDGE_MCP_GLOBAL_RATE_PER_MIN`/`_BURST` (stdio keeps
+  `EDGE_MCP_RATE_PER_MIN`/`_BURST`):
   - per client: 30 tool calls/min, burst 10; `prepare_ticket` and `world_book_exposure` 6/min;
   - global per tool (protects the server's own Phoenix/Polymarket/RPC quotas): 120/min, burst 30;
   - concurrency: 4 in-flight requests per client, 64 overall (`503` beyond);
@@ -147,12 +150,11 @@ The hosted profile is chosen by `EDGE_MCP_PROFILE=hosted` (the HTTP entry defaul
   `tools/list` works against the local HTTP server.
 - **SC-006**: Codex second review via the AX task board (the PR exposes ticket building to the public).
 
-## Decisions (owner)
-1. **Access model**: public with strict limits (recommended) vs. per-user API keys.
-2. **Data terms**: confirm World's terms allow its data/API key to serve the public, and Polymarket's terms allow
-   serving its public prices through a public tool. Until confirmed, both stay off on the hosted server.
-3. **Host**: small dedicated server behind Cloudflare (recommended) vs. Mac mini behind a Cloudflare Tunnel vs.
-   the current VPS.
+## Decisions (owner, 2026-12-10)
+1. **Access model**: public with strict limits.
+2. **Data terms**: World live and the Polymarket reference stay **off** on the hosted server until the owner has
+   checked World's and Polymarket's terms (one env switch each).
+3. **Host**: small dedicated server with a Cloudflare Tunnel (files in `deploy/hosted-mcp/`; not deployed).
 
 ## Not done (stated)
 - No OAuth, no accounts, no per-user ledgers. A hosted `record_world_fill` would need per-user identity first.

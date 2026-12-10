@@ -244,6 +244,12 @@ Inspector in both eras ([spec 018](specs/018-mcp-2026-07-28/spec.md)). Each tool
 
 The agent guide is [skill/SKILL.md](skill/SKILL.md).
 
+**By URL (hosted).** The same server also runs over Streamable HTTP (`node apps/mcp/dist/http.js`) so an agent
+can add Edge Desk by URL with no clone or build ([spec 029](specs/029-hosted-mcp/spec.md),
+[runbook](docs/hosted-mcp.md)). The shared server is rate-limited per client and globally, logs no request
+contents, gives each client its own stores with random ids, and leaves out `record_world_fill`, `list_ideas`
+and `explain_idea`.
+
 ## Safety
 
 | Guard | Value |

@@ -5,8 +5,12 @@ import { useState } from "react";
 const REPO = "https://github.com/lpsmurf/edge-desk";
 const PATH = "/absolute/path/to/edge-desk/apps/mcp/dist/index.js";
 
-const CLIENTS = ["Claude Desktop", "Claude Code", "ChatGPT / Codex", "Other clients"] as const;
-type Client = (typeof CLIENTS)[number];
+/** The hosted server's URL (spec 029); the "By URL" option stays hidden until it is set at build time. */
+const HOSTED_URL = process.env.NEXT_PUBLIC_EDGE_MCP_URL?.trim() || undefined;
+const LOCAL_CLIENTS = ["Claude Desktop", "Claude Code", "ChatGPT / Codex", "Other clients"] as const;
+const BY_URL = "By URL (no install)";
+type Client = (typeof LOCAL_CLIENTS)[number] | typeof BY_URL;
+const CLIENTS: readonly Client[] = HOSTED_URL ? [BY_URL, ...LOCAL_CLIENTS] : LOCAL_CLIENTS;
 
 function Copy({ text }: { text: string }) {
   const [done, setDone] = useState(false);
@@ -60,7 +64,38 @@ const DESKTOP_JSON = `{
   }
 }`;
 
+function ByUrlStep({ url }: { url: string }) {
+  return (
+    <>
+      <p>Edge Desk runs a shared public server at this address. Nothing to install, no key, no sign-in:</p>
+      <Code>{url}</Code>
+      <p>
+        <span className="text-ink">ChatGPT:</span> Settings → add a custom MCP server (developer mode), paste
+        the URL, choose <span className="text-ink">No authentication</span>.
+      </p>
+      <p>
+        <span className="text-ink">Claude:</span> Settings → Connectors → Add custom connector, paste the URL.
+      </p>
+      <p>
+        <span className="text-ink">Claude Code:</span>
+      </p>
+      <Code>{`claude mcp add --transport http edge-desk ${url}`}</Code>
+      <p>
+        <span className="text-ink">Codex:</span>
+      </p>
+      <Code>{`codex mcp add edge-desk --url ${url}`}</Code>
+      <p>Other clients: add a remote (Streamable HTTP) MCP server with this URL.</p>
+      <p>
+        The shared server is rate-limited and leaves out the tools that write your own paper ledger
+        (record_world_fill) or use Edge Desk's World key (list_ideas, explain_idea). For every tool and a
+        private ledger, use one of the local options. Never paste a key or seed phrase into any tool.
+      </p>
+    </>
+  );
+}
+
 function ClientStep({ client }: { client: Client }) {
+  if (client === BY_URL && HOSTED_URL) return <ByUrlStep url={HOSTED_URL} />;
   if (client === "Claude Desktop")
     return (
       <>
@@ -86,9 +121,9 @@ function ClientStep({ client }: { client: Client }) {
     return (
       <>
         <p>
-          Edge Desk runs on your own machine over stdio, so it never holds your keys and is not hosted.
-          ChatGPT's web app only connects to hosted (HTTPS) MCP servers, so use Codex, OpenAI's agent for your
-          terminal:
+          This option runs Edge Desk on your own machine over stdio. ChatGPT's web app only connects to hosted
+          (HTTPS) MCP servers{HOSTED_URL ? ": use the By URL option for it" : ""}. With Codex, OpenAI's agent
+          for your terminal:
         </p>
         <Code>{`codex mcp add edge-desk -- node ${PATH}`}</Code>
         <p>
@@ -109,7 +144,7 @@ args:    ${PATH}`}</Code>
 }
 
 export function ConnectTab() {
-  const [client, setClient] = useState<Client>("Claude Desktop");
+  const [client, setClient] = useState<Client>(HOSTED_URL ? BY_URL : "Claude Desktop");
   return (
     <div className="mx-auto max-w-3xl space-y-6 py-2">
       <div className="space-y-2">
@@ -139,12 +174,18 @@ export function ConnectTab() {
       </div>
 
       <ol className="space-y-3">
-        <Step n={1} title="Get Edge Desk">
-          <p>Needs Node 22 and pnpm. Clone the repo and build it:</p>
-          <Code>{`git clone ${REPO}
+        {client === BY_URL ? (
+          <Step n={1} title="Nothing to install">
+            <p>The hosted server already runs Edge Desk; your agent connects to it by URL.</p>
+          </Step>
+        ) : (
+          <Step n={1} title="Get Edge Desk">
+            <p>Needs Node 22 and pnpm. Clone the repo and build it:</p>
+            <Code>{`git clone ${REPO}
 cd edge-desk
 pnpm install && pnpm build`}</Code>
-        </Step>
+          </Step>
+        )}
         <Step n={2} title={`Add Edge Desk to ${client}`}>
           <ClientStep client={client} />
         </Step>

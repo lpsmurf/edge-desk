@@ -19,6 +19,10 @@ Prices World prediction markets against a fair value from Phoenix perp prices, a
 - `prepare_ticket { id } | { phoenix: { symbol, side, baseUnits, authority } }`: prepares an unsigned ticket. Currently returns `unavailable` until the order builder (spec 003) lands.
 - `ledger_summary {}`: paper-ledger summary (stub).
 
+On the hosted server (added by URL, spec 029) `record_world_fill`, `list_ideas` and `explain_idea` are not
+available, calls are rate-limited, and evaluation/ticket ids are random and private to your connection.
+Never paste a key or seed phrase into any tool.
+
 Same data from the terminal: `edge ideas [--json] [--min-edge 0.02]`, `edge explain <id>`, `edge ticket <id>`, `edge calibration`.
 
 ## With World's MCP (via PayBox)

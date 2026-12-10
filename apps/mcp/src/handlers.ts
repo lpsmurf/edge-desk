@@ -1,5 +1,5 @@
 // Tool handlers shared by the MCP server and the `edge` CLI. Read-only: nothing here signs or submits.
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   type BookExposure,
   type BookLine,
@@ -294,6 +294,23 @@ export interface StoredEvaluation {
   /** Sports markets (spec 016): priced from Polymarket, display only, never turned into a ticket. */
   sports?: true;
 }
+
+/** Options for a shared (hosted) server; every field defaults to today's local behaviour. */
+export interface HandlerOptions {
+  /** "random" = unguessable evaluation and ticket ids (hosted); default "hash" = derived from inputs. */
+  idMode?: "hash" | "random";
+  maxEvaluations?: number;
+  maxTickets?: number;
+  /** false = ledger_summary reads only the calibration ledger (the paper ledger is the operator's). */
+  paperLedger?: boolean;
+}
+
+/** Polymarket switched off (spec 029 FR-011): no request is made and sports get "no reference price". */
+export const POLYMARKET_DISABLED_REASON = "Polymarket reference disabled on this server";
+export const disabledSportsReferenceSource: SportsReferenceSource = async () => ({
+  ok: false,
+  reason: POLYMARKET_DISABLED_REASON,
+});
 
 /** Live Polymarket reference for one World game; injected so tests need no network. */
 export type SportsReferenceSource = (game: WorldGame) => Promise<SportsReferenceResult>;
@@ -1204,8 +1221,17 @@ export function createHandlers(
   clock: () => number = Date.now,
   env: Record<string, string | undefined> = process.env,
   sportsReference: SportsReferenceSource = defaultSportsReferenceSource,
+  options: HandlerOptions = {},
 ): Handlers {
   const feeConfig = worldProtocolFeeFromEnv(env);
+  const maxEvaluations = options.maxEvaluations ?? EVALUATION_MAX_ENTRIES;
+  const maxTickets = options.maxTickets ?? WORLD_TICKET_MAX_ENTRIES;
+  const randomIds = options.idMode === "random";
+  /** Hosted: an id is a capability only its caller holds, so it must not be derivable from the inputs. */
+  const newEvaluationId = (inputHash: string) =>
+    randomIds ? `ev_${randomBytes(16).toString("base64url")}` : `ev_${inputHash.slice(0, 16)}`;
+  /** Hosted: ticket body hash -> random public ticket id (same body keeps the same id, like local mode). */
+  const ticketAlias = new Map<string, string>();
   /** "pending" = a record_world_fill call holds the ticket while it writes the ledger. */
   type TicketEntry = {
     ticket: WorldOrderTicket;
@@ -1237,10 +1263,13 @@ export function createHandlers(
    */
   const makeRoomForTicket = (nowMs: number): boolean => {
     for (const [id, t] of tickets) {
-      if (tickets.size < WORLD_TICKET_MAX_ENTRIES) break;
-      if (t.recorded !== "pending" && nowMs >= t.ticket.expiresAtMs) tickets.delete(id);
+      if (tickets.size < maxTickets) break;
+      if (t.recorded !== "pending" && nowMs >= t.ticket.expiresAtMs) {
+        tickets.delete(id);
+        for (const [body, alias] of ticketAlias) if (alias === id) ticketAlias.delete(body);
+      }
     }
-    return tickets.size < WORLD_TICKET_MAX_ENTRIES;
+    return tickets.size < maxTickets;
   };
   /** payboxRequestId / txSignature already in the ledger, keyed "rid:" / "sig:"; loaded once per path. */
   let fillIds: { path: string; ids: Promise<Set<string>> } | undefined;
@@ -1317,15 +1346,11 @@ export function createHandlers(
 
   /** Stores an evaluation under its input hash (newest last, oldest evicted beyond the cap). */
   const storeEvaluation = (inputHash: string, entry: Omit<StoredEvaluation, "inputHash">): string => {
-    const evaluationId = `ev_${inputHash.slice(0, 16)}`;
+    const evaluationId = newEvaluationId(inputHash);
     evaluations.delete(evaluationId);
     evaluations.set(evaluationId, { inputHash, ...entry });
     for (const [id, e] of evaluations) {
-      if (
-        evaluations.size <= EVALUATION_MAX_ENTRIES &&
-        entry.createdAtMs - e.createdAtMs <= EVALUATION_TTL_MS
-      )
-        break;
+      if (evaluations.size <= maxEvaluations && entry.createdAtMs - e.createdAtMs <= EVALUATION_TTL_MS) break;
       evaluations.delete(id);
     }
     return evaluationId;
@@ -1464,7 +1489,7 @@ export function createHandlers(
       const inputHash = createHash("sha256")
         .update(canonicalJson({ snapshot, reference, params, protocolFee: feeConfig.fee }))
         .digest("hex");
-      const evaluationId = `ev_${inputHash.slice(0, 16)}`;
+      const evaluationId = newEvaluationId(inputHash);
       // Re-insert so the entry is the newest; evict the oldest beyond the cap.
       evaluations.delete(evaluationId);
       evaluations.set(evaluationId, {
@@ -1477,8 +1502,7 @@ export function createHandlers(
         ...(reference.bridge === undefined ? {} : { bridge: reference.bridge }),
       });
       for (const [id, e] of evaluations) {
-        if (evaluations.size <= EVALUATION_MAX_ENTRIES && evalNowMs - e.createdAtMs <= EVALUATION_TTL_MS)
-          break;
+        if (evaluations.size <= maxEvaluations && evalNowMs - e.createdAtMs <= EVALUATION_TTL_MS) break;
         evaluations.delete(id);
       }
       return {
@@ -1677,6 +1701,14 @@ export function createHandlers(
       } catch (err) {
         if (err instanceof WorldOrderError) return refuse(`${err.reason}: ${err.message}`);
         throw err;
+      }
+      if (randomIds) {
+        let alias = ticketAlias.get(ticket.id);
+        if (alias === undefined) {
+          alias = `wt_${randomBytes(16).toString("base64url")}`;
+          ticketAlias.set(ticket.id, alias);
+        }
+        ticket = { ...ticket, id: alias };
       }
       // Same id = same body: keep the existing entry so its recorded state is never reset.
       let entry = tickets.get(ticket.id);
@@ -2064,11 +2096,13 @@ export function createHandlers(
           command: CALIBRATE_COMMAND,
         };
       }
-      let paper: string;
-      try {
-        paper = await readLedgerText(paths.paper);
-      } catch (err) {
-        return unreadable(paths.paper, err);
+      let paper = "";
+      if (options.paperLedger !== false) {
+        try {
+          paper = await readLedgerText(paths.paper);
+        } catch (err) {
+          return unreadable(paths.paper, err);
+        }
       }
       const sources =
         paper === ""
