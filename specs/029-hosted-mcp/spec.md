@@ -156,7 +156,20 @@ The hosted profile is chosen by `EDGE_MCP_PROFILE=hosted` (the HTTP entry defaul
    checked World's and Polymarket's terms (one env switch each).
 3. **Host**: small dedicated server with a Cloudflare Tunnel (files in `deploy/hosted-mcp/`; not deployed).
 
+## Codex review (task 20261210-c1d742): FIX, then fixed
+1. High: `TRACE /mcp` threw in `new Request` outside the promise chain and crashed the process → method
+   allowlist (405) and request construction inside the chain, slot always released.
+2. Medium: `prepare_ticket({id})` ran the World scan with the operator key while World live was off →
+   hosted handlers get a scan source that refuses without running a scan.
+3. Medium: clients sharing an IP share stores and budgets → accepted trade-off of the no-auth decision;
+   per-client store caps raised (200 evaluations, 50 tickets), documented in docs/hosted-mcp.md.
+4. Medium: registry churn evicted active clients → new clients are rate-limited (60/min) and refused at
+   capacity (503); only idle clients are dropped.
+5. Medium: ticket aliases could outgrow the store → alias created only after admission; one deleteTicket
+   path removes alias with ticket.
+
 ## Not done (stated)
+- Clients behind one IP (e.g. all ChatGPT users) share a budget and store until OAuth is added.
 - No OAuth, no accounts, no per-user ledgers. A hosted `record_world_fill` would need per-user identity first.
 - No deploy, DNS or server changes in this spec's PR.
 - No multi-instance scaling: one process, in-memory stores and limits (enough for a hackathon-stage product).

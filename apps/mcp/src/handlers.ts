@@ -101,6 +101,12 @@ import {
 /** Where ideas come from; injected so tests need no network. */
 export type ScanSource = () => Promise<Envelope>;
 
+/** Hosted server with World live off (spec 029 FR-012): no scan runs, so no idea id reaches the operator's key. */
+export const WORLD_SCANS_DISABLED_REASON = "World idea scans are off on this hosted server";
+export const disabledScanSource: ScanSource = async () => {
+  throw new Error(WORLD_SCANS_DISABLED_REASON);
+};
+
 /** Fixtures unless WORLD_API_KEY is set (live mode). */
 export const defaultSource: ScanSource = () => {
   const fee = protocolFeeFromEnv();
@@ -1232,6 +1238,8 @@ export function createHandlers(
     randomIds ? `ev_${randomBytes(16).toString("base64url")}` : `ev_${inputHash.slice(0, 16)}`;
   /** Hosted: ticket body hash -> random public ticket id (same body keeps the same id, like local mode). */
   const ticketAlias = new Map<string, string>();
+  /** Reverse of ticketAlias, so every path that drops a ticket also drops its alias. */
+  const aliasBody = new Map<string, string>();
   /** "pending" = a record_world_fill call holds the ticket while it writes the ledger. */
   type TicketEntry = {
     ticket: WorldOrderTicket;
@@ -1244,13 +1252,22 @@ export function createHandlers(
     pricingMethod: string;
   };
   const tickets = new Map<string, TicketEntry>();
+  /** The one way a ticket leaves the store: its hosted alias goes with it, so aliases never outgrow tickets. */
+  const deleteTicket = (id: string) => {
+    tickets.delete(id);
+    const body = aliasBody.get(id);
+    if (body !== undefined) {
+      aliasBody.delete(id);
+      ticketAlias.delete(body);
+    }
+  };
   /** evaluationId -> { ticketId, usedAtMs }: one ticket per evaluation. */
   const usedEvaluations = new Map<string, { ticketId: string; usedAtMs: number }>();
   /** Drops tickets past retention (never one mid-record) and stale "used evaluation" marks. */
   const pruneTickets = (nowMs: number) => {
     for (const [id, t] of tickets) {
       if (t.recorded !== "pending" && nowMs - t.ticket.expiresAtMs > WORLD_TICKET_RETAIN_AFTER_EXPIRY_MS) {
-        tickets.delete(id);
+        deleteTicket(id);
       }
     }
     for (const [id, u] of usedEvaluations) {
@@ -1264,10 +1281,7 @@ export function createHandlers(
   const makeRoomForTicket = (nowMs: number): boolean => {
     for (const [id, t] of tickets) {
       if (tickets.size < maxTickets) break;
-      if (t.recorded !== "pending" && nowMs >= t.ticket.expiresAtMs) {
-        tickets.delete(id);
-        for (const [body, alias] of ticketAlias) if (alias === id) ticketAlias.delete(body);
-      }
+      if (t.recorded !== "pending" && nowMs >= t.ticket.expiresAtMs) deleteTicket(id);
     }
     return tickets.size < maxTickets;
   };
@@ -1702,19 +1716,21 @@ export function createHandlers(
         if (err instanceof WorldOrderError) return refuse(`${err.reason}: ${err.message}`);
         throw err;
       }
-      if (randomIds) {
-        let alias = ticketAlias.get(ticket.id);
-        if (alias === undefined) {
-          alias = `wt_${randomBytes(16).toString("base64url")}`;
-          ticketAlias.set(ticket.id, alias);
-        }
-        ticket = { ...ticket, id: alias };
-      }
+      // Hosted: the public id is a random alias of the body hash; it is created only once the ticket is
+      // admitted to the store, so refused prepares leave nothing behind.
+      const bodyId = ticket.id;
+      const alias = randomIds ? ticketAlias.get(bodyId) : bodyId;
       // Same id = same body: keep the existing entry so its recorded state is never reset.
-      let entry = tickets.get(ticket.id);
+      let entry = alias === undefined ? undefined : tickets.get(alias);
       if (!entry) {
         if (!makeRoomForTicket(nowMs)) {
           return refuse("too many open tickets: wait for some to expire, then prepare again");
+        }
+        if (randomIds) {
+          const id = `wt_${randomBytes(16).toString("base64url")}`;
+          ticketAlias.set(bodyId, id);
+          aliasBody.set(id, bodyId);
+          ticket = { ...ticket, id };
         }
         entry = {
           ticket,
@@ -1726,7 +1742,7 @@ export function createHandlers(
         };
         tickets.set(ticket.id, entry);
       }
-      usedEvaluations.set(evaluationId, { ticketId: ticket.id, usedAtMs: nowMs });
+      usedEvaluations.set(evaluationId, { ticketId: entry.ticket.id, usedAtMs: nowMs });
       return preparedResult(entry, notes);
     },
 

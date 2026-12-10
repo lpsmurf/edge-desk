@@ -17,7 +17,9 @@ import { ClientRegistry, ConcurrencyGate, createHostedLimiter } from "./client-l
 import { loadLocalEnvAtStartup } from "./env-file.js";
 import {
   createHandlers,
+  defaultSource,
   defaultSportsReferenceSource,
+  disabledScanSource,
   disabledSportsReferenceSource,
   type Handlers,
   type SportsReferenceSource,
@@ -35,7 +37,11 @@ export interface HostedDeps {
   env?: Record<string, string | undefined>;
   log?: (e: RequestLogEntry) => void;
   /** Per-client handlers; tests inject fakes. Defaults to createHandlers with hosted options. */
-  makeHandlers?: (config: HostedConfig, sportsReference: SportsReferenceSource) => Handlers;
+  makeHandlers?: (
+    config: HostedConfig,
+    sportsReference: SportsReferenceSource,
+    worldLive: boolean,
+  ) => Handlers;
   sportsReference?: SportsReferenceSource;
   tagger?: (ip: string) => string;
 }
@@ -71,9 +77,17 @@ function plain(res: ServerResponse, status: number, text: string, extra: Record<
   res.end(text);
 }
 
-const defaultMakeHandlers = (config: HostedConfig, sportsReference: SportsReferenceSource): Handlers =>
+/** Methods the MCP endpoint answers; anything else gets 405 before a Request is built (TRACE would throw). */
+const MCP_METHODS = new Set(["POST", "GET", "DELETE"]);
+
+const defaultMakeHandlers = (
+  config: HostedConfig,
+  sportsReference: SportsReferenceSource,
+  worldLive: boolean,
+): Handlers =>
   createHandlers(
-    undefined,
+    // World live off: no scan runs at all, so an idea id passed to prepare_ticket cannot spend the key.
+    worldLive ? defaultSource : disabledScanSource,
     undefined,
     undefined,
     undefined,
@@ -97,9 +111,10 @@ export function createHostedApp(config: HostedConfig, deps: HostedDeps = {}): Ho
     deps.sportsReference ??
     (config.polymarketEnabled ? defaultSportsReferenceSource : disabledSportsReferenceSource);
   const makeHandlers = deps.makeHandlers ?? defaultMakeHandlers;
+  const worldLive = config.worldLive && (env.WORLD_API_KEY ?? "").trim() !== "";
   const policy = hostedPolicy({
     worldLive: config.worldLive,
-    hasWorldKey: (env.WORLD_API_KEY ?? "").trim() !== "",
+    hasWorldKey: worldLive,
     // Without an https web app URL the hand-off link would point at localhost: keep the tool off.
     disabledTools:
       config.webUrl === undefined ? [...config.disabledTools, "open_order_in_wallet"] : config.disabledTools,
@@ -109,20 +124,25 @@ export function createHostedApp(config: HostedConfig, deps: HostedDeps = {}): Ho
   const clients = new ClientRegistry<{ handlers: Handlers; limiter: RateLimiter }>(
     config.maxClients,
     config.clientIdleMs,
+    Date.now,
+    createRateLimiter({ perMinute: config.newClientsPerMinute, burst: config.newClientsBurst }),
   );
+  const newClientState = () => ({
+    handlers: makeHandlers(config, sportsReference, worldLive),
+    limiter: createHostedLimiter({
+      client: createRateLimiter({ perMinute: config.clientPerMinute, burst: config.clientBurst }),
+      heavy: createRateLimiter({ perMinute: config.heavyPerMinute, burst: config.heavyBurst }),
+      heavyTools: HEAVY_TOOLS,
+      global,
+    }),
+  });
   const gate = new ConcurrencyGate(config.clientConcurrency, config.globalConcurrency);
 
   const factory = (ctx: McpRequestContext) => {
     const client = ctx.requestInfo?.headers.get(CLIENT_HEADER) ?? "unknown";
-    const state = clients.get(client, () => ({
-      handlers: makeHandlers(config, sportsReference),
-      limiter: createHostedLimiter({
-        client: createRateLimiter({ perMinute: config.clientPerMinute, burst: config.clientBurst }),
-        heavy: createRateLimiter({ perMinute: config.heavyPerMinute, burst: config.heavyBurst }),
-        heavyTools: HEAVY_TOOLS,
-        global,
-      }),
-    }));
+    // The listener admitted this client before dispatch; if it was dropped meanwhile, a throwaway state
+    // is used rather than anyone else's.
+    const state = clients.peek(client) ?? newClientState();
     return createServer(state.handlers, state.limiter, {
       policy,
       toolTimeoutMs: config.toolTimeoutMs,
@@ -153,6 +173,10 @@ export function createHostedApp(config: HostedConfig, deps: HostedDeps = {}): Ho
       plain(res, 404, "not found");
       return done(404);
     }
+    if (!MCP_METHODS.has(req.method ?? "")) {
+      plain(res, 405, "method not allowed", { allow: "POST, GET, DELETE" });
+      return done(405);
+    }
     if (!config.allowedHosts.includes(hostOnly(req.headers.host))) {
       plain(res, 403, "host not allowed");
       return done(403);
@@ -166,6 +190,10 @@ export function createHostedApp(config: HostedConfig, deps: HostedDeps = {}): Ho
     if (Number.isFinite(length) && length > config.maxBodyBytes) {
       plain(res, 413, "request too large");
       return done(413);
+    }
+    if (clients.get(client, newClientState) === undefined) {
+      plain(res, 503, "server at capacity for new clients: retry shortly", { "retry-after": "10" });
+      return done(503);
     }
     if (!gate.enter(client)) {
       plain(res, 429, "too many requests in flight", { "retry-after": "1" });
@@ -182,17 +210,21 @@ export function createHostedApp(config: HostedConfig, deps: HostedDeps = {}): Ho
       headers.set(k, Array.isArray(v) ? v.join(", ") : v);
     }
     headers.set(CLIENT_HEADER, client);
-    const hasBody = req.method !== "GET" && req.method !== "HEAD";
-    const request = new Request(`https://${hostOnly(req.headers.host)}/mcp`, {
-      method: req.method ?? "POST",
-      headers,
-      signal: abort.signal,
-      ...(hasBody ? { body: Readable.toWeb(req), duplex: "half" } : {}),
-    } as RequestInit);
-
+    const hasBody = req.method === "POST";
     let status = 500;
-    handler
-      .fetch(request)
+    // From building the Request on, everything runs inside the promise chain: a throw answers 500 and the
+    // concurrency slot is always released; nothing can crash the process.
+    Promise.resolve()
+      .then(() =>
+        handler.fetch(
+          new Request(`https://${hostOnly(req.headers.host)}/mcp`, {
+            method: req.method ?? "POST",
+            headers,
+            signal: abort.signal,
+            ...(hasBody ? { body: Readable.toWeb(req), duplex: "half" } : {}),
+          } as RequestInit),
+        ),
+      )
       .then(async (response) => {
         status = response.status;
         const out: Record<string, string> = {};

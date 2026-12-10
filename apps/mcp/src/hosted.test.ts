@@ -10,10 +10,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ClientRegistry, ConcurrencyGate, createHostedLimiter } from "./client-limit.js";
 import {
   createHandlers,
+  disabledScanSource,
   disabledSportsReferenceSource,
   POLYMARKET_DISABLED_REASON,
   type ReferenceSource,
   type SportsReferenceSource,
+  WORLD_SCANS_DISABLED_REASON,
 } from "./handlers.js";
 import { DEFAULT_HOSTED_CONFIG, type HostedConfig, hostedConfigFromEnv } from "./hosted-config.js";
 import { startHostedServer } from "./http.js";
@@ -176,6 +178,40 @@ describe("per-client isolation (random ids)", () => {
     expect(h.getEvaluation(ids[3] as string)).toBeDefined();
   });
 
+  it("with World live off, an idea id in prepare_ticket runs no scan", async () => {
+    const scan = vi.fn(disabledScanSource);
+    const h = createHandlers(scan, LEDGER, undefined, undefined, ref, () => NOW_MS, FEE_ENV);
+    await expect(h.prepareTicket({ id: "anything" })).rejects.toThrow(WORLD_SCANS_DISABLED_REASON);
+    expect(scan).toHaveBeenCalledTimes(1);
+  });
+
+  it("a prepare refused for a full ticket store leaves no alias behind", async () => {
+    const h = createHandlers(
+      async () => {
+        throw new Error("no scan");
+      },
+      LEDGER,
+      undefined,
+      undefined,
+      ref,
+      () => NOW_MS,
+      FEE_ENV,
+      disabledSportsReferenceSource,
+      { idMode: "random", maxTickets: 1 },
+    );
+    const first = await h.evaluateWorldMarket({ ...WORLD, stakeUsd: 10 });
+    const second = await h.evaluateWorldMarket({ ...WORLD, stakeUsd: 11 });
+    if (!first.ok || !second.ok) throw new Error("evaluation failed");
+    const p1 = await h.prepareWorldOrder({ evaluationId: first.evaluationId });
+    expect(p1.status).toBe("prepared");
+    const p2 = await h.prepareWorldOrder({ evaluationId: second.evaluationId });
+    expect(p2.status).toBe("refused");
+    // The refused prepare did not mark its evaluation used: it can be prepared once there is room.
+    const again = await h.prepareWorldOrder({ evaluationId: second.evaluationId });
+    expect(again.status).toBe("refused");
+    if (again.status === "refused") expect(again.reason).toMatch(/too many open tickets/);
+  });
+
   it("with Polymarket off, sports references make no request", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const r = await disabledSportsReferenceSource({} as never);
@@ -211,20 +247,30 @@ describe("limits", () => {
     expect(a.take("list_ideas")).toBeNull();
   });
 
-  it("registry drops idle and least-recently-seen clients; gate caps in-flight requests", () => {
+  it("registry refuses new clients at capacity instead of evicting active ones; idle ones make room", () => {
     const clock = { now: 0 };
     const reg = new ClientRegistry<number>(2, 1000, () => clock.now);
     let made = 0;
-    reg.get("a", () => ++made);
-    reg.get("b", () => ++made);
-    reg.get("a", () => ++made);
-    reg.get("c", () => ++made);
-    expect(reg.size).toBe(2);
     expect(reg.get("a", () => ++made)).toBe(1);
-    expect(reg.get("b", () => ++made)).toBe(4);
+    expect(reg.get("b", () => ++made)).toBe(2);
+    expect(reg.get("c", () => ++made)).toBeUndefined();
+    expect(reg.get("a", () => ++made)).toBe(1);
+    expect(reg.peek("c")).toBeUndefined();
     clock.now = 5000;
-    reg.get("d", () => ++made);
+    expect(reg.get("d", () => ++made)).toBe(3);
     expect(reg.size).toBe(1);
+
+    // Admission is rate-limited: a burst of new identities is refused before any eviction.
+    const slow = new ClientRegistry<number>(
+      100,
+      1000,
+      () => clock.now,
+      createRateLimiter({ perMinute: 1, burst: 2 }, () => clock.now),
+    );
+    expect(slow.get("x1", () => 1)).toBe(1);
+    expect(slow.get("x2", () => 2)).toBe(2);
+    expect(slow.get("x3", () => 3)).toBeUndefined();
+    expect(slow.get("x1", () => 9)).toBe(1);
 
     const gate = new ConcurrencyGate(1, 2);
     expect(gate.enter("x")).toBe(true);
@@ -396,6 +442,9 @@ describe("streamable HTTP entry", () => {
     expect((await raw(port, { headers: { host: "evil.example" }, body: "{}" })).status).toBe(403);
     expect((await raw(port, { headers: { origin: "https://evil.example" }, body: "{}" })).status).toBe(403);
     expect((await raw(port, { body: "x".repeat(2048) })).status).toBe(413);
+    // Unsupported methods are answered, not thrown (TRACE used to crash the process).
+    expect((await raw(port, { method: "TRACE" })).status).toBe(405);
+    expect((await raw(port, { method: "GET", path: "/healthz" })).status).toBe(200);
   });
 
   it("rate-limits per client and logs tool calls without arguments", async () => {

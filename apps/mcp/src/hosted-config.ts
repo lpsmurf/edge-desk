@@ -28,6 +28,9 @@ export interface HostedConfig {
   /** Clients whose stores are kept; the least recently seen is dropped beyond this. */
   maxClients: number;
   clientIdleMs: number;
+  /** New clients admitted per minute (and burst) across the server. */
+  newClientsPerMinute: number;
+  newClientsBurst: number;
   /** Per-client store bounds. */
   maxEvaluations: number;
   maxTickets: number;
@@ -59,10 +62,12 @@ export const DEFAULT_HOSTED_CONFIG: HostedConfig = {
   globalConcurrency: 64,
   maxBodyBytes: 512 * 1024,
   toolTimeoutMs: 20_000,
-  maxClients: 500,
+  maxClients: 2000,
   clientIdleMs: 30 * 60_000,
-  maxEvaluations: 50,
-  maxTickets: 20,
+  newClientsPerMinute: 60,
+  newClientsBurst: 30,
+  maxEvaluations: 200,
+  maxTickets: 50,
   polymarketEnabled: false,
   worldLive: false,
   disabledTools: [],
@@ -119,6 +124,8 @@ export function hostedConfigFromEnv(env: Env): HostedConfig {
     toolTimeoutMs: int(env.EDGE_MCP_TOOL_TIMEOUT_MS, d.toolTimeoutMs, 120_000),
     maxClients: int(env.EDGE_MCP_MAX_CLIENTS, d.maxClients, 100_000),
     clientIdleMs: int(env.EDGE_MCP_CLIENT_IDLE_MS, d.clientIdleMs),
+    newClientsPerMinute: positive(env.EDGE_MCP_NEW_CLIENTS_PER_MIN, d.newClientsPerMinute),
+    newClientsBurst: int(env.EDGE_MCP_NEW_CLIENTS_BURST, d.newClientsBurst),
     maxEvaluations: int(env.EDGE_MCP_CLIENT_MAX_EVALUATIONS, d.maxEvaluations, 500),
     maxTickets: int(env.EDGE_MCP_CLIENT_MAX_TICKETS, d.maxTickets, 200),
     polymarketEnabled: flag(env.EDGE_POLYMARKET_ENABLED, d.polymarketEnabled),

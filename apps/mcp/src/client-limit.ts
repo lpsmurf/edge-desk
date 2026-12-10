@@ -27,7 +27,10 @@ export function createHostedLimiter(opts: {
   };
 }
 
-/** Per-client entries, dropped after idleMs without use and least-recently-used beyond maxClients. */
+/**
+ * Per-client entries. Admission of a new client is rate-limited, and at capacity only clients idle longer
+ * than idleMs are dropped: a flood of new identities is refused instead of evicting active clients.
+ */
 export class ClientRegistry<T> {
   private readonly entries = new Map<string, { value: T; seenMs: number }>();
 
@@ -35,9 +38,11 @@ export class ClientRegistry<T> {
     private readonly maxClients: number,
     private readonly idleMs: number,
     private readonly clock: () => number = Date.now,
+    private readonly admission: RateLimiter = { take: () => null },
   ) {}
 
-  get(tag: string, create: () => T): T {
+  /** The client's entry, creating it when admitted; undefined when a new client is refused. */
+  get(tag: string, create: () => T): T | undefined {
     const nowMs = this.clock();
     const hit = this.entries.get(tag);
     if (hit) {
@@ -48,12 +53,19 @@ export class ClientRegistry<T> {
       return hit.value;
     }
     for (const [k, e] of this.entries) {
-      if (this.entries.size < this.maxClients && nowMs - e.seenMs <= this.idleMs) break;
+      if (nowMs - e.seenMs <= this.idleMs) break;
       this.entries.delete(k);
     }
+    if (this.entries.size >= this.maxClients) return undefined;
+    if (this.admission.take("new client") !== null) return undefined;
     const value = create();
     this.entries.set(tag, { value, seenMs: nowMs });
     return value;
+  }
+
+  /** The client's entry if it exists; never creates one. */
+  peek(tag: string): T | undefined {
+    return this.entries.get(tag)?.value;
   }
 
   get size(): number {
