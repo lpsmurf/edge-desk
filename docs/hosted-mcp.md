@@ -122,7 +122,7 @@ evict another's.
 | Node request / headers timeout | 30 s / 10 s | fixed |
 | One user's share of each per-tool global bucket | 10% (12/min, burst 3) | `EDGE_MCP_USER_GLOBAL_SHARE` |
 | World idea calls (`list_ideas`, `explain_idea`) per user per UTC day (World live only; survives restarts) | 20 | `EDGE_MCP_USER_WORLD_DAILY_CAP` |
-| Live World scans across all users per UTC day (in memory; a restart resets it) | 500 | `EDGE_HOSTED_WORLD_SCANS_PER_DAY` |
+| Live World scans across all users per UTC day (saved in `<usage dir>/world-scans.json`, so a restart keeps it) | 500 | `EDGE_HOSTED_WORLD_SCANS_PER_DAY` |
 | How long one live World scan is shared by every user | 60 s | `EDGE_HOSTED_WORLD_SCAN_TTL_SEC` |
 
 Tool-level refusals are `isError` results: `rate limited: <which limit>, resets at <time>`. The fair share

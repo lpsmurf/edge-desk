@@ -6,9 +6,20 @@ import type { RateLimiter } from "./rate-limit.js";
 import { nextUtcMidnight, type UsageStore } from "./usage-store.js";
 
 /** Tools with the tighter per-user rate (they hit Solana RPC and Phoenix). */
-export const HEAVY_TOOLS: ReadonlySet<string> = new Set(["prepare_ticket", "world_book_exposure"]);
-/** Tools registered only with World live, which read data with Edge Desk's World key. */
-export const WORLD_KEY_TOOLS: ReadonlySet<string> = new Set(["list_ideas", "explain_idea"]);
+export const HEAVY_TOOLS: ReadonlySet<string> = new Set([
+  "prepare_ticket",
+  "prepare_ticket_idea",
+  "world_book_exposure",
+]);
+/**
+ * Calls that read data with Edge Desk's World key (World live only): the World idea tools, and
+ * prepare_ticket with an idea id (server.ts charges that as prepare_ticket_idea).
+ */
+export const WORLD_KEY_TOOLS: ReadonlySet<string> = new Set([
+  "list_ideas",
+  "explain_idea",
+  "prepare_ticket_idea",
+]);
 
 const IDLE_MS = 10 * 60_000;
 const MAX_IP_ENTRIES = 10_000;
@@ -179,7 +190,7 @@ export function createUserLimits(
           ) {
             return refuse(
               limitedMessage(
-                `daily cap of ${limits.worldUserDailyCap} World idea calls (list_ideas, explain_idea)`,
+                `daily cap of ${limits.worldUserDailyCap} World idea calls (list_ideas, explain_idea, prepare_ticket with an idea id)`,
                 nextUtcMidnight(nowMs),
               ),
             );

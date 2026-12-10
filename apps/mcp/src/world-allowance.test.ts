@@ -3,7 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { ScanSource } from "./handlers.js";
-import { loadWorldKeyCredential, sharedScan, WORLD_DAILY_ALLOWANCE_USED } from "./world-allowance.js";
+import {
+  loadWorldKeyCredential,
+  readScanCount,
+  sharedScan,
+  WORLD_DAILY_ALLOWANCE_USED,
+} from "./world-allowance.js";
 
 const T0 = Date.parse("2026-12-10T12:00:00Z");
 
@@ -63,6 +68,68 @@ describe("shared World scan", () => {
     const s = sharedScan(flaky, { ttlMs: 60_000, perDay: 10, clock: () => T0 });
     await expect(s.source()).rejects.toThrow("blip");
     await expect(s.source()).resolves.toEqual({ ok: true });
+  });
+});
+
+describe("reused scans are re-checked for freshness", () => {
+  it("an idea actionable at scan time loses actionability and stake once its World input is stale", async () => {
+    const clock = { now: T0 };
+    const idea = (fetchedAtMs: number) => ({
+      id: "i1",
+      actionable: true,
+      reason: "ok",
+      suggestedStakeCash: 25,
+      kellyFraction: 0.02,
+      inputs: [{ source: "world", fetchedAt: new Date(fetchedAtMs).toISOString() }],
+    });
+    const upstream = (async () =>
+      ({ dataMode: "live", ideas: [idea(clock.now)] }) as unknown as Awaited<
+        ReturnType<ScanSource>
+      >) as ScanSource;
+    const s = sharedScan(upstream, { ttlMs: 60_000, perDay: 10, clock: () => clock.now });
+    const fresh = await s.source();
+    expect(fresh.ideas[0]?.actionable).toBe(true);
+    clock.now += 30_000;
+    const reused = await s.source();
+    expect(reused.ideas[0]).toMatchObject({
+      actionable: false,
+      reason: "stale-input",
+      suggestedStakeCash: 0,
+      kellyFraction: 0,
+    });
+    // The cache keeps the original; a new scan after the TTL is actionable again.
+    expect(fresh.ideas[0]?.actionable).toBe(true);
+    clock.now += 31_000;
+    expect((await s.source()).ideas[0]?.actionable).toBe(true);
+  });
+});
+
+describe("shared World scan count across restarts", () => {
+  it("a restart on the same UTC day keeps the count; a new day starts at zero", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "scans-"));
+    try {
+      const stateFile = join(dir, "sub", "world-scans.json");
+      const clock = { now: T0 };
+      const up = upstreamCounter();
+      const first = sharedScan(up.source, { ttlMs: 0, perDay: 3, clock: () => clock.now, stateFile });
+      await first.source();
+      await first.source();
+      expect(readScanCount(stateFile)).toEqual({ date: "2026-12-10", count: 2 });
+      // "Restart": a new instance reads the saved count and has one scan left today.
+      const second = sharedScan(up.source, { ttlMs: 0, perDay: 3, clock: () => clock.now, stateFile });
+      expect(second.scansToday()).toBe(2);
+      await second.source();
+      await expect(second.source()).rejects.toThrow(WORLD_DAILY_ALLOWANCE_USED);
+      // Next day: the saved count is for yesterday and does not apply.
+      clock.now = Date.parse("2026-12-11T00:00:05Z");
+      const third = sharedScan(up.source, { ttlMs: 0, perDay: 3, clock: () => clock.now, stateFile });
+      expect(third.scansToday()).toBe(0);
+      // A corrupt file counts as nothing saved.
+      writeFileSync(stateFile, "{oops");
+      expect(readScanCount(stateFile)).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

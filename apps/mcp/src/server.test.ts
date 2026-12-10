@@ -185,6 +185,29 @@ describe("rate limiter", () => {
   });
 });
 
+describe("prepare_ticket limit name", () => {
+  it("an idea id is charged as prepare_ticket_idea (World allowance); Phoenix orders as prepare_ticket", async () => {
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const handlers = createHandlers(source, () => ({
+      calibration: "/nonexistent/c",
+      paper: "/nonexistent/p",
+    }));
+    const taken: string[] = [];
+    const spy = {
+      take: (tool: string) => {
+        taken.push(tool);
+        return null;
+      },
+    };
+    await createServer(handlers, spy).connect(a);
+    const c = new Client({ name: "test", version: "0" });
+    await c.connect(b);
+    await c.callTool({ name: "prepare_ticket", arguments: { id: "some-idea" } });
+    await c.callTool({ name: "prepare_ticket", arguments: { side: "buy" } });
+    expect(taken).toEqual(["prepare_ticket_idea", "prepare_ticket"]);
+  });
+});
+
 describe("serveStdio factory", () => {
   const serve = async (versionNegotiation?: { mode: { pin: string } }) => {
     const [a, b] = InMemoryTransport.createLinkedPair();

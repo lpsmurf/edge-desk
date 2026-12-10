@@ -10,6 +10,7 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import {
@@ -419,6 +420,8 @@ export function hostedHandlersFactory(config: HostedConfig, env: Record<string, 
   const source = hostedSource(config.worldLive, defaultSource, {
     ttlMs: config.limits.worldScanTtlMs,
     perDay: config.limits.worldScansPerDay,
+    // Next to the usage record (kept across redeploys); the retention sweep ignores this name.
+    stateFile: join(config.usageDir, "world-scans.json"),
   });
   return (budget: RetainedBudget) =>
     createHandlers(

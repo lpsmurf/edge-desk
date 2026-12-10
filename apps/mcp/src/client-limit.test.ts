@@ -37,6 +37,9 @@ describe("per-user limits", () => {
     }
     expect(u.take("explain_idea")).toMatch(/daily cap of 3 World idea calls.*resets at 2026-12-11T00:00:00/);
     expect(u.take("list_ideas")).toMatch(/daily cap of 3 World idea calls/);
+    // prepare_ticket with an idea id reads World data too, so it is refused; plain Phoenix tickets are not.
+    expect(u.take("prepare_ticket_idea")).toMatch(/daily cap of 3 World idea calls/);
+    expect(u.take("prepare_ticket")).toBeNull();
     // Other tools and other users are unaffected.
     expect(u.take("evaluate_world_market")).toBeNull();
     expect(limits.forUser("v").take("list_ideas")).toBeNull();

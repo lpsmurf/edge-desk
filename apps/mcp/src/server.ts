@@ -320,7 +320,12 @@ export function createServer(
             .optional(),
         }),
       },
-      (args, ctx) => call("prepare_ticket", ctx.mcpReq.signal, () => handlers.prepareTicket(args)),
+      // An idea id reads World ideas (Edge Desk's World key): charged as prepare_ticket_idea, which the
+      // hosted limits count against the World allowance. Phoenix-only tickets stay prepare_ticket.
+      (args, ctx) =>
+        call(args.id !== undefined ? "prepare_ticket_idea" : "prepare_ticket", ctx.mcpReq.signal, () =>
+          handlers.prepareTicket(args),
+        ),
     );
 
   if (allow("open_order_in_wallet"))
