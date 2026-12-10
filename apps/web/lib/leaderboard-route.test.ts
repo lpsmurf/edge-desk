@@ -1,8 +1,9 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { handleLeaderboardRequest } from "./leaderboard-route";
+import { handleLeaderboardRequest, pickLeaderboardFile } from "./leaderboard-route";
 
 const row = {
   authority: "So11111111111111111111111111111111111111112",
@@ -75,5 +76,35 @@ describe("handleLeaderboardRequest", () => {
     expect((await handleLeaderboardRequest(bad)).status).toBe(404);
     writeFileSync(bad, JSON.stringify({ rows: 1 }));
     expect((await handleLeaderboardRequest(bad)).status).toBe(404);
+  });
+});
+
+describe("pickLeaderboardFile", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "lb-pick-"));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("prefers the local file when it exists", () => {
+    const local = join(dir, "local.json");
+    writeFileSync(local, "{}");
+    expect(pickLeaderboardFile(local, join(dir, "committed.json"))).toBe(local);
+  });
+
+  it("falls back to the committed copy when the local file is missing", () => {
+    const committed = join(dir, "committed.json");
+    expect(pickLeaderboardFile(join(dir, "missing.json"), committed)).toBe(committed);
+  });
+});
+
+describe("committed leaderboard fixture", () => {
+  it("is served as available", async () => {
+    const file = fileURLToPath(
+      new URL("../../../services/recorder/fixtures/leaderboard/leaderboard.json", import.meta.url),
+    );
+    const { status, body } = await handleLeaderboardRequest(file);
+    expect(status).toBe(200);
+    expect(body.available).toBe(true);
   });
 });
