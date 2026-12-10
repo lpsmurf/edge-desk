@@ -64,7 +64,19 @@ cannot be fetched or names another issuer, or when the block list file is malfor
 
 Secrets: the hosted server needs none by default. `WORLD_API_KEY` is used only when World live is switched
 on (below); keep it in the host's secret store (systemd credentials or a root-only env file on a server,
-Keychain on the Mac mini), never in the repo.
+Keychain on the Mac mini), never in the repo. With World live on and no key, the server refuses to start.
+
+Putting the key on a systemd server (the value never touches a file in the clear or the shell history):
+
+```bash
+# on the server, as root; paste the key on stdin, then Ctrl-D
+systemd-creds encrypt --name=world-api-key - /etc/edge-desk/world-api-key.cred
+chmod 0600 /etc/edge-desk/world-api-key.cred
+```
+
+Then uncomment `LoadCredentialEncrypted=world-api-key:/etc/edge-desk/world-api-key.cred` in the unit, set
+`EDGE_HOSTED_WORLD_LIVE=1`, `systemctl daemon-reload` and restart. The server reads
+`$CREDENTIALS_DIRECTORY/world-api-key` at start when `WORLD_API_KEY` is not set.
 
 ## 3. Data terms switches
 
@@ -109,6 +121,9 @@ evict another's.
 | Tool call deadline | 20 s | `EDGE_MCP_TOOL_DEADLINE_MS` |
 | Node request / headers timeout | 30 s / 10 s | fixed |
 | One user's share of each per-tool global bucket | 10% (12/min, burst 3) | `EDGE_MCP_USER_GLOBAL_SHARE` |
+| World idea calls (`list_ideas`, `explain_idea`) per user per UTC day (World live only; survives restarts) | 20 | `EDGE_MCP_USER_WORLD_DAILY_CAP` |
+| Live World scans across all users per UTC day (in memory; a restart resets it) | 500 | `EDGE_HOSTED_WORLD_SCANS_PER_DAY` |
+| How long one live World scan is shared by every user | 60 s | `EDGE_HOSTED_WORLD_SCAN_TTL_SEC` |
 
 Tool-level refusals are `isError` results: `rate limited: <which limit>, resets at <time>`. The fair share
 means a handful of farmed accounts cannot drain `evaluate_world_market` for everyone: four accounts get 12

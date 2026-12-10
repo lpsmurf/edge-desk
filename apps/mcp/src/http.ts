@@ -52,6 +52,7 @@ import { createRequestLogger, type RequestLogger } from "./request-log.js";
 import { createServer } from "./server.js";
 import { hostedPolicy, type ToolPolicy } from "./tool-policy.js";
 import { createUsageStore, type UsageStore } from "./usage-store.js";
+import { loadWorldKeyCredential, type SharedScanOptions, sharedScan } from "./world-allowance.js";
 
 export const USAGE_FLUSH_MS = 60_000;
 export const REQUEST_TIMEOUT_MS = 30_000;
@@ -364,9 +365,13 @@ export function listen(app: HostedApp, port: number, bindHost = "127.0.0.1"): Pr
 }
 
 /** The scan source the hosted server uses: never the World key unless EDGE_HOSTED_WORLD_LIVE is on. */
-export const hostedSource = (worldLive: boolean, source: ScanSource = defaultSource): ScanSource =>
+export const hostedSource = (
+  worldLive: boolean,
+  source: ScanSource = defaultSource,
+  allowance: SharedScanOptions = { ttlMs: 60_000, perDay: 500 },
+): ScanSource =>
   worldLive
-    ? source
+    ? sharedScan(source, allowance).source
     : async () => {
         throw new Error(WORLD_LIVE_OFF);
       };
@@ -374,7 +379,10 @@ export const hostedSource = (worldLive: boolean, source: ScanSource = defaultSou
 /** Production wiring for one user's handlers: random IDs, per-user caps, data-terms switches. */
 export function hostedHandlersFactory(config: HostedConfig, env: Record<string, string | undefined>) {
   const reference = cachedReferenceSource(defaultReferenceSource);
-  const source = hostedSource(config.worldLive);
+  const source = hostedSource(config.worldLive, defaultSource, {
+    ttlMs: config.limits.worldScanTtlMs,
+    perDay: config.limits.worldScansPerDay,
+  });
   return (budget: RetainedBudget) =>
     createHandlers(
       source,
@@ -411,6 +419,8 @@ export function keysFromMetadata(metadata: Pick<MetadataSource, "current">): JWT
 async function main(): Promise<void> {
   // Settings from the repo-root .env and Keychain (Mac mini), or the host's own environment.
   loadLocalEnvAtStartup();
+  // On a server the World key arrives as a systemd credential file, never as a plain env line.
+  loadWorldKeyCredential();
   // Hosted only: loadHostedConfig refuses any EDGE_MCP_PROFILE other than "hosted" (or unset).
   const env = { ...process.env };
   const loaded = loadHostedConfig(env, REPO_ROOT);

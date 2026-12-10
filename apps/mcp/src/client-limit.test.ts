@@ -28,6 +28,23 @@ describe("per-user limits", () => {
     expect(usage.callsToday("alice")).toBe(10);
   });
 
+  it("caps World idea calls per user per day, separately from other tools", () => {
+    const { limits, clock, usage } = setup({ worldUserDailyCap: 3, userBurst: 100, userPerMinute: 6000 });
+    const u = limits.forUser("u");
+    for (const tool of ["list_ideas", "explain_idea", "list_ideas"]) {
+      expect(u.take(tool)).toBeNull();
+      usage.record("u", tool, "ok");
+    }
+    expect(u.take("explain_idea")).toMatch(/daily cap of 3 World idea calls.*resets at 2026-12-11T00:00:00/);
+    expect(u.take("list_ideas")).toMatch(/daily cap of 3 World idea calls/);
+    // Other tools and other users are unaffected.
+    expect(u.take("evaluate_world_market")).toBeNull();
+    expect(limits.forUser("v").take("list_ideas")).toBeNull();
+    // Resets the next UTC day.
+    clock.now = Date.parse("2026-12-11T00:00:01Z");
+    expect(u.take("list_ideas")).toBeNull();
+  });
+
   it("heavier tools have their own tighter bucket", () => {
     const { limits } = setup();
     const u = limits.forUser("u");

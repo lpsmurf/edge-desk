@@ -454,7 +454,7 @@ describe("hosted HTTP server: tools", () => {
   });
 
   it("the HTTP entry never registers record_world_fill, even with World live on", async () => {
-    const r = await start({ EDGE_HOSTED_WORLD_LIVE: "1" });
+    const r = await start({ EDGE_HOSTED_WORLD_LIVE: "1", WORLD_API_KEY: "test-key-not-real" });
     expect(r.app.policy.profile).toBe("hosted");
     expect(r.app.policy.tools.has("record_world_fill")).toBe(false);
     const c = await connect(r, await token());

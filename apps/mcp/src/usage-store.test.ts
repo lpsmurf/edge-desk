@@ -72,4 +72,19 @@ describe("usage store", () => {
     expect(readdirSync(dir).sort()).toEqual(["2026-12-10.json", "2026-12-11.json"]);
     expect(s.callsToday("u")).toBe(1);
   });
+
+  it("toolCallsToday counts only the named tools and only calls that ran", () => {
+    const s = createUsageStore({
+      dir: "/nonexistent",
+      retentionDays: 90,
+      clock: () => Date.parse("2026-12-10T12:00:00Z"),
+    });
+    s.record("u", "list_ideas", "ok");
+    s.record("u", "explain_idea", "error");
+    s.record("u", "list_ideas", "limited");
+    s.record("u", "ledger_summary", "ok");
+    const world = new Set(["list_ideas", "explain_idea"]);
+    expect(s.toolCallsToday("u", world)).toBe(2);
+    expect(s.toolCallsToday("nobody", world)).toBe(0);
+  });
 });

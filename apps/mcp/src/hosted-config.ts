@@ -15,6 +15,11 @@ export interface HostedLimits {
   heavyPerMinute: number;
   /** Tool calls per user per UTC day. */
   dailyCap: number;
+  /** Calls per user per UTC day to the tools that use Edge Desk's World key (World live only). */
+  worldUserDailyCap: number;
+  /** Live World scans per UTC day across all users, and how long one scan is shared, ms. */
+  worldScansPerDay: number;
+  worldScanTtlMs: number;
   /** In-flight HTTP requests per user, and overall. */
   userMaxInFlight: number;
   globalMaxInFlight: number;
@@ -70,6 +75,9 @@ export const DEFAULT_HOSTED_LIMITS: HostedLimits = Object.freeze({
   userBurst: 10,
   heavyPerMinute: 6,
   dailyCap: 500,
+  worldUserDailyCap: 20,
+  worldScansPerDay: 500,
+  worldScanTtlMs: 60_000,
   userMaxInFlight: 4,
   globalMaxInFlight: 64,
   globalToolPerMinute: 120,
@@ -180,6 +188,9 @@ export function loadHostedConfig(env: Env, repoRoot: string): HostedConfigResult
     userBurst: positive(env.EDGE_MCP_USER_BURST, d.userBurst),
     heavyPerMinute: positive(env.EDGE_MCP_USER_HEAVY_PER_MIN, d.heavyPerMinute),
     dailyCap: positive(env.EDGE_MCP_USER_DAILY_CAP, d.dailyCap),
+    worldUserDailyCap: positive(env.EDGE_MCP_USER_WORLD_DAILY_CAP, d.worldUserDailyCap),
+    worldScansPerDay: positive(env.EDGE_HOSTED_WORLD_SCANS_PER_DAY, d.worldScansPerDay),
+    worldScanTtlMs: positive(env.EDGE_HOSTED_WORLD_SCAN_TTL_SEC, d.worldScanTtlMs / 1000) * 1000,
     userMaxInFlight: positive(env.EDGE_MCP_USER_MAX_IN_FLIGHT, d.userMaxInFlight),
     globalMaxInFlight: positive(env.EDGE_MCP_GLOBAL_MAX_IN_FLIGHT, d.globalMaxInFlight),
     globalToolPerMinute: positive(env.EDGE_MCP_GLOBAL_TOOL_PER_MIN, d.globalToolPerMinute),
@@ -210,6 +221,13 @@ export function loadHostedConfig(env: Env, repoRoot: string): HostedConfigResult
     if (!(name in TOOL_POLICY)) errors.push(`EDGE_MCP_DISABLED_TOOLS: unknown tool "${name.slice(0, 64)}"`);
   }
 
+  const worldLive = flag(env.EDGE_HOSTED_WORLD_LIVE, false);
+  if (worldLive && !env.WORLD_API_KEY?.trim()) {
+    errors.push(
+      "EDGE_HOSTED_WORLD_LIVE=1 needs WORLD_API_KEY (systemd credential world-api-key); without it every user would get fixture data",
+    );
+  }
+
   const port = positive(env.EDGE_MCP_PORT, DEFAULT_PORT);
   if (port > 65535) errors.push("EDGE_MCP_PORT must be at most 65535");
 
@@ -228,7 +246,7 @@ export function loadHostedConfig(env: Env, repoRoot: string): HostedConfigResult
       authkitIssuer,
       // Off on the hosted server until the data terms allow it (spec 029 Decision 2); on locally.
       polymarketEnabled: flag(env.EDGE_POLYMARKET_ENABLED, false),
-      worldLive: flag(env.EDGE_HOSTED_WORLD_LIVE, false),
+      worldLive,
       disabledTools,
       usageDir: env.EDGE_MCP_USAGE_DIR?.trim() || resolve(repoRoot, "data/hosted-usage"),
       usageRetentionDays: positive(env.EDGE_MCP_USAGE_RETENTION_DAYS, DEFAULT_USAGE_RETENTION_DAYS),

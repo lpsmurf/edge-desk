@@ -26,6 +26,8 @@ export interface UsageStore {
   record(sub: string, tool: string, outcome: UsageOutcome): void;
   /** Calls that ran today (UTC) for this user: what the daily cap counts. */
   callsToday(sub: string): number;
+  /** Calls that ran today (UTC) for this user to any of these tools. */
+  toolCallsToday(sub: string, tools: ReadonlySet<string>): number;
   /** Writes every day changed since the last flush. */
   flush(): Promise<void>;
   /** Reads today's file (daily caps survive a restart) and deletes files past retention. */
@@ -156,6 +158,14 @@ export function createUsageStore(opts: {
       if (!tools) return 0;
       let n = 0;
       for (const c of Object.values(tools)) n += c.calls;
+      return n;
+    },
+
+    toolCallsToday(sub, wanted) {
+      const tools = days.get(utcDay(clock()))?.[sub];
+      if (!tools) return 0;
+      let n = 0;
+      for (const name of wanted) n += tools[name]?.calls ?? 0;
       return n;
     },
 

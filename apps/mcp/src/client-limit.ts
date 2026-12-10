@@ -7,6 +7,8 @@ import { nextUtcMidnight, type UsageStore } from "./usage-store.js";
 
 /** Tools with the tighter per-user rate (they hit Solana RPC and Phoenix). */
 export const HEAVY_TOOLS: ReadonlySet<string> = new Set(["prepare_ticket", "world_book_exposure"]);
+/** Tools registered only with World live, which read data with Edge Desk's World key. */
+export const WORLD_KEY_TOOLS: ReadonlySet<string> = new Set(["list_ideas", "explain_idea"]);
 
 const IDLE_MS = 10 * 60_000;
 const MAX_IP_ENTRIES = 10_000;
@@ -98,7 +100,7 @@ export interface UserLimits {
 
 export function createUserLimits(
   limits: HostedLimits,
-  usage: Pick<UsageStore, "record" | "callsToday">,
+  usage: Pick<UsageStore, "record" | "callsToday" | "toolCallsToday">,
   clock: () => number = Date.now,
 ): UserLimits {
   /** share: this user's slice of each global per-tool bucket (fair share across accounts). */
@@ -158,6 +160,17 @@ export function createUserLimits(
           if (usage.callsToday(sub) >= limits.dailyCap) {
             return refuse(
               limitedMessage(`daily cap of ${limits.dailyCap} tool calls`, nextUtcMidnight(nowMs)),
+            );
+          }
+          if (
+            WORLD_KEY_TOOLS.has(tool) &&
+            usage.toolCallsToday(sub, WORLD_KEY_TOOLS) >= limits.worldUserDailyCap
+          ) {
+            return refuse(
+              limitedMessage(
+                `daily cap of ${limits.worldUserDailyCap} World idea calls (list_ideas, explain_idea)`,
+                nextUtcMidnight(nowMs),
+              ),
             );
           }
           const u = userBuckets(sub, nowMs);

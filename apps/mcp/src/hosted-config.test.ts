@@ -37,6 +37,7 @@ describe("hosted config", () => {
         ...BASE,
         EDGE_POLYMARKET_ENABLED: "1",
         EDGE_HOSTED_WORLD_LIVE: "true",
+        WORLD_API_KEY: "test-key-not-real",
         EDGE_MCP_TRUST_CF: "1",
         EDGE_MCP_DISABLED_TOOLS: "prepare_ticket, ledger_summary,",
         EDGE_MCP_ALLOWED_ORIGINS: "https://edgedesk.hfsp.cloud,app.example.test",
@@ -116,6 +117,37 @@ describe("hosted config", () => {
     expect(q.ok).toBe(false);
     const port = loadHostedConfig({ ...BASE, EDGE_MCP_PORT: "70000" }, "/r");
     expect(port.ok).toBe(false);
+  });
+
+  it("World live refuses to start without a key; World caps are configurable", () => {
+    const noKey = loadHostedConfig({ ...BASE, EDGE_HOSTED_WORLD_LIVE: "1" }, "/r");
+    expect(noKey.ok).toBe(false);
+    if (!noKey.ok) expect(noKey.errors.join(" ")).toMatch(/needs WORLD_API_KEY/);
+    const off = loadHostedConfig({ ...BASE }, "/r");
+    expect(off.ok).toBe(true);
+    if (off.ok) {
+      expect(off.config.limits.worldUserDailyCap).toBe(20);
+      expect(off.config.limits.worldScansPerDay).toBe(500);
+      expect(off.config.limits.worldScanTtlMs).toBe(60_000);
+    }
+    const set = loadHostedConfig(
+      {
+        ...BASE,
+        EDGE_HOSTED_WORLD_LIVE: "1",
+        WORLD_API_KEY: "test-key-not-real",
+        EDGE_MCP_USER_WORLD_DAILY_CAP: "5",
+        EDGE_HOSTED_WORLD_SCANS_PER_DAY: "100",
+        EDGE_HOSTED_WORLD_SCAN_TTL_SEC: "120",
+      },
+      "/r",
+    );
+    expect(set.ok).toBe(true);
+    if (set.ok) {
+      expect(set.config.worldLive).toBe(true);
+      expect(set.config.limits.worldUserDailyCap).toBe(5);
+      expect(set.config.limits.worldScansPerDay).toBe(100);
+      expect(set.config.limits.worldScanTtlMs).toBe(120_000);
+    }
   });
 
   it("flag and originHostname helpers", () => {
