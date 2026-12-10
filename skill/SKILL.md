@@ -21,6 +21,9 @@ Prices World prediction markets against a fair value from Phoenix perp prices, a
 
 Same data from the terminal: `edge ideas [--json] [--min-edge 0.02]`, `edge explain <id>`, `edge ticket <id>`, `edge calibration`.
 
+## Hosted server (added by URL)
+On the hosted Edge Desk server (added by URL, with account sign-in) some tools are absent: `record_world_fill` always, `list_ideas` / `explain_idea` unless the operator enabled World live data, and sports evaluations return "no reference price" while the Polymarket reference is off. IDs are random and only work for the signed-in user who created them. Calls are rate limited per user (an `isError` "rate limited: ..., resets at ..." result means wait, do not retry in a loop). Never paste a key or seed phrase: it is a shared public server.
+
 ## With World's MCP (via PayBox)
 `evaluate_world_market` prices one market you read through World's own MCP tools, against a live Phoenix reference (Edge Desk fetches Phoenix itself).
 1. Find the market: `world_search` / `world_get_events`, then `world_get_markets` for its ticker.

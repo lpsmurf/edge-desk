@@ -1,0 +1,45 @@
+# systemd unit for the Edge Desk hosted MCP server (example; spec 029). No secrets in this file.
+# Install: copy to /etc/systemd/system/, adjust paths, put settings in /etc/edge-desk/hosted-mcp.env
+# (root-owned, mode 0600), then: systemctl daemon-reload && systemctl enable --now edge-desk-mcp
+[Unit]
+Description=Edge Desk hosted MCP server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=edgedesk
+Group=edgedesk
+WorkingDirectory=/opt/edge-desk
+EnvironmentFile=/etc/edge-desk/hosted-mcp.env
+Environment=NODE_ENV=production
+Environment=EDGE_MCP_PROFILE=hosted
+# Usage record and block list live outside the checkout so a redeploy keeps them.
+Environment=EDGE_MCP_USAGE_DIR=/var/lib/edge-desk/hosted-usage
+Environment=EDGE_MCP_BLOCKLIST_FILE=/var/lib/edge-desk/hosted-blocklist.json
+StateDirectory=edge-desk
+# Only if World live is switched on: load the key as a systemd credential, never as a plain env line.
+# LoadCredentialEncrypted=world-api-key:/etc/edge-desk/world-api-key.cred
+ExecStart=/usr/bin/node /opt/edge-desk/apps/mcp/dist/http.js
+Restart=on-failure
+RestartSec=5
+# SIGTERM flushes the usage record before exit.
+KillSignal=SIGTERM
+TimeoutStopSec=15
+
+# Hardening
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/edge-desk
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryMax=1G
+
+[Install]
+WantedBy=multi-user.target

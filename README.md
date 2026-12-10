@@ -244,6 +244,13 @@ Inspector in both eras ([spec 018](specs/018-mcp-2026-07-28/spec.md)). Each tool
 
 The agent guide is [skill/SKILL.md](skill/SKILL.md).
 
+**Hosted server (by URL).** The same tools can also be served over Streamable HTTP for agents that add a
+server by URL (`node apps/mcp/dist/http.js`, [spec 029](specs/029-hosted-mcp/spec.md)). Every request needs a
+WorkOS AuthKit sign-in; Edge Desk stores only the user ID and daily per-tool call counts. The hosted server
+leaves out `record_world_fill` and, until World permits it, `list_ideas` / `explain_idea`; the Polymarket
+reference is off there too. Evaluation and ticket IDs are random per user. Runbook:
+[docs/hosted-mcp.md](docs/hosted-mcp.md). Not deployed yet.
+
 ## Safety
 
 | Guard | Value |

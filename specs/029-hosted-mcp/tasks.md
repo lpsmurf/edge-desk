@@ -1,0 +1,25 @@
+# Tasks: Hosted MCP server
+
+- [x] T000a Owner decisions: access = WorkOS AuthKit sign-in; World live + Polymarket off until written OK — *User, 2026-12-10*
+- [ ] T000b Owner: create WorkOS environment, enable CIMD (+ DCR), add Resource Indicator `https://mcp.edgedesk.hfsp.cloud/mcp` and set it as default; put issuer in config — *User*
+- [ ] T000c Owner: ask World for written permission to serve its data through Edge Desk's key — *User*
+- [ ] T000d Owner decision: host — *User*
+- [x] T001 [US2] `hosted-config.ts` + tests: env parsing, defaults, invalid values fall back, hosted defaults off for Polymarket and World live — *agent*
+- [x] T002 [US2] `tool-policy.ts` + tests: hosted table; every tool registered in `server.ts` has a policy entry (test fails otherwise) — *agent*
+- [x] T003 [US2] `server.ts`: register only allowed tools; hosted description suffix; stdio output unchanged (snapshot test of `tools/list`) — *agent*
+- [x] T004 [US2] `handlers.ts`: `idMode: 'random'`, per-client store bounds, `polymarketEnabled`, `worldLive`; tests for no collision between clients, own-only eviction, zero Polymarket calls when off — *agent*
+- [x] T005 [US2] `client-limit.ts` + tests: per-client and global buckets, per-tool overrides, concurrency cap, idle eviction — *agent*
+- [x] T006 [US2] `request-log.ts` + test: fixed fields, HMAC client tag, sensitive values never logged — *agent*
+- [x] T015 [US2] `auth.ts` + tests: jose JWKS verifier (iss, aud, exp, alg, typ), AuthInfo mapping, metadata fetch/refresh and issuer check; tests use a local key pair and JWKS, no network — *agent*
+- [x] T016 [US2] `usage-store.ts` + tests: per-user/day/tool counts, atomic flush, reload, retention; daily cap survives restart — *agent*
+- [x] T017 [US2] `blocklist.ts` + tests: mtime reload, 403 before any tool — *agent*
+- [x] T018 `edge-mcp-admin` CLI + tests: usage/top, block/unblock/blocked — *agent*
+- [x] T019 [US3] Privacy page + link from Connect tab — *agent*
+- [x] T007 [US1] `http.ts`: guard (Host, Origin, CF-Connecting-IP only when trusted), `/healthz`, `createMcpHandler` via `toNodeHandler`, timeouts, SIGTERM — *agent*
+- [x] T008 [US1] HTTP integration test with the SDK client: 401 + challenge without a token, metadata document, tools/list (both eras) and a tool call with a valid test token, wrong-audience and expired tokens refused, 413, per-user and daily limits, blocked user 403, Host/Origin refusals, unknown path 404 — *agent*
+- [x] T009 [US1] Optional 2 s shared Phoenix read cache with source/time kept; test that freshness labels are unchanged — *agent*
+- [x] T010 [US3] Connect tab "By URL" option behind `NEXT_PUBLIC_EDGE_MCP_URL`; verify client setup syntax against current ChatGPT/Claude/Codex docs — *agent*
+- [x] T011 `deploy/hosted-mcp/` (Dockerfile or systemd unit, cloudflared example), `docs/hosted-mcp.md`, README, SKILL.md, `.env.example` — *agent*
+- [x] T012 Full gate `pnpm lint && pnpm build && pnpm typecheck && pnpm test`; MCP Inspector against local HTTP — *agent* (gate green; tools/list over HTTP is covered by the SDK-client test in `http.test.ts`; an Inspector run with real sign-in waits for the WorkOS environment, T000b)
+- [ ] T013 PR; Codex second review via AX task board — *agent*
+- [ ] T014 Deploy, DNS `mcp.edgedesk.hfsp.cloud`, set `NEXT_PUBLIC_EDGE_MCP_URL` — *User go-ahead required*

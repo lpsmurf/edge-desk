@@ -1,0 +1,17 @@
+# cloudflared config for the hosted MCP server (example; spec 029). No ports are opened on the host: the
+# tunnel dials out to Cloudflare. Create the tunnel with `cloudflared tunnel create edge-desk-mcp`; the
+# credentials file it writes is a secret and stays on the host (never in the repo).
+tunnel: <TUNNEL-ID>
+credentials-file: /etc/cloudflared/<TUNNEL-ID>.json
+
+ingress:
+  - hostname: mcp.edgedesk.hfsp.cloud
+    service: http://127.0.0.1:8787
+    originRequest:
+      # Keep the public Host header: the server refuses any other host.
+      httpHostHeader: mcp.edgedesk.hfsp.cloud
+      connectTimeout: 10s
+  - service: http_status:404
+
+# DNS: `cloudflared tunnel route dns edge-desk-mcp mcp.edgedesk.hfsp.cloud`.
+# Optional second layer: a Cloudflare WAF rate-limiting rule on /mcp (the server has its own limits).
