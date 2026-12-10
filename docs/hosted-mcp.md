@@ -53,7 +53,7 @@ All settings are environment variables (keys listed in `.env.example`, defaults 
 |---|---|---|
 | `EDGE_MCP_PUBLIC_HOST` | `mcp.edgedesk.hfsp.cloud` | The Host header every request must carry. |
 | `EDGE_MCP_RESOURCE_URL` | `https://mcp.edgedesk.hfsp.cloud/mcp` | Defaults to `https://<host>/mcp`. Must match the WorkOS Resource Indicator. |
-| `EDGE_AUTHKIT_ISSUER` | `https://<sub>.authkit.app` | From the WorkOS dashboard. |
+| `EDGE_AUTHKIT_ISSUER` | `https://mystical-beacon-62-staging.authkit.app` | WorkOS Staging AuthKit domain (checked 2026-12-10: metadata issuer matches, RS256 JWKS, CIMD and DCR enabled, default Resource Indicator set). Use the Production domain when moving to Production. |
 | `EDGE_MCP_TRUST_CF` | `1` | Required behind Cloudflare: client IP from `CF-Connecting-IP`. With `0` the server refuses to start unless `EDGE_MCP_ALLOW_DIRECT=1` is also set (a deliberate direct setup, where every client shares the socket IP's bucket). |
 | `EDGE_DESK_URL` | `https://edgedesk.hfsp.cloud` | Required, https: the web app `open_order_in_wallet` links point to. |
 
