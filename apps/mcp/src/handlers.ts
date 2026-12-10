@@ -1,5 +1,5 @@
 // Tool handlers shared by the MCP server and the `edge` CLI. Read-only: nothing here signs or submits.
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   type BookExposure,
   type BookLine,
@@ -201,6 +201,8 @@ export type LedgerSummaryResult =
       summary: LedgerSummary;
       /** The same text `pnpm --filter @edge-desk/recorder report` prints. */
       report: string;
+      /** Hosted server only: the paper ledger is not served (spec 029). */
+      paper?: string;
     }
   | { available: false; reason: string; command: string };
 
@@ -1195,6 +1197,32 @@ export function assembleWorldBook(plan: WorldBookPlan, nowMs: number): WorldBook
   };
 }
 
+/**
+ * Options for the hosted (shared) server, spec 029. Every default keeps the local (stdio) behaviour.
+ */
+export interface HandlerOptions {
+  /** "hash" (local): IDs are hashes of the inputs. "random" (hosted): unguessable per call, a capability only its caller holds. */
+  idMode?: "hash" | "random";
+  /** Stored evaluations kept (default EVALUATION_MAX_ENTRIES). */
+  maxEvaluations?: number;
+  /** World tickets kept (default WORLD_TICKET_MAX_ENTRIES). */
+  maxTickets?: number;
+  /** False: sports evaluations make no Polymarket request and return "no reference price". */
+  polymarketEnabled?: boolean;
+  /** True: list_ideas/explain_idea/prepare_ticket(id) refuse fixture data (never served on the hosted server). */
+  liveIdeasOnly?: boolean;
+  /** True: ledger_summary reads only the calibration ledger; the paper ledger is reported as not available. */
+  calibrationOnly?: boolean;
+}
+
+export const POLYMARKET_DISABLED = "Polymarket reference disabled on this server";
+export const HOSTED_NO_PAPER_LEDGER = "not available on the hosted server";
+export const FIXTURE_NOT_SERVED =
+  "World live data is not available on this server (fixture data is not served)";
+
+/** 16 random bytes, base64url, with a prefix: an unguessable ID. */
+export const randomId = (prefix: string): string => `${prefix}${randomBytes(16).toString("base64url")}`;
+
 export function createHandlers(
   source: ScanSource = defaultSource,
   ledgerPaths: () => LedgerPaths = defaultLedgerPaths,
@@ -1204,8 +1232,13 @@ export function createHandlers(
   clock: () => number = Date.now,
   env: Record<string, string | undefined> = process.env,
   sportsReference: SportsReferenceSource = defaultSportsReferenceSource,
+  options: HandlerOptions = {},
 ): Handlers {
   const feeConfig = worldProtocolFeeFromEnv(env);
+  const randomIds = options.idMode === "random";
+  const maxEvaluations = options.maxEvaluations ?? EVALUATION_MAX_ENTRIES;
+  const maxTickets = options.maxTickets ?? WORLD_TICKET_MAX_ENTRIES;
+  const polymarketEnabled = options.polymarketEnabled ?? true;
   /** "pending" = a record_world_fill call holds the ticket while it writes the ledger. */
   type TicketEntry = {
     ticket: WorldOrderTicket;
@@ -1237,10 +1270,10 @@ export function createHandlers(
    */
   const makeRoomForTicket = (nowMs: number): boolean => {
     for (const [id, t] of tickets) {
-      if (tickets.size < WORLD_TICKET_MAX_ENTRIES) break;
+      if (tickets.size < maxTickets) break;
       if (t.recorded !== "pending" && nowMs >= t.ticket.expiresAtMs) tickets.delete(id);
     }
-    return tickets.size < WORLD_TICKET_MAX_ENTRIES;
+    return tickets.size < maxTickets;
   };
   /** payboxRequestId / txSignature already in the ledger, keyed "rid:" / "sig:"; loaded once per path. */
   let fillIds: { path: string; ids: Promise<Set<string>> } | undefined;
@@ -1317,15 +1350,11 @@ export function createHandlers(
 
   /** Stores an evaluation under its input hash (newest last, oldest evicted beyond the cap). */
   const storeEvaluation = (inputHash: string, entry: Omit<StoredEvaluation, "inputHash">): string => {
-    const evaluationId = `ev_${inputHash.slice(0, 16)}`;
+    const evaluationId = randomIds ? randomId("ev_") : `ev_${inputHash.slice(0, 16)}`;
     evaluations.delete(evaluationId);
     evaluations.set(evaluationId, { inputHash, ...entry });
     for (const [id, e] of evaluations) {
-      if (
-        evaluations.size <= EVALUATION_MAX_ENTRIES &&
-        entry.createdAtMs - e.createdAtMs <= EVALUATION_TTL_MS
-      )
-        break;
+      if (evaluations.size <= maxEvaluations && entry.createdAtMs - e.createdAtMs <= EVALUATION_TTL_MS) break;
       evaluations.delete(id);
     }
     return evaluationId;
@@ -1373,11 +1402,16 @@ export function createHandlers(
       return { ok: false, reason: "market title disagrees between market and event" };
     }
     let ref: SportsReference | { noReference: string };
-    try {
-      const r = await sportsReference(game);
-      ref = r.ok ? r.reference : { noReference: r.reason };
-    } catch (err) {
-      ref = { noReference: `Polymarket unavailable: ${err instanceof Error ? err.message : String(err)}` };
+    if (!polymarketEnabled) {
+      // Data terms switch (spec 029 FR-011): no Polymarket request at all.
+      ref = { noReference: POLYMARKET_DISABLED };
+    } else {
+      try {
+        const r = await sportsReference(game);
+        ref = r.ok ? r.reference : { noReference: r.reason };
+      } catch (err) {
+        ref = { noReference: `Polymarket unavailable: ${err instanceof Error ? err.message : String(err)}` };
+      }
     }
     // Re-sample the clock after the Polymarket reads, as for Phoenix.
     const evalNowMs = clock();
@@ -1410,7 +1444,9 @@ export function createHandlers(
       evaluation,
       snapshotSource: snapshot.source,
       notes: [
-        "World data was passed by the agent and is not verified by Edge Desk; Polymarket was read live (public API, nothing stored).",
+        polymarketEnabled
+          ? "World data was passed by the agent and is not verified by Edge Desk; Polymarket was read live (public API, nothing stored)."
+          : `World data was passed by the agent and is not verified by Edge Desk; ${POLYMARKET_DISABLED}.`,
         "Polymarket is another prediction market, not a sharp bookmaker: agreement is evidence, not proof.",
         `${SPORTS_NO_TICKET}.`,
         "Nothing is signed or traded by this evaluation.",
@@ -1419,8 +1455,15 @@ export function createHandlers(
     };
   };
 
-  const find = async (id: string) => {
+  /** The scan; refuses fixture data when the server serves live ideas only (hosted). */
+  const scan = async () => {
     const env = await source();
+    if (options.liveIdeasOnly && env.dataMode === "fixture") throw new Error(FIXTURE_NOT_SERVED);
+    return env;
+  };
+
+  const find = async (id: string) => {
+    const env = await scan();
     const idea = env.ideas.find((i) => i.id === id);
     if (!idea) throw new Error(`no idea with id "${id}" in the current scan`);
     return { env, idea };
@@ -1464,11 +1507,8 @@ export function createHandlers(
       const inputHash = createHash("sha256")
         .update(canonicalJson({ snapshot, reference, params, protocolFee: feeConfig.fee }))
         .digest("hex");
-      const evaluationId = `ev_${inputHash.slice(0, 16)}`;
       // Re-insert so the entry is the newest; evict the oldest beyond the cap.
-      evaluations.delete(evaluationId);
-      evaluations.set(evaluationId, {
-        inputHash,
+      const evaluationId = storeEvaluation(inputHash, {
         evaluation,
         snapshot,
         createdAtMs: evalNowMs,
@@ -1476,11 +1516,6 @@ export function createHandlers(
         ...(ytd.value === undefined ? {} : { ytdExtreme: ytd.value }),
         ...(reference.bridge === undefined ? {} : { bridge: reference.bridge }),
       });
-      for (const [id, e] of evaluations) {
-        if (evaluations.size <= EVALUATION_MAX_ENTRIES && evalNowMs - e.createdAtMs <= EVALUATION_TTL_MS)
-          break;
-        evaluations.delete(id);
-      }
       return {
         ok: true,
         evaluationId,
@@ -1678,6 +1713,8 @@ export function createHandlers(
         if (err instanceof WorldOrderError) return refuse(`${err.reason}: ${err.message}`);
         throw err;
       }
+      // Hosted: the ticket ID is random too, so only the caller who prepared it can check it.
+      if (randomIds) ticket = { ...ticket, id: randomId("wt_") };
       // Same id = same body: keep the existing entry so its recorded state is never reset.
       let entry = tickets.get(ticket.id);
       if (!entry) {
@@ -1996,7 +2033,7 @@ export function createHandlers(
     },
 
     async listIdeas({ minNetEdge, actionableOnly, limit } = {}) {
-      const env = await source();
+      const env = await scan();
       let ideas = env.ideas;
       if (actionableOnly) ideas = ideas.filter((i) => i.actionable);
       if (minNetEdge !== undefined)
@@ -2064,11 +2101,13 @@ export function createHandlers(
           command: CALIBRATE_COMMAND,
         };
       }
-      let paper: string;
-      try {
-        paper = await readLedgerText(paths.paper);
-      } catch (err) {
-        return unreadable(paths.paper, err);
+      let paper = "";
+      if (!options.calibrationOnly) {
+        try {
+          paper = await readLedgerText(paths.paper);
+        } catch (err) {
+          return unreadable(paths.paper, err);
+        }
       }
       const sources =
         paper === ""
@@ -2083,6 +2122,7 @@ export function createHandlers(
         skippedLines: skipped.length,
         summary,
         report: formatReport(summary, skipped.length, sources.join(" + ")),
+        ...(options.calibrationOnly ? { paper: HOSTED_NO_PAPER_LEDGER } : {}),
       };
     },
   };

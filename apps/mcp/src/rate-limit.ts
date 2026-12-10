@@ -25,6 +25,8 @@ export function rateLimitFromEnv(env: Record<string, string | undefined>): RateL
 export interface RateLimiter {
   /** Takes one token for the tool; returns null when allowed, else the refusal message. */
   take(tool: string): string | null;
+  /** Optional: told when an allowed call finished (the hosted server counts usage with it). */
+  done?(tool: string, isError: boolean): void;
 }
 
 export function createRateLimiter(

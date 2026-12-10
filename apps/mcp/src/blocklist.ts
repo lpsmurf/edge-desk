@@ -1,0 +1,82 @@
+// Block list for the hosted server (spec 029 FR-018): a JSON array of AuthKit user IDs (sub). Re-read
+// when its mtime changes, checked at most every 10 s, so a block takes effect without a restart (unlike
+// revoking in WorkOS, which leaves already-issued access tokens valid until they expire).
+import { mkdirSync, readFileSync, statSync } from "node:fs";
+import { dirname } from "node:path";
+import { writeFileAtomic } from "./usage-store.js";
+
+export const BLOCKLIST_CHECK_MS = 10_000;
+
+export interface Blocklist {
+  isBlocked(sub: string): boolean;
+}
+
+/** Parses the file: a JSON array of non-empty strings. Anything else is an error (the caller keeps the old list). */
+export function parseBlocklist(text: string): Set<string> {
+  if (text.trim() === "") return new Set();
+  const raw: unknown = JSON.parse(text);
+  if (!Array.isArray(raw)) throw new Error("block list must be a JSON array of user IDs");
+  const out = new Set<string>();
+  for (const v of raw) {
+    if (typeof v !== "string" || v.trim() === "")
+      throw new Error("block list entries must be user ID strings");
+    out.add(v.trim());
+  }
+  return out;
+}
+
+/** Reads the file; a missing file is an empty list. Throws on an unreadable or malformed file. */
+export function readBlocklist(path: string): Set<string> {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return new Set();
+    throw err;
+  }
+  return parseBlocklist(text);
+}
+
+export async function writeBlocklist(path: string, subs: Iterable<string>): Promise<void> {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  await writeFileAtomic(path, `${JSON.stringify([...new Set(subs)].sort(), null, 2)}\n`);
+}
+
+export function createBlocklist(
+  path: string,
+  opts: { clock?: () => number; onError?: (message: string) => void; checkEveryMs?: number } = {},
+): Blocklist {
+  const clock = opts.clock ?? Date.now;
+  const every = opts.checkEveryMs ?? BLOCKLIST_CHECK_MS;
+  let subs = new Set<string>();
+  let mtimeMs: number | null = null;
+  let checkedAtMs = Number.NEGATIVE_INFINITY;
+
+  const refresh = () => {
+    let m: number | null;
+    try {
+      m = statSync(path).mtimeMs;
+    } catch {
+      m = null;
+    }
+    if (m === mtimeMs) return;
+    try {
+      subs = m === null ? new Set() : readBlocklist(path);
+      mtimeMs = m;
+    } catch (err) {
+      // Keep the previous list rather than unblocking everyone on a bad edit; retried next check.
+      opts.onError?.(`block list not reloaded: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  return {
+    isBlocked(sub) {
+      const nowMs = clock();
+      if (nowMs - checkedAtMs >= every) {
+        checkedAtMs = nowMs;
+        refresh();
+      }
+      return subs.has(sub);
+    },
+  };
+}
