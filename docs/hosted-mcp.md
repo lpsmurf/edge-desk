@@ -164,8 +164,9 @@ is created only when they call a tool; listing tools or connecting creates nothi
 - Block list: `EDGE_MCP_BLOCKLIST_FILE` (default `data/hosted-blocklist.json`), a JSON array of WorkOS user
   IDs, re-read within 10 s of a change. Blocked users get `403` before any tool runs. The list read at
   start seeds the running one, so a malformed edit keeps the last good list (and logs
-  `blocklist-reload-failed`). **Deleting the file unblocks everyone** at the next check: edit it (or use
-  `unblock`) instead of removing it.
+  `blocklist-reload-failed`). A storage error (permissions, disk) or a file that disappears also keeps the
+  last list, and an unreadable file stops a start. To unblock everyone, write an empty list (`[]`) or use
+  `unblock`; deleting the file does not unblock anyone.
 - Admin CLI (same env):
 
 ```bash

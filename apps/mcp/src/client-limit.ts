@@ -109,6 +109,15 @@ export function createUserLimits(
   const shareBurst = Math.max(1, Math.floor(limits.globalToolBurst * limits.userGlobalShare));
   const global = new Map<string, Bucket>();
   const inFlight = new Map<string, number>();
+  /** Calls admitted but not yet done, per user: counted against the daily caps so parallel calls
+   * cannot spend the same remaining allowance twice. */
+  const pendingAll = new Map<string, number>();
+  const pendingWorld = new Map<string, number>();
+  const bump = (m: Map<string, number>, sub: string, by: number) => {
+    const n = (m.get(sub) ?? 0) + by;
+    if (n <= 0) m.delete(sub);
+    else m.set(sub, n);
+  };
   let inFlightTotal = 0;
 
   const userBuckets = (sub: string, nowMs: number) => {
@@ -157,14 +166,16 @@ export function createUserLimits(
             usage.record(sub, tool, "limited");
             return msg;
           };
-          if (usage.callsToday(sub) >= limits.dailyCap) {
+          const isWorld = WORLD_KEY_TOOLS.has(tool);
+          if (usage.callsToday(sub) + (pendingAll.get(sub) ?? 0) >= limits.dailyCap) {
             return refuse(
               limitedMessage(`daily cap of ${limits.dailyCap} tool calls`, nextUtcMidnight(nowMs)),
             );
           }
           if (
-            WORLD_KEY_TOOLS.has(tool) &&
-            usage.toolCallsToday(sub, WORLD_KEY_TOOLS) >= limits.worldUserDailyCap
+            isWorld &&
+            usage.toolCallsToday(sub, WORLD_KEY_TOOLS) + (pendingWorld.get(sub) ?? 0) >=
+              limits.worldUserDailyCap
           ) {
             return refuse(
               limitedMessage(
@@ -209,10 +220,15 @@ export function createUserLimits(
           if (heavy) u.heavy.take(nowMs);
           share.take(nowMs);
           g.take(nowMs);
+          bump(pendingAll, sub, 1);
+          if (isWorld) bump(pendingWorld, sub, 1);
           return null;
         },
         done(tool, isError) {
+          // Record first, then release the reservation, so the count never dips in between.
           usage.record(sub, tool, isError ? "error" : "ok");
+          bump(pendingAll, sub, -1);
+          if (WORLD_KEY_TOOLS.has(tool)) bump(pendingWorld, sub, -1);
         },
       };
     },

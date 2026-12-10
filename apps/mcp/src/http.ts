@@ -95,28 +95,54 @@ export interface HostedApp {
 
 /**
  * One handlers instance per user, least recently active evicted beyond maxUsers. An evicted or idle-empty
- * user's entries are disposed, returning their bytes to the shared budget.
+ * user's entries are disposed, returning their bytes to the shared budget. A user with a call running is
+ * pinned: never swept away or evicted until the call ends (the pool may briefly exceed maxUsers, bounded
+ * by the in-flight limits).
  */
 export function createHandlerPool(maxUsers: number, make: () => Handlers) {
   const pool = new Map<string, Handlers>();
+  const active = new Map<string, number>();
+  const busy = (sub: string) => (active.get(sub) ?? 0) > 0;
+  const evictOverflow = () => {
+    for (const [k, old] of pool) {
+      if (pool.size <= maxUsers) break;
+      if (busy(k)) continue;
+      old.dispose?.();
+      pool.delete(k);
+    }
+  };
+  const get = (sub: string): Handlers => {
+    let h = pool.get(sub);
+    if (h) pool.delete(sub);
+    else h = make();
+    pool.set(sub, h);
+    evictOverflow();
+    return h;
+  };
   return {
-    get(sub: string): Handlers {
-      let h = pool.get(sub);
-      if (h) pool.delete(sub);
-      else h = make();
-      pool.set(sub, h);
-      for (const [k, old] of pool) {
-        if (pool.size <= maxUsers) break;
-        old.dispose?.();
-        pool.delete(k);
-      }
-      return h;
+    get,
+    /** The user's handlers, pinned until release() (call it exactly once, when the call ends). */
+    use(sub: string): { handlers: Handlers; release: () => void } {
+      active.set(sub, (active.get(sub) ?? 0) + 1);
+      const handlers = get(sub);
+      let released = false;
+      return {
+        handlers,
+        release: () => {
+          if (released) return;
+          released = true;
+          const n = (active.get(sub) ?? 1) - 1;
+          if (n <= 0) active.delete(sub);
+          else active.set(sub, n);
+          evictOverflow();
+        },
+      };
     },
-    /** Sweeps every user's stores and forgets users left with nothing stored. */
+    /** Sweeps every user's stores and forgets idle users left with nothing stored. */
     sweep(nowMs?: number) {
       for (const [k, h] of pool) {
         h.sweep?.(nowMs);
-        if ((h.retainedBytes?.() ?? 1) === 0) {
+        if (!busy(k) && (h.retainedBytes?.() ?? 1) === 0) {
           h.dispose?.();
           pool.delete(k);
         }
@@ -132,16 +158,27 @@ export function createHandlerPool(maxUsers: number, make: () => Handlers) {
  * Handlers for one user that resolve the user's pool entry only when a tool runs (tools/call). Listing
  * tools or any other method never creates or refreshes a pool entry, so idle accounts cost nothing.
  */
-export function lazyHandlers(resolve: () => Handlers): Handlers {
+export function lazyHandlers(use: () => { handlers: Handlers; release: () => void }): Handlers {
   return new Proxy({} as Handlers, {
     get(_target, prop) {
       // Not a thenable: awaiting the object must not call into a user's handlers.
       if (prop === "then") return undefined;
       return (...args: unknown[]) => {
-        const h = resolve() as unknown as Record<PropertyKey, unknown>;
-        const fn = h[prop];
-        if (typeof fn !== "function") throw new Error("unknown handler");
-        return (fn as (...a: unknown[]) => unknown).apply(h, args);
+        const { handlers, release } = use();
+        let out: unknown;
+        try {
+          const h = handlers as unknown as Record<PropertyKey, unknown>;
+          const fn = h[prop];
+          if (typeof fn !== "function") throw new Error("unknown handler");
+          out = (fn as (...a: unknown[]) => unknown).apply(h, args);
+        } catch (err) {
+          release();
+          throw err;
+        }
+        // Pinned until an async call settles, so the sweep or eviction cannot drop it mid-call.
+        if (out instanceof Promise) return out.finally(release);
+        release();
+        return out;
       };
     },
   });
@@ -209,7 +246,7 @@ export function createHostedApp(deps: HostedAppDeps): HostedApp {
       if (sub === null) throw new Error("unauthenticated request reached the MCP handler");
       const note = ctx.authInfo?.extra?.requestNote as RequestNote | undefined;
       return createServer(
-        lazyHandlers(() => handlers.get(sub)),
+        lazyHandlers(() => handlers.use(sub)),
         userLimits.forUser(sub, (tool) => note?.tools.push(tool)),
         policy,
       );

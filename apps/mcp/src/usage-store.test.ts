@@ -87,4 +87,44 @@ describe("usage store", () => {
     expect(s.toolCallsToday("u", world)).toBe(2);
     expect(s.toolCallsToday("nobody", world)).toBe(0);
   });
+
+  it("a call recorded while a flush is writing is not lost, and flushes run one at a time", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "usage-race-"));
+    try {
+      const writes: string[] = [];
+      let release: (() => void) | undefined;
+      let active = 0;
+      let maxActive = 0;
+      const s = createUsageStore({
+        dir,
+        retentionDays: 90,
+        clock: () => Date.parse("2026-12-10T12:00:00Z"),
+        write: async (_path, text) => {
+          active += 1;
+          maxActive = Math.max(maxActive, active);
+          writes.push(text);
+          if (writes.length === 1) await new Promise<void>((r) => (release = r));
+          active -= 1;
+        },
+      });
+      s.record("u", "ledger_summary", "ok");
+      const first = s.flush();
+      const second = s.flush();
+      // Wait until the first write has taken its snapshot, then record during it.
+      while (release === undefined) await new Promise((r) => setTimeout(r, 1));
+      s.record("u", "ledger_summary", "ok");
+      release();
+      await first;
+      await second;
+      expect(maxActive).toBe(1);
+      const last = writes.at(-1) ?? "";
+      expect(JSON.parse(last).users.u.ledger_summary.calls).toBe(2);
+      // Nothing left dirty: another flush writes nothing.
+      const before = writes.length;
+      await s.flush();
+      expect(writes.length).toBe(before);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

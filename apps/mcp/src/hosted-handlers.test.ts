@@ -292,3 +292,14 @@ describe("retained memory (hosted)", () => {
     expect(h.getEvaluation(a.evaluationId, NOW_MS)).toBeUndefined();
   });
 });
+
+describe("disposed handlers", () => {
+  it("store nothing after dispose, so no bytes are charged that could never be released", async () => {
+    const h = make({ idMode: "random" });
+    h.dispose?.();
+    const r = await h.evaluateWorldMarket(world());
+    expect(r.ok).toBe(false);
+    expect(JSON.stringify(r)).toContain("were cleared");
+    expect(h.retainedBytes?.()).toBe(0);
+  });
+});

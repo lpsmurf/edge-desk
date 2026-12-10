@@ -29,11 +29,11 @@ describe("per-user limits", () => {
   });
 
   it("caps World idea calls per user per day, separately from other tools", () => {
-    const { limits, clock, usage } = setup({ worldUserDailyCap: 3, userBurst: 100, userPerMinute: 6000 });
+    const { limits, clock } = setup({ worldUserDailyCap: 3, userBurst: 100, userPerMinute: 6000 });
     const u = limits.forUser("u");
     for (const tool of ["list_ideas", "explain_idea", "list_ideas"]) {
       expect(u.take(tool)).toBeNull();
-      usage.record("u", tool, "ok");
+      u.done?.(tool, false);
     }
     expect(u.take("explain_idea")).toMatch(/daily cap of 3 World idea calls.*resets at 2026-12-11T00:00:00/);
     expect(u.take("list_ideas")).toMatch(/daily cap of 3 World idea calls/);
@@ -43,6 +43,33 @@ describe("per-user limits", () => {
     // Resets the next UTC day.
     clock.now = Date.parse("2026-12-11T00:00:01Z");
     expect(u.take("list_ideas")).toBeNull();
+  });
+
+  it("parallel calls cannot overshoot the daily caps (admission reserves the allowance)", () => {
+    const { limits, usage } = setup({
+      dailyCap: 3,
+      worldUserDailyCap: 2,
+      userBurst: 100,
+      userPerMinute: 6000,
+    });
+    const u = limits.forUser("u");
+    usage.record("u", "ledger_summary", "ok");
+    // Two in flight at once: the second takes the last daily slot, a third is refused before either ends.
+    expect(u.take("list_ideas")).toBeNull();
+    expect(u.take("explain_idea")).toBeNull();
+    expect(u.take("evaluate_world_market")).toMatch(/daily cap of 3 tool calls/);
+    u.done?.("list_ideas", false);
+    u.done?.("explain_idea", true);
+    expect(usage.callsToday("u")).toBe(3);
+    expect(u.take("evaluate_world_market")).toMatch(/daily cap of 3 tool calls/);
+
+    const v = limits.forUser("v");
+    expect(v.take("list_ideas")).toBeNull();
+    expect(v.take("list_ideas")).toBeNull();
+    expect(v.take("explain_idea")).toMatch(/daily cap of 2 World idea calls/);
+    // A finished call keeps counting; nothing is released twice.
+    v.done?.("list_ideas", false);
+    expect(v.take("list_ideas")).toMatch(/daily cap of 2 World idea calls/);
   });
 
   it("heavier tools have their own tighter bucket", () => {

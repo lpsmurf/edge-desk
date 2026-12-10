@@ -1239,6 +1239,8 @@ export const RETAINED_BYTES_PER_CHAR = 3;
 export const estimateRetainedBytes = (v: unknown): number =>
   (JSON.stringify(v)?.length ?? 0) * RETAINED_BYTES_PER_CHAR;
 
+export const SESSION_RESET =
+  "this session's stored results were cleared (the server frees idle sessions); run the step again";
 export const ENTRY_TOO_LARGE =
   "evaluation too large to keep on this server: pass the World outputs unchanged";
 export const BUDGET_FULL = "server memory budget is full: try again in a few minutes";
@@ -1302,6 +1304,9 @@ export function createHandlers(
   const maxEntryBytes = options.maxEntryBytes ?? Number.POSITIVE_INFINITY;
   /** Null when an entry of this size may be stored, else the refusal. */
   const sizeRefusal = (bytes: number, sweepFirst: () => void): string | null => {
+    // A disposed instance (evicted or swept from the hosted pool) stores nothing more: its bytes could
+    // never be swept or released again.
+    if (disposed) return SESSION_RESET;
     if (bytes > maxEntryBytes) return ENTRY_TOO_LARGE;
     if (budget === undefined || budget.usedBytes + bytes <= budget.maxBytes) return null;
     sweepFirst();
@@ -1406,6 +1411,7 @@ export function createHandlers(
   };
 
   const evaluations = new SizedMap<StoredEvaluation>(budget);
+  let disposed = false;
   const sweepEvaluations = (nowMs: number) => {
     for (const [id, e] of evaluations) if (nowMs - e.createdAtMs > EVALUATION_TTL_MS) evaluations.delete(id);
   };
@@ -1562,6 +1568,7 @@ export function createHandlers(
     },
 
     dispose() {
+      disposed = true;
       evaluations.clear();
       tickets.clear();
       usedEvaluations.clear();

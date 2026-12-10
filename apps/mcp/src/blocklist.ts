@@ -37,6 +37,16 @@ export function readBlocklist(path: string): Set<string> {
   return parseBlocklist(text);
 }
 
+/** The file's mtime, or null only when it does not exist. Any other error (EACCES, EIO...) throws. */
+function mtimeOf(path: string): number | null {
+  try {
+    return statSync(path).mtimeMs;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw err;
+  }
+}
+
 export interface BlocklistSnapshot {
   subs: Set<string>;
   /** mtime of the file read, or null when it does not exist. */
@@ -44,16 +54,11 @@ export interface BlocklistSnapshot {
 }
 
 /**
- * Reads the list and the mtime it was read at (startup). Throws on a malformed file: the server refuses to
- * start rather than run with nobody blocked.
+ * Reads the list and the mtime it was read at (startup). Throws on a malformed or unreadable file (any
+ * error but "does not exist"): the server refuses to start rather than run with nobody blocked.
  */
 export function loadBlocklist(path: string): BlocklistSnapshot {
-  let mtimeMs: number | null;
-  try {
-    mtimeMs = statSync(path).mtimeMs;
-  } catch {
-    mtimeMs = null;
-  }
+  const mtimeMs = mtimeOf(path);
   return { subs: mtimeMs === null ? new Set() : readBlocklist(path), mtimeMs };
 }
 
@@ -79,18 +84,21 @@ export function createBlocklist(
   let checkedAtMs = opts.initial === undefined ? Number.NEGATIVE_INFINITY : clock();
 
   const refresh = () => {
-    let m: number | null;
     try {
-      m = statSync(path).mtimeMs;
-    } catch {
-      m = null;
-    }
-    if (m === mtimeMs) return;
-    try {
-      subs = m === null ? new Set() : readBlocklist(path);
+      const m = mtimeOf(path);
+      if (m === mtimeMs) return;
+      if (m === null) {
+        // The file vanished after it existed. The admin CLI writes atomically, so this is not a normal
+        // edit: keep the last list. To unblock everyone, write an empty list ([]).
+        if (subs.size > 0) throw new Error("block list file disappeared; keeping the last list");
+        mtimeMs = null;
+        return;
+      }
+      subs = readBlocklist(path);
       mtimeMs = m;
     } catch (err) {
-      // Keep the previous list rather than unblocking everyone on a bad edit; retried next check.
+      // Keep the previous list rather than unblocking anyone on a bad edit or a storage error; retried
+      // at the next check.
       opts.onError?.(`block list not reloaded: ${err instanceof Error ? err.message : String(err)}`);
     }
   };

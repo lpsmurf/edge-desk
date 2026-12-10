@@ -110,10 +110,17 @@ export function createUsageStore(opts: {
   dir: string;
   retentionDays: number;
   clock?: () => number;
+  /** Test hook; defaults to the atomic temp-file + rename write. */
+  write?: (path: string, text: string) => Promise<void>;
 }): UsageStore {
+  const write = opts.write ?? writeFileAtomic;
   const clock = opts.clock ?? Date.now;
   const days = new Map<string, DayUsage>();
   const dirty = new Set<string>();
+  /** Bumped on every change to a day: a flush clears "dirty" only if nothing changed while it wrote. */
+  const versions = new Map<string, number>();
+  /** Flushes run one at a time (the 60 s timer and the shutdown flush can overlap). */
+  let flushChain: Promise<void> = Promise.resolve();
 
   /** The counts for one user and tool on one day, created at zero. */
   const counts = (users: DayUsage, sub: string, tool: string): ToolCounts => {
@@ -151,6 +158,7 @@ export function createUsageStore(opts: {
         if (outcome === "error") c.errors += 1;
       }
       dirty.add(date);
+      versions.set(date, (versions.get(date) ?? 0) + 1);
     },
 
     callsToday(sub) {
@@ -169,18 +177,28 @@ export function createUsageStore(opts: {
       return n;
     },
 
-    async flush() {
-      if (dirty.size === 0) return;
-      await mkdir(opts.dir, { recursive: true, mode: 0o700 });
-      const today = utcDay(clock());
-      for (const date of [...dirty]) {
-        const users = days.get(date) ?? {};
-        const file: UsageFile = { date, users };
-        await writeFileAtomic(join(opts.dir, `${date}.json`), `${JSON.stringify(file)}\n`);
-        dirty.delete(date);
-        // Past days are on disk now; only today stays in memory.
-        if (date !== today) days.delete(date);
-      }
+    flush() {
+      const run = flushChain.then(async () => {
+        if (dirty.size === 0) return;
+        await mkdir(opts.dir, { recursive: true, mode: 0o700 });
+        const today = utcDay(clock());
+        for (const date of [...dirty]) {
+          const version = versions.get(date);
+          const users = days.get(date) ?? {};
+          const file: UsageFile = { date, users };
+          await write(join(opts.dir, `${date}.json`), `${JSON.stringify(file)}\n`);
+          // A call recorded during the write keeps the day dirty for the next flush.
+          if (versions.get(date) !== version) continue;
+          dirty.delete(date);
+          // Past days are on disk now; only today stays in memory.
+          if (date !== today) {
+            days.delete(date);
+            versions.delete(date);
+          }
+        }
+      });
+      flushChain = run.catch(() => undefined);
+      return run;
     },
 
     async load() {
