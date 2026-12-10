@@ -20,6 +20,7 @@ const config: NextConfig = {
     "/api/world-calibration": ["../../services/recorder/fixtures/world-history/*.json"],
     "/api/world-mm-sim": ["../../services/recorder/fixtures/world-history/*.json"],
     "/api/crypto-vs-polymarket": ["../../services/recorder/fixtures/crypto-vs-polymarket/*.json"],
+    "/api/leaderboard": ["../../services/recorder/fixtures/leaderboard/*.json"],
   },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];

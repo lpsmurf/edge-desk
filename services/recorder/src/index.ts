@@ -15,6 +15,7 @@ export {
   DATA_DIR,
   displayPath,
   LEADERBOARD_COMMAND,
+  leaderboardFixturePath,
   leaderboardPath,
   paperLedgerPath,
   REPO_ROOT,
