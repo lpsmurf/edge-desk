@@ -22,8 +22,10 @@ user ID). No password, email, prompt, tool input, result, wallet address or IP i
 
 ## 1. WorkOS AuthKit setup (owner, once)
 
-1. Create a WorkOS account and an environment for Edge Desk (start with the staging environment; repeat for
-   production).
+1. Create a WorkOS account and use its **Production** environment for the public server (Staging is for
+   testing; the steps are the same). Production is read-only until billing is activated in the WorkOS
+   dashboard, so do that first. Sign-in methods do not carry over between environments: Google, GitHub,
+   Apple and Microsoft in Production each need your own OAuth app; email (password or magic link) needs none.
 2. **Authentication → AuthKit**: enable AuthKit and pick the sign-in methods (email + Google is enough).
 3. **Connect → Configuration** (MCP / OAuth applications):
    - Enable **Client ID Metadata Documents (CIMD)**. It is off by default; ChatGPT, Claude and Codex use it.
@@ -53,8 +55,8 @@ All settings are environment variables (keys listed in `.env.example`, defaults 
 |---|---|---|
 | `EDGE_MCP_PUBLIC_HOST` | `mcp.edgedesk.hfsp.cloud` | The Host header every request must carry. |
 | `EDGE_MCP_RESOURCE_URL` | `https://mcp.edgedesk.hfsp.cloud/mcp` | Defaults to `https://<host>/mcp`. Must match the WorkOS Resource Indicator. |
-| `EDGE_AUTHKIT_ISSUER` | `https://mystical-beacon-62-staging.authkit.app` | WorkOS Staging AuthKit domain (checked 2026-12-10: metadata issuer matches, RS256 JWKS, CIMD and DCR enabled, default Resource Indicator set). Use the Production domain when moving to Production. |
-| `EDGE_MCP_TRUST_CF` | `1` | Required behind Cloudflare: client IP from `CF-Connecting-IP`. With `0` the server refuses to start unless `EDGE_MCP_ALLOW_DIRECT=1` is also set (a deliberate direct setup, where every client shares the socket IP's bucket). |
+| `EDGE_AUTHKIT_ISSUER` | `https://proactive-diver-63.authkit.app` | WorkOS **Production** AuthKit domain, live since 2026-12-10 (metadata issuer matches, RS256 JWKS, CIMD and DCR enabled, default Resource Indicator set, email sign-in on). Staging (`https://mystical-beacon-62-staging.authkit.app`) is configured the same way for testing. Changing the issuer signs every user out: their tokens come from the old domain. |
+| `EDGE_MCP_TRUST_CF` | `1` | Required behind Cloudflare: client IP from `CF-Connecting-IP`. Behind nginx without the Cloudflare proxy, keep `1` only if nginx overwrites the header with the socket address (`proxy_set_header CF-Connecting-IP $remote_addr;`), so a client cannot choose its own IP. With `0` the server refuses to start unless `EDGE_MCP_ALLOW_DIRECT=1` is also set (a deliberate direct setup, where every client shares the socket IP's bucket). |
 | `EDGE_DESK_URL` | `https://edgedesk.hfsp.cloud` | Required, https: the web app `open_order_in_wallet` links point to. |
 
 The server binds to `127.0.0.1` only (port `EDGE_MCP_PORT`, default 8787). It refuses to start when a
@@ -192,7 +194,23 @@ header, token, wallet address or IP. Errors log a fixed category only (`mcp-hand
 
 Build: `pnpm install --frozen-lockfile && pnpm build`. Run: `node apps/mcp/dist/http.js`.
 Examples in [deploy/hosted-mcp/](../deploy/hosted-mcp/): a systemd unit, a Dockerfile and a `cloudflared`
-config. No deploy, DNS or server change is part of spec 029; the host is still an open owner decision.
+config.
+
+Current deployment (2026-12-10): a VPS running the systemd unit from a checkout of `main`, behind nginx with
+a Let's Encrypt certificate (DNS record not proxied by Cloudflare, no tunnel). nginx forwards to
+`127.0.0.1:$EDGE_MCP_PORT`, sets `CF-Connecting-IP` to `$remote_addr`, clears `X-Forwarded-For`, and turns off
+proxy buffering so streamed responses are not held back. Settings live in a root-only env file, the World key
+in an encrypted systemd credential.
+
+Redeploy from `main`, on the server:
+
+```bash
+cd /opt/edge-desk
+tar czf /root/edge-desk-build-$(git rev-parse --short HEAD).tgz apps/*/dist packages/*/dist services/*/dist  # rollback copy
+git fetch origin main && git checkout -B main origin/main
+pnpm install --frozen-lockfile && pnpm build
+systemctl restart edge-desk-mcp
+```
 
 Check after a deploy:
 
@@ -204,8 +222,9 @@ npx @modelcontextprotocol/inspector                                             
 ```
 
 Roll back: stop the unit (or container) and start the previous build; stores are in memory and the usage
-files are forward compatible. To take the service offline without a deploy, stop the tunnel
-(`systemctl stop cloudflared`) or set `EDGE_MCP_DISABLED_TOOLS` to every tool name and restart.
+files are forward compatible. With the build copy above: check out the old commit, unpack the copy in
+`/opt/edge-desk`, restart. To take the service offline without a deploy, stop the unit
+(`systemctl stop edge-desk-mcp`; with a tunnel, `systemctl stop cloudflared`) or set `EDGE_MCP_DISABLED_TOOLS` to every tool name and restart.
 
 Web app: set `NEXT_PUBLIC_EDGE_MCP_URL=https://mcp.edgedesk.hfsp.cloud/mcp` at build time to show the
 Connect tab's "By URL" option; leave it empty until the server is live.
