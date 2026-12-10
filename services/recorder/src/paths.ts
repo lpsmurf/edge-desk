@@ -16,6 +16,9 @@ export const calibrationLedgerPath = (env: NodeJS.ProcessEnv = process.env): str
 export const paperLedgerPath = (): string => resolve(DATA_DIR, "ledger.jsonl");
 /** Copy-trader leaderboard output of `leaderboard --out`. */
 export const leaderboardPath = (): string => resolve(DATA_DIR, "leaderboard.json");
+/** Committed copy of the leaderboard, served when data/leaderboard.json is absent (e.g. on the hosted demo). */
+export const leaderboardFixturePath = (): string =>
+  resolve(REPO_ROOT, "services/recorder/fixtures/leaderboard/leaderboard.json");
 /** Discovered-trader cache of `leaderboard`. */
 export const tradersCachePath = (): string => resolve(DATA_DIR, "traders.json");
 /** Directory of snapshots saved by `world-snapshot` (raw World MCP output + validated snapshot). */

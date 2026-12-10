@@ -1,5 +1,6 @@
 // GET /api/leaderboard: serves the file written by `leaderboard --out`. Never runs the (minutes-long)
 // job inside a request.
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { displayPath, type LeaderboardFile } from "@edge-desk/recorder";
 
@@ -8,6 +9,14 @@ export const LEADERBOARD_COMMAND = "pnpm --filter @edge-desk/recorder leaderboar
 export type LeaderboardResponse =
   | ({ available: true; source: string } & LeaderboardFile)
   | { available: false; reason: string; command: string };
+
+/**
+ * A freshly generated local file (data/, gitignored) wins; otherwise the committed copy, so hosted
+ * deploys, where data/ does not exist, still show the leaderboard.
+ */
+export function pickLeaderboardFile(local: string, committed: string): string {
+  return existsSync(local) ? local : committed;
+}
 
 export async function handleLeaderboardRequest(
   file: string,
