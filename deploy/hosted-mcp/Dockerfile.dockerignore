@@ -1,0 +1,12 @@
+# BuildKit reads this file for deploy/hosted-mcp/Dockerfile: keep local settings, data and builds out.
+.git
+.env
+.env.*
+!.env.example
+data
+**/node_modules
+**/dist
+**/.next
+*.pem
+*.key
+*keypair*.json
