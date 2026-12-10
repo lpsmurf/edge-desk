@@ -727,6 +727,12 @@ export interface Handlers {
   explainIdea(input: { id: string }): Promise<ExplainIdeaResult>;
   prepareTicket(input: PrepareTicketInput): Promise<PrepareTicketResult>;
   ledgerSummary(): Promise<LedgerSummaryResult>;
+  /** Drops expired evaluations and tickets (the hosted server calls it on a timer). */
+  sweep?(nowMs?: number): void;
+  /** Drops every stored entry and returns its bytes to the shared budget (an evicted user). */
+  dispose?(): void;
+  /** Estimated bytes this instance keeps in its stores. */
+  retainedBytes?(): number;
 }
 
 const ORDER_BUILDER_PENDING = "order builder lands in spec 003";
@@ -1213,6 +1219,59 @@ export interface HandlerOptions {
   liveIdeasOnly?: boolean;
   /** True: ledger_summary reads only the calibration ledger; the paper ledger is reported as not available. */
   calibrationOnly?: boolean;
+  /** Largest estimated size of one stored evaluation or ticket (hosted); bigger ones are refused, not stored. */
+  maxEntryBytes?: number;
+  /** Retained-bytes budget shared by every handlers instance (hosted): stores refuse rather than exceed it. */
+  budget?: RetainedBudget;
+}
+
+/** A retained-memory budget shared across handlers instances (one per user on the hosted server). */
+export interface RetainedBudget {
+  readonly maxBytes: number;
+  usedBytes: number;
+}
+
+/**
+ * Estimated bytes an entry keeps alive: its JSON length times this factor (V8 strings are up to 2 bytes
+ * per character, plus object and map overhead). Deliberately pessimistic; it only feeds limits.
+ */
+export const RETAINED_BYTES_PER_CHAR = 3;
+export const estimateRetainedBytes = (v: unknown): number =>
+  (JSON.stringify(v)?.length ?? 0) * RETAINED_BYTES_PER_CHAR;
+
+export const ENTRY_TOO_LARGE =
+  "evaluation too large to keep on this server: pass the World outputs unchanged";
+export const BUDGET_FULL = "server memory budget is full: try again in a few minutes";
+
+/** A Map that knows the estimated size of each entry and charges it to a shared budget. */
+class SizedMap<V> extends Map<string, V> {
+  private readonly sizes = new Map<string, number>();
+  constructor(private readonly budget?: RetainedBudget) {
+    super();
+  }
+  setSized(key: string, value: V, bytes: number): this {
+    this.delete(key);
+    super.set(key, value);
+    this.sizes.set(key, bytes);
+    if (this.budget) this.budget.usedBytes += bytes;
+    return this;
+  }
+  override delete(key: string): boolean {
+    const bytes = this.sizes.get(key);
+    if (bytes !== undefined) {
+      this.sizes.delete(key);
+      if (this.budget) this.budget.usedBytes -= bytes;
+    }
+    return super.delete(key);
+  }
+  override clear(): void {
+    for (const key of [...this.keys()]) this.delete(key);
+  }
+  get bytes(): number {
+    let n = 0;
+    for (const b of this.sizes.values()) n += b;
+    return n;
+  }
 }
 
 export const POLYMARKET_DISABLED = "Polymarket reference disabled on this server";
@@ -1239,6 +1298,15 @@ export function createHandlers(
   const maxEvaluations = options.maxEvaluations ?? EVALUATION_MAX_ENTRIES;
   const maxTickets = options.maxTickets ?? WORLD_TICKET_MAX_ENTRIES;
   const polymarketEnabled = options.polymarketEnabled ?? true;
+  const budget = options.budget;
+  const maxEntryBytes = options.maxEntryBytes ?? Number.POSITIVE_INFINITY;
+  /** Null when an entry of this size may be stored, else the refusal. */
+  const sizeRefusal = (bytes: number, sweepFirst: () => void): string | null => {
+    if (bytes > maxEntryBytes) return ENTRY_TOO_LARGE;
+    if (budget === undefined || budget.usedBytes + bytes <= budget.maxBytes) return null;
+    sweepFirst();
+    return budget.usedBytes + bytes <= budget.maxBytes ? null : BUDGET_FULL;
+  };
   /** "pending" = a record_world_fill call holds the ticket while it writes the ledger. */
   type TicketEntry = {
     ticket: WorldOrderTicket;
@@ -1250,7 +1318,7 @@ export function createHandlers(
     /** How the evaluation behind the ticket priced it; check_world_order refuses if the re-check differs. */
     pricingMethod: string;
   };
-  const tickets = new Map<string, TicketEntry>();
+  const tickets = new SizedMap<TicketEntry>(budget);
   /** evaluationId -> { ticketId, usedAtMs }: one ticket per evaluation. */
   const usedEvaluations = new Map<string, { ticketId: string; usedAtMs: number }>();
   /** Drops tickets past retention (never one mid-record) and stale "used evaluation" marks. */
@@ -1337,7 +1405,10 @@ export function createHandlers(
     return evaluateWithReference(snapshot, reference, params, feeConfig.fee, clock());
   };
 
-  const evaluations = new Map<string, StoredEvaluation>();
+  const evaluations = new SizedMap<StoredEvaluation>(budget);
+  const sweepEvaluations = (nowMs: number) => {
+    for (const [id, e] of evaluations) if (nowMs - e.createdAtMs > EVALUATION_TTL_MS) evaluations.delete(id);
+  };
   const getEvaluation = (id: string, nowMs: number = clock()): StoredEvaluation | undefined => {
     const e = evaluations.get(id);
     if (!e) return undefined;
@@ -1348,16 +1419,27 @@ export function createHandlers(
     return e;
   };
 
-  /** Stores an evaluation under its input hash (newest last, oldest evicted beyond the cap). */
-  const storeEvaluation = (inputHash: string, entry: Omit<StoredEvaluation, "inputHash">): string => {
+  /**
+   * Stores an evaluation under its input hash (newest last, oldest evicted beyond the cap). Refuses (and
+   * stores nothing) when the entry is over the per-entry size or the shared budget is full.
+   */
+  const storeEvaluation = (
+    inputHash: string,
+    entry: Omit<StoredEvaluation, "inputHash">,
+  ): { id: string } | { refused: string } => {
     const evaluationId = randomIds ? randomId("ev_") : `ev_${inputHash.slice(0, 16)}`;
+    const stored: StoredEvaluation = { inputHash, ...entry };
+    const bytes =
+      budget === undefined && maxEntryBytes === Number.POSITIVE_INFINITY ? 0 : estimateRetainedBytes(stored);
     evaluations.delete(evaluationId);
-    evaluations.set(evaluationId, { inputHash, ...entry });
+    const refusal = sizeRefusal(bytes, () => sweepEvaluations(entry.createdAtMs));
+    if (refusal !== null) return { refused: refusal };
+    evaluations.setSized(evaluationId, stored, bytes);
     for (const [id, e] of evaluations) {
       if (evaluations.size <= maxEvaluations && entry.createdAtMs - e.createdAtMs <= EVALUATION_TTL_MS) break;
       evaluations.delete(id);
     }
-    return evaluationId;
+    return { id: evaluationId };
   };
 
   /**
@@ -1430,13 +1512,15 @@ export function createHandlers(
     const inputHash = createHash("sha256")
       .update(canonicalJson({ snapshot, rules, game, reference: ref, params, protocolFee: feeConfig.fee }))
       .digest("hex");
-    const evaluationId = storeEvaluation(inputHash, {
+    const storedId = storeEvaluation(inputHash, {
       evaluation,
       snapshot,
       createdAtMs: evalNowMs,
       referenceReadAtMs: "quotes" in ref ? Math.min(...ref.quotes.map((q) => q.fetchedAtMs)) : evalNowMs,
       sports: true,
     });
+    if ("refused" in storedId) return { ok: false, reason: storedId.refused };
+    const evaluationId = storedId.id;
     return {
       ok: true,
       evaluationId,
@@ -1471,6 +1555,19 @@ export function createHandlers(
 
   return {
     getEvaluation,
+
+    sweep(nowMs = clock()) {
+      sweepEvaluations(nowMs);
+      pruneTickets(nowMs);
+    },
+
+    dispose() {
+      evaluations.clear();
+      tickets.clear();
+      usedEvaluations.clear();
+    },
+
+    retainedBytes: () => evaluations.bytes + tickets.bytes,
 
     async evaluateWorldMarket(
       { market, orderbook, read_at, stakeUsd, bankrollUsd, kellyFraction, ytdExtreme, event },
@@ -1508,7 +1605,7 @@ export function createHandlers(
         .update(canonicalJson({ snapshot, reference, params, protocolFee: feeConfig.fee }))
         .digest("hex");
       // Re-insert so the entry is the newest; evict the oldest beyond the cap.
-      const evaluationId = storeEvaluation(inputHash, {
+      const storedId = storeEvaluation(inputHash, {
         evaluation,
         snapshot,
         createdAtMs: evalNowMs,
@@ -1516,6 +1613,8 @@ export function createHandlers(
         ...(ytd.value === undefined ? {} : { ytdExtreme: ytd.value }),
         ...(reference.bridge === undefined ? {} : { bridge: reference.bridge }),
       });
+      if ("refused" in storedId) return { ok: false, reason: storedId.refused };
+      const evaluationId = storedId.id;
       return {
         ok: true,
         evaluationId,
@@ -1729,7 +1828,13 @@ export function createHandlers(
           ...(stored.ytdExtreme === undefined ? {} : { ytdExtreme: stored.ytdExtreme }),
           pricingMethod: pricingMethod(ev),
         };
-        tickets.set(ticket.id, entry);
+        const bytes =
+          budget === undefined && maxEntryBytes === Number.POSITIVE_INFINITY
+            ? 0
+            : estimateRetainedBytes(entry);
+        const refusal = sizeRefusal(bytes, () => pruneTickets(nowMs));
+        if (refusal !== null) return refuse(refusal);
+        tickets.setSized(ticket.id, entry, bytes);
       }
       usedEvaluations.set(evaluationId, { ticketId: ticket.id, usedAtMs: nowMs });
       return preparedResult(entry, notes);

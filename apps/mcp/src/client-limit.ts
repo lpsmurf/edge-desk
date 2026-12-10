@@ -101,7 +101,10 @@ export function createUserLimits(
   usage: Pick<UsageStore, "record" | "callsToday">,
   clock: () => number = Date.now,
 ): UserLimits {
-  const users = new Map<string, { all: Bucket; heavy: Bucket }>();
+  /** share: this user's slice of each global per-tool bucket (fair share across accounts). */
+  const users = new Map<string, { all: Bucket; heavy: Bucket; share: Map<string, Bucket> }>();
+  const sharePerMinute = Math.max(1, limits.globalToolPerMinute * limits.userGlobalShare);
+  const shareBurst = Math.max(1, Math.floor(limits.globalToolBurst * limits.userGlobalShare));
   const global = new Map<string, Bucket>();
   const inFlight = new Map<string, number>();
   let inFlightTotal = 0;
@@ -127,6 +130,7 @@ export function createUserLimits(
     u = {
       all: new Bucket(limits.userPerMinute, limits.userBurst, nowMs),
       heavy: new Bucket(limits.heavyPerMinute, heavyBurst, nowMs),
+      share: new Map(),
     };
     users.set(sub, u);
     return u;
@@ -171,12 +175,26 @@ export function createUserLimits(
               ),
             );
           }
+          let share = u.share.get(tool);
+          if (!share) {
+            share = new Bucket(sharePerMinute, shareBurst, nowMs);
+            u.share.set(tool, share);
+          }
+          if (!share.has(nowMs)) {
+            return refuse(
+              limitedMessage(
+                `${tool} allows ${Math.floor(sharePerMinute)} calls per minute per user (fair share)`,
+                share.nextAtMs(nowMs),
+              ),
+            );
+          }
           const g = globalBucket(tool, nowMs);
           if (!g.has(nowMs)) {
             return refuse(limitedMessage(`${tool} is busy server-wide`, g.nextAtMs(nowMs)));
           }
           u.all.take(nowMs);
           if (heavy) u.heavy.take(nowMs);
+          share.take(nowMs);
           g.take(nowMs);
           return null;
         },

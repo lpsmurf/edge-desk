@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_HOSTED_LIMITS, flag, loadHostedConfig, originHostname } from "./hosted-config.js";
 
-const BASE = { EDGE_MCP_PUBLIC_HOST: "mcp.example.test", EDGE_AUTHKIT_ISSUER: "https://auth.example.test" };
+const BASE = {
+  EDGE_MCP_PUBLIC_HOST: "mcp.example.test",
+  EDGE_AUTHKIT_ISSUER: "https://auth.example.test",
+  EDGE_MCP_TRUST_CF: "1",
+  EDGE_DESK_URL: "https://edgedesk.example.test",
+};
 
 describe("hosted config", () => {
   it("defaults: hosted profile, Polymarket and World live off, spec limits, repo data paths", () => {
@@ -11,7 +16,8 @@ describe("hosted config", () => {
     expect(c.profile).toBe("hosted");
     expect(c.polymarketEnabled).toBe(false);
     expect(c.worldLive).toBe(false);
-    expect(c.trustCloudflare).toBe(false);
+    expect(c.trustCloudflare).toBe(true);
+    expect(c.webUrl).toBe("https://edgedesk.example.test");
     expect(c.bindHost).toBe("127.0.0.1");
     expect(c.port).toBe(8787);
     expect(c.resourceUrl.href).toBe("https://mcp.example.test/mcp");
@@ -46,9 +52,35 @@ describe("hosted config", () => {
     expect(r.config.allowedOrigins).toEqual(["edgedesk.hfsp.cloud", "app.example.test"]);
   });
 
-  it("local profile turns Polymarket on by default", () => {
-    const r = loadHostedConfig({ ...BASE, EDGE_MCP_PROFILE: "local" }, "/repo");
-    expect(r.ok && r.config.polymarketEnabled).toBe(true);
+  it("the HTTP server is hosted only: any other EDGE_MCP_PROFILE refuses to start", () => {
+    for (const p of ["local", "Hosted", "dev"]) {
+      const r = loadHostedConfig({ ...BASE, EDGE_MCP_PROFILE: p }, "/repo");
+      expect(r.ok === false && r.errors.join(" ")).toMatch(/EDGE_MCP_PROFILE must be "hosted"/);
+    }
+    const ok = loadHostedConfig({ ...BASE, EDGE_MCP_PROFILE: "hosted" }, "/repo");
+    expect(ok.ok && ok.config.profile).toBe("hosted");
+  });
+
+  it("needs Cloudflare in front unless direct access is explicitly allowed", () => {
+    const direct = loadHostedConfig({ ...BASE, EDGE_MCP_TRUST_CF: "" }, "/repo");
+    expect(direct.ok === false && direct.errors.join(" ")).toMatch(/EDGE_MCP_TRUST_CF must be 1/);
+    const allowed = loadHostedConfig(
+      { ...BASE, EDGE_MCP_TRUST_CF: "0", EDGE_MCP_ALLOW_DIRECT: "1" },
+      "/repo",
+    );
+    expect(allowed.ok && allowed.config.trustCloudflare).toBe(false);
+  });
+
+  it("requires EDGE_DESK_URL over https", () => {
+    for (const v of [undefined, "", "http://edgedesk.example.test", "not a url"]) {
+      const r = loadHostedConfig({ ...BASE, EDGE_DESK_URL: v }, "/repo");
+      expect(r.ok === false && r.errors.join(" ")).toMatch(/EDGE_DESK_URL/);
+    }
+  });
+
+  it("rejects unknown tool names in the kill switch", () => {
+    const r = loadHostedConfig({ ...BASE, EDGE_MCP_DISABLED_TOOLS: "prepare_ticket,prepare_tiket" }, "/repo");
+    expect(r.ok === false && r.errors.join(" ")).toMatch(/unknown tool "prepare_tiket"/);
   });
 
   it("invalid numbers fall back to defaults", () => {

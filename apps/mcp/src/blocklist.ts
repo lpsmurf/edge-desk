@@ -37,6 +37,26 @@ export function readBlocklist(path: string): Set<string> {
   return parseBlocklist(text);
 }
 
+export interface BlocklistSnapshot {
+  subs: Set<string>;
+  /** mtime of the file read, or null when it does not exist. */
+  mtimeMs: number | null;
+}
+
+/**
+ * Reads the list and the mtime it was read at (startup). Throws on a malformed file: the server refuses to
+ * start rather than run with nobody blocked.
+ */
+export function loadBlocklist(path: string): BlocklistSnapshot {
+  let mtimeMs: number | null;
+  try {
+    mtimeMs = statSync(path).mtimeMs;
+  } catch {
+    mtimeMs = null;
+  }
+  return { subs: mtimeMs === null ? new Set() : readBlocklist(path), mtimeMs };
+}
+
 export async function writeBlocklist(path: string, subs: Iterable<string>): Promise<void> {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   await writeFileAtomic(path, `${JSON.stringify([...new Set(subs)].sort(), null, 2)}\n`);
@@ -44,13 +64,19 @@ export async function writeBlocklist(path: string, subs: Iterable<string>): Prom
 
 export function createBlocklist(
   path: string,
-  opts: { clock?: () => number; onError?: (message: string) => void; checkEveryMs?: number } = {},
+  opts: {
+    clock?: () => number;
+    onError?: (message: string) => void;
+    checkEveryMs?: number;
+    /** The list read at startup: a later bad edit keeps it instead of an empty list. */
+    initial?: BlocklistSnapshot;
+  } = {},
 ): Blocklist {
   const clock = opts.clock ?? Date.now;
   const every = opts.checkEveryMs ?? BLOCKLIST_CHECK_MS;
-  let subs = new Set<string>();
-  let mtimeMs: number | null = null;
-  let checkedAtMs = Number.NEGATIVE_INFINITY;
+  let subs = new Set<string>(opts.initial?.subs ?? []);
+  let mtimeMs: number | null = opts.initial === undefined ? null : opts.initial.mtimeMs;
+  let checkedAtMs = opts.initial === undefined ? Number.NEGATIVE_INFINITY : clock();
 
   const refresh = () => {
     let m: number | null;

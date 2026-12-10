@@ -1,6 +1,7 @@
 // Settings for the hosted (shared, public) MCP server (spec 029). Pure: env in, frozen config out.
 // Invalid numbers fall back to their defaults; missing required values are reported, never guessed.
 import { resolve } from "node:path";
+import { TOOL_POLICY } from "./tool-policy.js";
 
 export type Profile = "local" | "hosted";
 
@@ -29,6 +30,12 @@ export interface HostedLimits {
   maxTicketsPerUser: number;
   /** Users whose stores are kept in memory at once (least recently active evicted first). */
   maxUsers: number;
+  /** Largest estimated size of one stored evaluation or ticket, bytes. */
+  maxEntryBytes: number;
+  /** Estimated bytes all users' stores may keep together; stores refuse beyond it. */
+  retainedBytesMax: number;
+  /** Fraction of each global per-tool bucket one user may use (so a few accounts cannot starve a tool). */
+  userGlobalShare: number;
 }
 
 export interface HostedConfig {
@@ -39,6 +46,8 @@ export interface HostedConfig {
   allowedOrigins: readonly string[];
   /** Take the client IP from CF-Connecting-IP (only behind Cloudflare). */
   trustCloudflare: boolean;
+  /** Public web app URL (https) that open_order_in_wallet links point to (EDGE_DESK_URL). */
+  webUrl: string;
   /** Always 127.0.0.1: public traffic arrives through Cloudflare (FR-004). */
   bindHost: "127.0.0.1";
   port: number;
@@ -69,7 +78,10 @@ export const DEFAULT_HOSTED_LIMITS: HostedLimits = Object.freeze({
   toolDeadlineMs: 20_000,
   maxEvaluationsPerUser: 50,
   maxTicketsPerUser: 20,
-  maxUsers: 2000,
+  maxUsers: 1000,
+  maxEntryBytes: 64 * 1024,
+  retainedBytesMax: 256 * 1024 * 1024,
+  userGlobalShare: 0.1,
 });
 
 export const DEFAULT_PORT = 8787;
@@ -128,8 +140,15 @@ export type HostedConfigResult = { ok: true; config: HostedConfig } | { ok: fals
  */
 export function loadHostedConfig(env: Env, repoRoot: string): HostedConfigResult {
   const errors: string[] = [];
-  const profile: Profile = env.EDGE_MCP_PROFILE?.trim() === "local" ? "local" : "hosted";
-  const hosted = profile === "hosted";
+  // The HTTP entry is the hosted server only: a local profile would expose every tool (record_world_fill
+  // included) to the public, so any other value refuses to start.
+  const profileRaw = env.EDGE_MCP_PROFILE?.trim() ?? "";
+  if (profileRaw !== "" && profileRaw !== "hosted") {
+    errors.push(
+      `EDGE_MCP_PROFILE must be "hosted" (or unset) for the HTTP server, not "${profileRaw.slice(0, 20)}"`,
+    );
+  }
+  const profile: Profile = "hosted";
 
   const publicHost = (env.EDGE_MCP_PUBLIC_HOST ?? "").trim().toLowerCase();
   if (publicHost === "" || publicHost.includes("/") || publicHost.includes(":")) {
@@ -170,27 +189,47 @@ export function loadHostedConfig(env: Env, repoRoot: string): HostedConfigResult
     maxEvaluationsPerUser: positive(env.EDGE_MCP_CLIENT_MAX_EVALUATIONS, d.maxEvaluationsPerUser),
     maxTicketsPerUser: positive(env.EDGE_MCP_CLIENT_MAX_TICKETS, d.maxTicketsPerUser),
     maxUsers: positive(env.EDGE_MCP_MAX_USERS, d.maxUsers),
+    maxEntryBytes: positive(env.EDGE_MCP_MAX_ENTRY_BYTES, d.maxEntryBytes),
+    retainedBytesMax: positive(env.EDGE_MCP_RETAINED_BYTES_MAX, d.retainedBytesMax),
+    userGlobalShare: Math.min(1, positive(env.EDGE_MCP_USER_GLOBAL_SHARE, d.userGlobalShare, false)),
   });
+
+  const trustCloudflare = flag(env.EDGE_MCP_TRUST_CF, false);
+  if (!trustCloudflare && !flag(env.EDGE_MCP_ALLOW_DIRECT, false)) {
+    errors.push(
+      "EDGE_MCP_TRUST_CF must be 1 (traffic through Cloudflare); set EDGE_MCP_ALLOW_DIRECT=1 only for a deliberate direct setup",
+    );
+  }
+  const webUrlRaw = (env.EDGE_DESK_URL ?? "").trim();
+  const webUrl = httpsUrl(webUrlRaw);
+  if (webUrl === null)
+    errors.push("EDGE_DESK_URL must be the public web app URL (https), e.g. https://edgedesk.hfsp.cloud");
+
+  const disabledTools = new Set(list(env.EDGE_MCP_DISABLED_TOOLS));
+  for (const name of disabledTools) {
+    if (!(name in TOOL_POLICY)) errors.push(`EDGE_MCP_DISABLED_TOOLS: unknown tool "${name.slice(0, 64)}"`);
+  }
 
   const port = positive(env.EDGE_MCP_PORT, DEFAULT_PORT);
   if (port > 65535) errors.push("EDGE_MCP_PORT must be at most 65535");
 
-  if (errors.length > 0 || resourceUrl === null) return { ok: false, errors };
+  if (errors.length > 0 || resourceUrl === null || webUrl === null) return { ok: false, errors };
   return {
     ok: true,
     config: Object.freeze({
       profile,
       publicHost,
       allowedOrigins: Object.freeze(allowedOrigins),
-      trustCloudflare: flag(env.EDGE_MCP_TRUST_CF, false),
+      trustCloudflare,
+      webUrl: webUrlRaw,
       bindHost: "127.0.0.1",
       port,
       resourceUrl,
       authkitIssuer,
       // Off on the hosted server until the data terms allow it (spec 029 Decision 2); on locally.
-      polymarketEnabled: flag(env.EDGE_POLYMARKET_ENABLED, !hosted),
+      polymarketEnabled: flag(env.EDGE_POLYMARKET_ENABLED, false),
       worldLive: flag(env.EDGE_HOSTED_WORLD_LIVE, false),
-      disabledTools: new Set(list(env.EDGE_MCP_DISABLED_TOOLS)),
+      disabledTools,
       usageDir: env.EDGE_MCP_USAGE_DIR?.trim() || resolve(repoRoot, "data/hosted-usage"),
       usageRetentionDays: positive(env.EDGE_MCP_USAGE_RETENTION_DAYS, DEFAULT_USAGE_RETENTION_DAYS),
       blocklistFile: env.EDGE_MCP_BLOCKLIST_FILE?.trim() || resolve(repoRoot, "data/hosted-blocklist.json"),

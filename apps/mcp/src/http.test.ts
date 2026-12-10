@@ -77,6 +77,8 @@ async function start(env: Record<string, string> = {}): Promise<Running> {
   const loaded = loadHostedConfig(
     {
       EDGE_MCP_PUBLIC_HOST: "127.0.0.1",
+      EDGE_MCP_ALLOW_DIRECT: "1",
+      EDGE_DESK_URL: "https://edgedesk.example.test",
       EDGE_MCP_RESOURCE_URL: `http://127.0.0.1:${port}/mcp`,
       EDGE_AUTHKIT_ISSUER: ISSUER,
       EDGE_MCP_USAGE_DIR: join(dir, "usage"),
@@ -100,7 +102,7 @@ async function start(env: Record<string, string> = {}): Promise<Running> {
     usage,
     blocklist: createBlocklist(config.blocklistFile, { checkEveryMs: 0 }),
     logger: createRequestLogger((l) => logs.push(l)),
-    makeHandlers: () =>
+    makeHandlers: (budget) =>
       createHandlers(
         async () => {
           throw new Error("no scan");
@@ -118,6 +120,8 @@ async function start(env: Record<string, string> = {}): Promise<Running> {
           maxTickets: 20,
           polymarketEnabled: false,
           calibrationOnly: true,
+          maxEntryBytes: config.limits.maxEntryBytes,
+          budget,
         },
       ),
   });
@@ -148,8 +152,13 @@ async function connect(r: Running, bearer: string, era: "modern" | "legacy" = "m
   const transport = new StreamableHTTPClientTransport(r.url, {
     requestInit: { headers: { authorization: `Bearer ${bearer}` } },
   });
-  const client = new Client({ name: "test", version: "0" });
+  // The client defaults to the 2025 handshake; pin 2026-07-28 for the modern era (no fallback).
+  const client = new Client(
+    { name: "test", version: "0" },
+    era === "modern" ? { versionNegotiation: { mode: { pin: "2026-07-28" } } } : {},
+  );
   await client.connect(transport, era === "legacy" ? { prior: { kind: "legacy" } } : {});
+  expect(client.getNegotiatedProtocolVersion()).toBe(era === "modern" ? "2026-07-28" : "2025-11-25");
   return client;
 }
 
@@ -402,6 +411,19 @@ describe("hosted HTTP server: tools", () => {
     await raw(r, {
       body: `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","arguments":{"k":"${NOTE}"}}}`,
     });
+    // A malformed body with a wallet-like string, from a signed-in user: the SDK's JSON SyntaxError
+    // quotes the body, so only a fixed category may reach the log.
+    const LEAK = "7vYzQ2c1n1pHj5xKa3wSzt3cG8BqfRZ6mXJb2HsW9uLd";
+    const bad = await raw(r, {
+      body: `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"wallet":"${LEAK}"`,
+      headers: { authorization: `Bearer ${bearer}` },
+    });
+    expect(bad.status).toBeGreaterThanOrEqual(400);
+    expect(r.logs.join("\n")).not.toContain(LEAK);
+    for (const l of r.logs) {
+      const e = (JSON.parse(l) as { error?: string }).error;
+      if (e !== undefined) expect(e).toMatch(/^[a-z-]+$/);
+    }
     const all = r.logs.join("\n");
     expect(r.logs.length).toBeGreaterThan(4);
     for (const secret of [WALLET, NOTE, bearer, "user_alice", "127.0.0.1", "WXBTC60M", "Bearer"]) {
@@ -429,5 +451,40 @@ describe("hosted HTTP server: tools", () => {
     const file = readFileSync(join(r.dir, "usage", `${new Date().toISOString().slice(0, 10)}.json`), "utf8");
     expect(JSON.parse(file).users.user_dave.ledger_summary).toEqual({ calls: 1, errors: 0, limited: 0 });
     expect(file).not.toContain("ev_unknown");
+  });
+
+  it("the HTTP entry never registers record_world_fill, even with World live on", async () => {
+    const r = await start({ EDGE_HOSTED_WORLD_LIVE: "1" });
+    expect(r.app.policy.profile).toBe("hosted");
+    expect(r.app.policy.tools.has("record_world_fill")).toBe(false);
+    const c = await connect(r, await token());
+    const names = (await c.listTools()).tools.map((t) => t.name);
+    expect(names).toContain("list_ideas");
+    expect(names).not.toContain("record_world_fill");
+    await c.close();
+  });
+
+  it("listing tools never creates a per-user store; only a tool call does", async () => {
+    const r = await start();
+    for (const sub of ["user_f1", "user_f2", "user_f3"]) {
+      const c = await connect(r, await token(sub));
+      await c.listTools();
+      await c.close();
+    }
+    expect(r.app.stats().users).toBe(0);
+    const c = await connect(r, await token("user_real"));
+    await c.callTool({ name: "evaluate_world_market", arguments: worldInput() });
+    await c.close();
+    expect(r.app.stats().users).toBe(1);
+    expect(r.app.stats().retainedBytes).toBeGreaterThan(0);
+  });
+
+  it("refuses subscriptions/listen (no change feeds on the hosted server)", async () => {
+    const r = await start();
+    const c = await connect(r, await token());
+    await expect(c.listen({ toolsListChanged: true })).rejects.toThrow("Subscription limit reached");
+    // The refusal holds no slot: normal calls still work.
+    expect((await c.listTools()).tools.length).toBeGreaterThan(0);
+    await c.close();
   });
 });

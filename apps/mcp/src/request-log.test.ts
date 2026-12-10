@@ -56,9 +56,10 @@ describe("request log", () => {
     expect(JSON.parse(lines[0] ?? "{}")).toMatchObject({ method: "OTHER", path: "other" });
   });
 
-  it("errors log a truncated message only", () => {
+  it("errors log a fixed category only", () => {
     const lines: string[] = [];
-    createRequestLogger((l) => lines.push(l)).error("x".repeat(1000));
-    expect((JSON.parse(lines[0] ?? "{}") as { error: string }).error).toHaveLength(300);
+    createRequestLogger((l) => lines.push(l)).error("mcp-handler-error");
+    expect(Object.keys(JSON.parse(lines[0] ?? "{}"))).toEqual(["time", "error"]);
+    expect(JSON.parse(lines[0] ?? "{}").error).toBe("mcp-handler-error");
   });
 });

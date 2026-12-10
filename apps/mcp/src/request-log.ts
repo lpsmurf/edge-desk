@@ -1,6 +1,7 @@
 // The only logger the hosted HTTP entry uses (spec 029 FR-009). Fixed fields only: time, method, path,
 // status, duration, tool name and a client tag = HMAC(daily secret, IP), truncated. Never a body,
-// argument, result, header, token, wallet address or ticket. Errors log their message only.
+// argument, result, header, token, wallet address or ticket. Errors log a fixed category, never a raw
+// message: SDK and transport errors can quote the request body (a JSON SyntaxError does).
 import { createHmac, randomBytes } from "node:crypto";
 
 export interface RequestLogEntry {
@@ -15,9 +16,18 @@ export interface RequestLogEntry {
   ip?: string;
 }
 
+/** The only error lines the hosted server writes. */
+export type ErrorCategory =
+  | "mcp-handler-error"
+  | "node-adapter-error"
+  | "request-error"
+  | "metadata-refresh-failed"
+  | "blocklist-reload-failed"
+  | "usage-flush-failed";
+
 export interface RequestLogger {
   request(entry: RequestLogEntry): void;
-  error(message: string): void;
+  error(category: ErrorCategory): void;
 }
 
 /** Tool names are only logged when they look like ours (no free text from a request ever reaches the log). */
@@ -58,8 +68,8 @@ export function createRequestLogger(
       if (e.ip !== undefined && e.ip !== "") line.client = tag(e.ip, nowMs);
       write(JSON.stringify(line));
     },
-    error(message) {
-      write(JSON.stringify({ time: new Date(clock()).toISOString(), error: message.slice(0, 300) }));
+    error(category) {
+      write(JSON.stringify({ time: new Date(clock()).toISOString(), error: category }));
     },
   };
 }

@@ -31,7 +31,7 @@ import {
   startMetadataSource,
   userIdOf,
 } from "./auth.js";
-import { type Blocklist, createBlocklist, readBlocklist } from "./blocklist.js";
+import { type Blocklist, createBlocklist, loadBlocklist } from "./blocklist.js";
 import { createIpLimiter, createUserLimits } from "./client-limit.js";
 import { loadLocalEnvAtStartup, REPO_ROOT } from "./env-file.js";
 import {
@@ -42,6 +42,7 @@ import {
   defaultSource,
   defaultSportsReferenceSource,
   type Handlers,
+  type RetainedBudget,
   type ScanSource,
   ticketLimitsFromEnv,
 } from "./handlers.js";
@@ -49,13 +50,16 @@ import { type HostedConfig, loadHostedConfig } from "./hosted-config.js";
 import { cachedReferenceSource } from "./reference-cache.js";
 import { createRequestLogger, type RequestLogger } from "./request-log.js";
 import { createServer } from "./server.js";
-import { hostedPolicy, type ToolPolicy, toolsFor } from "./tool-policy.js";
+import { hostedPolicy, type ToolPolicy } from "./tool-policy.js";
 import { createUsageStore, type UsageStore } from "./usage-store.js";
 
 export const USAGE_FLUSH_MS = 60_000;
 export const REQUEST_TIMEOUT_MS = 30_000;
 export const HEADERS_TIMEOUT_MS = 10_000;
-export const MAX_SUBSCRIPTIONS = 16;
+/** The hosted server has no change feeds: every subscriptions/listen is refused before it holds a slot. */
+export const MAX_SUBSCRIPTIONS = 0;
+/** How often expired evaluations and tickets are dropped across all users. */
+export const SWEEP_MS = 60_000;
 export const BLOCKED_MESSAGE =
   "This account is blocked from the Edge Desk hosted server. Contact info@hfsp.xyz if you think this is a mistake.";
 export const WORLD_LIVE_OFF =
@@ -69,8 +73,11 @@ export interface HostedAppDeps {
   usage: UsageStore;
   blocklist: Blocklist;
   logger: RequestLogger;
-  /** Builds one user's handlers (stores per user: no user can read, use or evict another's IDs). */
-  makeHandlers: () => Handlers;
+  /**
+   * Builds one user's handlers (stores per user: no user can read, use or evict another's IDs). Every
+   * instance charges its stores to the one shared budget passed in.
+   */
+  makeHandlers: (budget: RetainedBudget) => Handlers;
   clock?: () => number;
 }
 
@@ -78,10 +85,17 @@ export interface HostedApp {
   handle(req: IncomingMessage, res: ServerResponse): Promise<void>;
   /** The tool policy the server registers. */
   policy: ToolPolicy;
+  /** Users with stores in memory, and the estimated bytes all of them keep. */
+  stats(): { users: number; retainedBytes: number };
+  /** Drops expired entries everywhere (also runs on a timer). */
+  sweep(): void;
   close(): Promise<void>;
 }
 
-/** One handlers instance per user, least recently active evicted beyond maxUsers. */
+/**
+ * One handlers instance per user, least recently active evicted beyond maxUsers. An evicted or idle-empty
+ * user's entries are disposed, returning their bytes to the shared budget.
+ */
 export function createHandlerPool(maxUsers: number, make: () => Handlers) {
   const pool = new Map<string, Handlers>();
   return {
@@ -90,16 +104,46 @@ export function createHandlerPool(maxUsers: number, make: () => Handlers) {
       if (h) pool.delete(sub);
       else h = make();
       pool.set(sub, h);
-      for (const k of pool.keys()) {
+      for (const [k, old] of pool) {
         if (pool.size <= maxUsers) break;
+        old.dispose?.();
         pool.delete(k);
       }
       return h;
+    },
+    /** Sweeps every user's stores and forgets users left with nothing stored. */
+    sweep(nowMs?: number) {
+      for (const [k, h] of pool) {
+        h.sweep?.(nowMs);
+        if ((h.retainedBytes?.() ?? 1) === 0) {
+          h.dispose?.();
+          pool.delete(k);
+        }
+      }
     },
     get size() {
       return pool.size;
     },
   };
+}
+
+/**
+ * Handlers for one user that resolve the user's pool entry only when a tool runs (tools/call). Listing
+ * tools or any other method never creates or refreshes a pool entry, so idle accounts cost nothing.
+ */
+export function lazyHandlers(resolve: () => Handlers): Handlers {
+  return new Proxy({} as Handlers, {
+    get(_target, prop) {
+      // Not a thenable: awaiting the object must not call into a user's handlers.
+      if (prop === "then") return undefined;
+      return (...args: unknown[]) => {
+        const h = resolve() as unknown as Record<PropertyKey, unknown>;
+        const fn = h[prop];
+        if (typeof fn !== "function") throw new Error("unknown handler");
+        return (fn as (...a: unknown[]) => unknown).apply(h, args);
+      };
+    },
+  });
 }
 
 /** Per-request log context, carried to the server factory inside AuthInfo.extra (never serialized). */
@@ -135,14 +179,12 @@ export function createHostedApp(deps: HostedAppDeps): HostedApp {
   const { config, logger } = deps;
   const clock = deps.clock ?? Date.now;
   const limits = config.limits;
-  const policy =
-    config.profile === "hosted"
-      ? hostedPolicy({
-          worldLive: config.worldLive,
-          disabledTools: config.disabledTools,
-          deadlineMs: limits.toolDeadlineMs,
-        })
-      : { profile: "local" as const, tools: toolsFor("local"), descriptionSuffix: "" };
+  // Always the hosted policy: the HTTP entry never registers the local tool set (record_world_fill).
+  const policy = hostedPolicy({
+    worldLive: config.worldLive,
+    disabledTools: config.disabledTools,
+    deadlineMs: limits.toolDeadlineMs,
+  });
   const resourceUrl = config.resourceUrl;
   const resourceMetadataUrl = getOAuthProtectedResourceMetadataUrl(resourceUrl);
   const resourcePath = resourceUrl.pathname;
@@ -154,7 +196,10 @@ export function createHostedApp(deps: HostedAppDeps): HostedApp {
   });
   const ipLimiter = createIpLimiter(limits.ipPerMinute, clock);
   const userLimits = createUserLimits(limits, deps.usage, clock);
-  const handlers = createHandlerPool(limits.maxUsers, deps.makeHandlers);
+  const budget: RetainedBudget = { maxBytes: limits.retainedBytesMax, usedBytes: 0 };
+  const handlers = createHandlerPool(limits.maxUsers, () => deps.makeHandlers(budget));
+  const sweepTimer = setInterval(() => handlers.sweep(clock()), SWEEP_MS);
+  sweepTimer.unref();
 
   const mcp = createMcpHandler(
     (ctx) => {
@@ -163,7 +208,7 @@ export function createHostedApp(deps: HostedAppDeps): HostedApp {
       if (sub === null) throw new Error("unauthenticated request reached the MCP handler");
       const note = ctx.authInfo?.extra?.requestNote as RequestNote | undefined;
       return createServer(
-        handlers.get(sub),
+        lazyHandlers(() => handlers.get(sub)),
         userLimits.forUser(sub, (tool) => note?.tools.push(tool)),
         policy,
       );
@@ -172,12 +217,13 @@ export function createHostedApp(deps: HostedAppDeps): HostedApp {
       legacy: "stateless",
       maxRequestBodySize: limits.maxBodyBytes,
       maxSubscriptions: MAX_SUBSCRIPTIONS,
-      onerror: (err) => logger.error(err.message),
+      // Never the error message: SDK errors (a JSON SyntaxError, for one) can quote the request body.
+      onerror: () => logger.error("mcp-handler-error"),
     },
   );
   const nodeHandler = toNodeHandler(mcp, {
     maxRequestBodySize: limits.maxBodyBytes,
-    onerror: (err) => logger.error(err.message),
+    onerror: () => logger.error("node-adapter-error"),
   });
 
   const clientIp = (req: IncomingMessage): string => {
@@ -282,12 +328,17 @@ export function createHostedApp(deps: HostedAppDeps): HostedApp {
       res.on("close", log);
       try {
         await route(req, res, ip, note);
-      } catch (err) {
-        logger.error(err instanceof Error ? err.message : String(err));
+      } catch {
+        logger.error("request-error");
         text(res, 500, "internal error");
       }
     },
-    close: () => mcp.close(),
+    stats: () => ({ users: handlers.size, retainedBytes: budget.usedBytes }),
+    sweep: () => handlers.sweep(clock()),
+    close: () => {
+      clearInterval(sweepTimer);
+      return mcp.close();
+    },
   };
 }
 
@@ -319,7 +370,7 @@ export const hostedSource = (worldLive: boolean, source: ScanSource = defaultSou
 export function hostedHandlersFactory(config: HostedConfig, env: Record<string, string | undefined>) {
   const reference = cachedReferenceSource(defaultReferenceSource);
   const source = hostedSource(config.worldLive);
-  return () =>
+  return (budget: RetainedBudget) =>
     createHandlers(
       source,
       defaultLedgerPaths,
@@ -336,6 +387,8 @@ export function hostedHandlersFactory(config: HostedConfig, env: Record<string, 
         polymarketEnabled: config.polymarketEnabled,
         liveIdeasOnly: true,
         calibrationOnly: true,
+        maxEntryBytes: config.limits.maxEntryBytes,
+        budget,
       },
     );
 }
@@ -353,7 +406,8 @@ export function keysFromMetadata(metadata: Pick<MetadataSource, "current">): JWT
 async function main(): Promise<void> {
   // Settings from the repo-root .env and Keychain (Mac mini), or the host's own environment.
   loadLocalEnvAtStartup();
-  const env = { ...process.env, EDGE_MCP_PROFILE: process.env.EDGE_MCP_PROFILE ?? "hosted" };
+  // Hosted only: loadHostedConfig refuses any EDGE_MCP_PROFILE other than "hosted" (or unset).
+  const env = { ...process.env };
   const loaded = loadHostedConfig(env, REPO_ROOT);
   if (!loaded.ok) {
     process.stderr.write(`edge-desk hosted mcp: refusing to start:\n- ${loaded.errors.join("\n- ")}\n`);
@@ -362,8 +416,11 @@ async function main(): Promise<void> {
   const config = loaded.config;
   const logger = createRequestLogger();
   // Fail closed: a malformed block list stops the start instead of unblocking everyone.
-  readBlocklist(config.blocklistFile);
-  const metadata = await startMetadataSource(config.authkitIssuer, { onError: (m) => logger.error(m) });
+  // The startup list seeds the live one, so a later bad edit keeps it.
+  const blocked = loadBlocklist(config.blocklistFile);
+  const metadata = await startMetadataSource(config.authkitIssuer, {
+    onError: () => logger.error("metadata-refresh-failed"),
+  });
   const verifier = createAuthKitVerifier({
     issuer: config.authkitIssuer,
     resource: config.resourceUrl,
@@ -376,11 +433,14 @@ async function main(): Promise<void> {
     metadata,
     verifier,
     usage,
-    blocklist: createBlocklist(config.blocklistFile, { onError: (m) => logger.error(m) }),
+    blocklist: createBlocklist(config.blocklistFile, {
+      onError: () => logger.error("blocklist-reload-failed"),
+      initial: blocked,
+    }),
     logger,
     makeHandlers: hostedHandlersFactory(config, env),
   });
-  const flush = () => usage.flush().catch((err: unknown) => logger.error(`usage flush: ${String(err)}`));
+  const flush = () => usage.flush().catch(() => logger.error("usage-flush-failed"));
   const flushTimer = setInterval(flush, USAGE_FLUSH_MS);
   flushTimer.unref();
   const server = await listen(app, config.port, config.bindHost);

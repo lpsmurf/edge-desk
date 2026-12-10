@@ -7,13 +7,17 @@ import { fileURLToPath } from "node:url";
 import type { PhoenixReference } from "@edge-desk/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  BUDGET_FULL,
   createHandlers,
   defaultSportsReferenceSource,
+  ENTRY_TOO_LARGE,
+  EVALUATION_TTL_MS,
   FIXTURE_NOT_SERVED,
   type HandlerOptions,
   HOSTED_NO_PAPER_LEDGER,
   POLYMARKET_DISABLED,
   type ReferenceSource,
+  type RetainedBudget,
 } from "./handlers.js";
 import { hostedSource, WORLD_LIVE_OFF } from "./http.js";
 
@@ -223,5 +227,68 @@ describe("ledger_summary on the hosted server", () => {
     expect(r.skippedLines).toBe(without.skippedLines);
     const local = await make({}).ledgerSummary();
     expect(local.available && local.skippedLines).toBe(without.skippedLines + 2);
+  });
+});
+
+describe("retained memory (hosted)", () => {
+  const sized = (options: HandlerOptions, clock = { now: NOW_MS }) =>
+    createHandlers(
+      async () => ({ dataMode: "fixture" }) as never,
+      undefined,
+      undefined,
+      undefined,
+      ref,
+      () => clock.now,
+      { EDGE_WORLD_PROTOCOL_FEE_PER_CONTRACT: "0.01" },
+      undefined,
+      { idMode: "random", ...options },
+    );
+
+  it("a normal evaluation is well under the per-entry cap; an oversized one is refused and not stored", async () => {
+    const budget: RetainedBudget = { maxBytes: 1e9, usedBytes: 0 };
+    const h = sized({ maxEntryBytes: 64 * 1024, budget });
+    const ok = await h.evaluateWorldMarket(world());
+    if (!ok.ok) throw new Error(ok.reason);
+    const one = budget.usedBytes;
+    expect(one).toBeGreaterThan(0);
+    expect(one).toBeLessThan(32 * 1024);
+    // The World parser already caps strings (200 chars) and input (200k chars), so a real entry stays
+    // small; the per-entry cap is the backstop: an entry over it is refused and nothing is kept.
+    const tight = sized({ maxEntryBytes: Math.floor(one / 2), budget });
+    const r = await tight.evaluateWorldMarket(world());
+    expect(r.ok === false && r.reason).toBe(ENTRY_TOO_LARGE);
+    expect(budget.usedBytes).toBe(one);
+    expect(h.retainedBytes?.()).toBe(one);
+  });
+
+  it("the shared budget refuses beyond its cap, and dispose returns the bytes", async () => {
+    const budget: RetainedBudget = { maxBytes: 0, usedBytes: 0 };
+    const probe = sized({ budget: { maxBytes: 1e9, usedBytes: 0 } });
+    const p = await probe.evaluateWorldMarket(world());
+    if (!p.ok) throw new Error(p.reason);
+    const per = probe.retainedBytes?.() ?? 0;
+    (budget as { maxBytes: number }).maxBytes = per * 2;
+    const alice = sized({ budget });
+    const bob = sized({ budget });
+    expect((await alice.evaluateWorldMarket(world())).ok).toBe(true);
+    expect((await alice.evaluateWorldMarket(world())).ok).toBe(true);
+    const full = await bob.evaluateWorldMarket(world());
+    expect(full.ok === false && full.reason).toBe(BUDGET_FULL);
+    alice.dispose?.();
+    expect(budget.usedBytes).toBe(0);
+    expect((await bob.evaluateWorldMarket(world())).ok).toBe(true);
+  });
+
+  it("sweep drops expired evaluations without waiting for the user's next call, and frees budget", async () => {
+    const budget: RetainedBudget = { maxBytes: 1e9, usedBytes: 0 };
+    const clock = { now: NOW_MS };
+    const h = sized({ budget }, clock);
+    const a = await h.evaluateWorldMarket(world());
+    if (!a.ok) throw new Error(a.reason);
+    expect(budget.usedBytes).toBeGreaterThan(0);
+    clock.now += EVALUATION_TTL_MS + 1;
+    h.sweep?.(clock.now);
+    expect(budget.usedBytes).toBe(0);
+    expect(h.getEvaluation(a.evaluationId, NOW_MS)).toBeUndefined();
   });
 });

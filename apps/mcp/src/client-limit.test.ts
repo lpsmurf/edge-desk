@@ -8,7 +8,7 @@ const T0 = Date.parse("2026-12-10T12:00:00Z");
 function setup(over: Partial<HostedLimits> = {}) {
   const clock = { now: T0 };
   const usage = createUsageStore({ dir: "/nonexistent", retentionDays: 90, clock: () => clock.now });
-  const limits = { ...DEFAULT_HOSTED_LIMITS, ...over };
+  const limits = { ...DEFAULT_HOSTED_LIMITS, userGlobalShare: 1, ...over };
   return { clock, usage, limits: createUserLimits(limits, usage, () => clock.now) };
 }
 
@@ -59,6 +59,21 @@ describe("per-user limits", () => {
     expect(limits.forUser("b").take("evaluate_world_market")).toBeNull();
     expect(limits.forUser("c").take("evaluate_world_market")).toMatch(/busy server-wide/);
     expect(limits.forUser("c").take("suggest_world_quotes")).toBeNull();
+  });
+
+  it("fair share: four accounts cannot starve a tool's global bucket", () => {
+    // Defaults: 120/min burst 30 server-wide, each user at most 10% (12/min, burst 3).
+    const { limits } = setup({ userGlobalShare: DEFAULT_HOSTED_LIMITS.userGlobalShare });
+    let allowed = 0;
+    for (const sub of ["farm1", "farm2", "farm3", "farm4"]) {
+      const u = limits.forUser(sub);
+      for (let i = 0; i < 10; i++) if (u.take("evaluate_world_market") === null) allowed += 1;
+    }
+    expect(allowed).toBe(12);
+    const refused = limits.forUser("farm1").take("evaluate_world_market");
+    expect(refused).toMatch(/12 calls per minute per user \(fair share\)/);
+    // An honest user still gets through: the farm used 12 of the 30-call global burst.
+    expect(limits.forUser("honest").take("evaluate_world_market")).toBeNull();
   });
 
   it("in-flight caps: per user, then global; release frees the slot", () => {

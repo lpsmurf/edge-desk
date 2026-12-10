@@ -2,7 +2,13 @@ import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createBlocklist, parseBlocklist, readBlocklist, writeBlocklist } from "./blocklist.js";
+import {
+  createBlocklist,
+  loadBlocklist,
+  parseBlocklist,
+  readBlocklist,
+  writeBlocklist,
+} from "./blocklist.js";
 
 let dir: string;
 beforeEach(() => {
@@ -38,6 +44,29 @@ describe("block list", () => {
     clock.now += 10_000;
     expect(b.isBlocked("user_1")).toBe(true);
     expect(errors[0]).toMatch(/not reloaded/);
+  });
+
+  it("seeded with the startup list, a later bad edit keeps the real list; deleting the file unblocks", async () => {
+    const path = join(dir, "blocked.json");
+    await writeBlocklist(path, ["user_bad"]);
+    const initial = loadBlocklist(path);
+    expect(initial.mtimeMs).not.toBeNull();
+    const errors: string[] = [];
+    const clock = { now: 0 };
+    // Edited badly right after startup, before the list was ever re-read.
+    writeFileSync(path, "[oops");
+    utimesSync(path, new Date(), new Date(Date.now() + 5_000));
+    const b = createBlocklist(path, { clock: () => clock.now, onError: (m) => errors.push(m), initial });
+    expect(b.isBlocked("user_bad")).toBe(true);
+    clock.now += 10_000;
+    expect(b.isBlocked("user_bad")).toBe(true);
+    expect(errors).toHaveLength(1);
+    rmSync(path);
+    clock.now += 10_000;
+    expect(b.isBlocked("user_bad")).toBe(false);
+    expect(() => loadBlocklist(join(dir, "none.json"))).not.toThrow();
+    writeFileSync(path, "{}");
+    expect(() => loadBlocklist(path)).toThrow(/JSON array/);
   });
 
   it("parses only arrays of non-empty strings", () => {
