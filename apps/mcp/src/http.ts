@@ -218,7 +218,12 @@ export function createHostedApp(deps: HostedAppDeps): HostedApp {
       maxRequestBodySize: limits.maxBodyBytes,
       maxSubscriptions: MAX_SUBSCRIPTIONS,
       // Never the error message: SDK errors (a JSON SyntaxError, for one) can quote the request body.
-      onerror: () => logger.error("mcp-handler-error"),
+      // The message is only matched against the SDK's fixed listen-refusal text, never logged. Clients
+      // such as Claude Code ask for change feeds after connecting; refusing them is expected here.
+      onerror: (err: Error) =>
+        logger.error(
+          err.message.startsWith("subscriptions/listen refused") ? "listen-refused" : "mcp-handler-error",
+        ),
     },
   );
   const nodeHandler = toNodeHandler(mcp, {

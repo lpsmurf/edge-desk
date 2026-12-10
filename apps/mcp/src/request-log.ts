@@ -19,6 +19,7 @@ export interface RequestLogEntry {
 /** The only error lines the hosted server writes. */
 export type ErrorCategory =
   | "mcp-handler-error"
+  | "listen-refused"
   | "node-adapter-error"
   | "request-error"
   | "metadata-refresh-failed"

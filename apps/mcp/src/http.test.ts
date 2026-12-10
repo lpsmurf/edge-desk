@@ -485,6 +485,9 @@ describe("hosted HTTP server: tools", () => {
     await expect(c.listen({ toolsListChanged: true })).rejects.toThrow("Subscription limit reached");
     // The refusal holds no slot: normal calls still work.
     expect((await c.listTools()).tools.length).toBeGreaterThan(0);
+    // Logged as an expected refusal, not as a handler error.
+    expect(r.logs.some((l) => l.includes('"listen-refused"'))).toBe(true);
+    expect(r.logs.some((l) => l.includes("mcp-handler-error"))).toBe(false);
     await c.close();
   });
 });
