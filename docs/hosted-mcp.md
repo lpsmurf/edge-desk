@@ -37,6 +37,12 @@ user ID). No password, email, prompt, tool input, result, wallet address or IP i
 6. Leave the access token life at its default (5 minutes). It bounds how long a revoked user keeps access (deleting a user's authorization in WorkOS does not invalidate tokens already
    issued). Use the block list below to cut someone off at once.
 
+7. **Before launch, check the token type.** Sign in once with a real client (MCP Inspector is enough), copy
+   one access token from its request, and decode only the header (the part before the first `.`):
+   `echo '<first part>' | base64 -d` (add `=` padding if needed). `typ` must be absent or `at+jwt`, which is
+   what Edge Desk accepts (WorkOS documents both). Anything else means every request would get `401`:
+   stop and adjust the check before going live. Do not paste the token anywhere else and discard it after.
+
 The issuer and resource URL are public values, not secrets. Edge Desk needs **no WorkOS API key**.
 
 ## 2. Settings
@@ -48,11 +54,13 @@ All settings are environment variables (keys listed in `.env.example`, defaults 
 | `EDGE_MCP_PUBLIC_HOST` | `mcp.edgedesk.hfsp.cloud` | The Host header every request must carry. |
 | `EDGE_MCP_RESOURCE_URL` | `https://mcp.edgedesk.hfsp.cloud/mcp` | Defaults to `https://<host>/mcp`. Must match the WorkOS Resource Indicator. |
 | `EDGE_AUTHKIT_ISSUER` | `https://<sub>.authkit.app` | From the WorkOS dashboard. |
-| `EDGE_MCP_TRUST_CF` | `1` | Only behind Cloudflare: client IP from `CF-Connecting-IP`. |
+| `EDGE_MCP_TRUST_CF` | `1` | Required behind Cloudflare: client IP from `CF-Connecting-IP`. With `0` the server refuses to start unless `EDGE_MCP_ALLOW_DIRECT=1` is also set (a deliberate direct setup, where every client shares the socket IP's bucket). |
+| `EDGE_DESK_URL` | `https://edgedesk.hfsp.cloud` | Required, https: the web app `open_order_in_wallet` links point to. |
 
 The server binds to `127.0.0.1` only (port `EDGE_MCP_PORT`, default 8787). It refuses to start when a
-required value is missing, when AuthKit's metadata cannot be fetched or names another issuer, or when the
-block list file is malformed.
+required value is missing, when `EDGE_MCP_PROFILE` is set to anything but `hosted` (the HTTP entry never
+serves the local tool set), when `EDGE_MCP_DISABLED_TOOLS` names an unknown tool, when AuthKit's metadata
+cannot be fetched or names another issuer, or when the block list file is malformed.
 
 Secrets: the hosted server needs none by default. `WORLD_API_KEY` is used only when World live is switched
 on (below); keep it in the host's secret store (systemd credentials or a root-only env file on a server,
@@ -100,9 +108,37 @@ evict another's.
 | Request body | 512 KiB (413) | `EDGE_MCP_MAX_BODY_BYTES` |
 | Tool call deadline | 20 s | `EDGE_MCP_TOOL_DEADLINE_MS` |
 | Node request / headers timeout | 30 s / 10 s | fixed |
+| One user's share of each per-tool global bucket | 10% (12/min, burst 3) | `EDGE_MCP_USER_GLOBAL_SHARE` |
 
-Tool-level refusals are `isError` results: `rate limited: <which limit>, resets at <time>`. Phoenix reads are
-shared through a 2 s cache; every number keeps its own source and read time.
+Tool-level refusals are `isError` results: `rate limited: <which limit>, resets at <time>`. The fair share
+means a handful of farmed accounts cannot drain `evaluate_world_market` for everyone: four accounts get 12
+calls together from the 30-call burst. Phoenix reads are shared through a 2 s cache; every number keeps its
+own source and read time. `subscriptions/listen` is refused (the server has no change feeds), so it holds
+no slot.
+
+## 5a. Memory budget
+
+| Setting | Default | Variable |
+|---|---|---|
+| Users with stores in memory | 1000 (least recently active dropped) | `EDGE_MCP_MAX_USERS` |
+| Stored evaluations / tickets per user | 50 / 20 | `EDGE_MCP_CLIENT_MAX_EVALUATIONS`, `EDGE_MCP_CLIENT_MAX_TICKETS` |
+| Largest stored entry (estimated) | 64 KiB | `EDGE_MCP_MAX_ENTRY_BYTES` |
+| All stores together (estimated) | 256 MiB | `EDGE_MCP_RETAINED_BYTES_MAX` |
+
+Sizes are estimated pessimistically as 3 bytes per character of the entry's JSON. A real evaluation is
+about 9.6 KB by that estimate: the World parser already caps each string at 200 characters and the whole
+input at 200k characters, and only the parsed snapshot (not the raw World output) is kept. Worst case:
+
+- Stores: capped by the shared budget at 256 MiB, whatever the number of users (without it,
+  1000 users x (50 + 20) entries x 64 KiB would be about 4.4 GiB). Over the budget, new evaluations and
+  tickets are refused with "server memory budget is full"; nothing is evicted from another user.
+- Requests in flight: 64 x 512 KiB bodies, a few times that once parsed: about 150 MB transient.
+- Per-user bookkeeping (buckets, an empty handlers instance): a few KB x 1000 users.
+- Node and the SDK themselves: about 100 MB.
+
+Total well under 600 MB, inside the systemd `MemoryMax=1G`. Expired evaluations (5 min) and tickets are
+swept every 60 s on a timer, and users left with nothing stored are dropped from memory. A user's store
+is created only when they call a tool; listing tools or connecting creates nothing.
 
 ## 6. Usage record, block list, admin CLI
 
@@ -111,7 +147,10 @@ shared through a 2 s cache; every number keeps its own source and read time.
   start so daily caps survive a restart. Files older than `EDGE_MCP_USAGE_RETENTION_DAYS` (90) are deleted at
   start.
 - Block list: `EDGE_MCP_BLOCKLIST_FILE` (default `data/hosted-blocklist.json`), a JSON array of WorkOS user
-  IDs, re-read within 10 s of a change. Blocked users get `403` before any tool runs.
+  IDs, re-read within 10 s of a change. Blocked users get `403` before any tool runs. The list read at
+  start seeds the running one, so a malformed edit keeps the last good list (and logs
+  `blocklist-reload-failed`). **Deleting the file unblocks everyone** at the next check: edit it (or use
+  `unblock`) instead of removing it.
 - Admin CLI (same env):
 
 ```bash
@@ -129,7 +168,9 @@ retention) and delete the user in WorkOS.
 
 One JSON line per request on stderr: time, method, path (known paths only), status, duration, tool names,
 and `client` = HMAC(random daily key, IP) truncated to 12 hex characters. Never a body, argument, result,
-header, token, wallet address or IP. Errors log their message only.
+header, token, wallet address or IP. Errors log a fixed category only (`mcp-handler-error`,
+`node-adapter-error`, `request-error`, `metadata-refresh-failed`, `blocklist-reload-failed`,
+`usage-flush-failed`), never the error message: SDK parse errors quote the request body.
 
 ## 8. Run, deploy, roll back
 

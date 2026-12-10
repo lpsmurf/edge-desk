@@ -12,8 +12,11 @@ RUN pnpm install --frozen-lockfile && pnpm build && pnpm prune --prod
 
 FROM node:22-slim
 WORKDIR /app
+# EDGE_DESK_URL (https) and EDGE_AUTHKIT_ISSUER are required and come from the env file.
 ENV NODE_ENV=production \
     EDGE_MCP_PROFILE=hosted \
+    EDGE_MCP_TRUST_CF=1 \
+    EDGE_MCP_ALLOW_DIRECT=0 \
     EDGE_MCP_USAGE_DIR=/var/lib/edge-desk/hosted-usage \
     EDGE_MCP_BLOCKLIST_FILE=/var/lib/edge-desk/hosted-blocklist.json
 COPY --from=build /app /app

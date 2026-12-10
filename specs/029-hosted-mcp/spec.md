@@ -78,7 +78,7 @@ The hosted profile is chosen by `EDGE_MCP_PROFILE=hosted` (the HTTP entry defaul
 | `check_world_order` | On | Re-check only. |
 | `world_book_exposure` | On | Read-only; input holds a wallet address, so FR-009 applies strictly. |
 | `prepare_ticket` | On | Builds an **unsigned** Phoenix transaction for a public key; the user signs in their wallet. Tighter per-client limit (it hits Solana RPC and Phoenix). |
-| `open_order_in_wallet` | On | Builds a link to the web app; base URL from `EDGE_WEB_URL`. |
+| `open_order_in_wallet` | On | Builds a link to the web app; base URL from `EDGE_DESK_URL` (required, https, on the hosted server). |
 | `ledger_summary` | On, read-only | Serves the calibration ledger aggregates shipped with the deploy; the paper section reports "not available on the hosted server". |
 | `list_ideas`, `explain_idea` | **Off by default** | Live mode uses Edge Desk's World API key for everyone (Decision 2). Switch: `EDGE_HOSTED_WORLD_LIVE=1`. Fixture mode is never exposed on the hosted server (it is not tradable and would only confuse). |
 | `record_world_fill` | **Off, not registered** | Writes the operator's paper ledger. On a shared server it would let anyone write into it. |
