@@ -7,7 +7,9 @@ Cloudflare (TLS, DDoS, optional WAF rate rule)
    ▼
 127.0.0.1:8787  node apps/mcp/dist/http.js          ← new entry, EDGE_MCP_PROFILE=hosted
    ├─ GET /healthz
-   └─ POST /mcp → guard (Host, Origin, client IP, concurrency, per-client + global limits)
+   └─ POST /mcp → guard (Host, Origin, IP pre-auth bucket)
+                 → requireBearerAuth (WorkOS AuthKit JWT via jose + JWKS) → 401 challenge / AuthInfo{sub}
+                 → block list (403) → per-user + daily + global limits, usage record
                  → toNodeHandler(createMcpHandler(factory, { legacy: 'stateless', maxRequestBodySize: 512 KiB }))
                  → createServer(handlers, limiter, policy)   ← same server.ts, tools filtered by policy
                  → createHandlers({ idMode: 'random', polymarketEnabled, worldLive, clientId })
@@ -19,11 +21,16 @@ Cloudflare (TLS, DDoS, optional WAF rate rule)
 | `apps/mcp/src/hosted-config.ts` | New. Parse and validate env into a frozen config (profile, host, origins, limits, switches). Pure; unit tested. |
 | `apps/mcp/src/tool-policy.ts` | New. `toolsFor(profile, config)` → set of registered tool names (table in spec). Pure; unit tested. |
 | `apps/mcp/src/client-limit.ts` | New. Per-client token buckets + global per-tool buckets + concurrency counter; reuses `rate-limit.ts` bucket maths; bounded map with idle eviction. |
+| `apps/mcp/src/auth.ts` | New. AuthKit metadata fetch/refresh, jose JWKS verifier → `AuthInfo` (FR-013a/b). |
+| `apps/mcp/src/usage-store.ts` | New. Per-user/day/tool counters, atomic JSON flush, reload, retention (FR-017). |
+| `apps/mcp/src/blocklist.ts` | New. Block list file with mtime reload (FR-018). |
+| `apps/mcp/src/admin.ts` | New. `edge-mcp-admin` CLI (FR-019). |
+| `apps/web/app/privacy/page.tsx` | New. Privacy notice (FR-020). |
 | `apps/mcp/src/http.ts` | New. `node:http` server on 127.0.0.1, guard, `/healthz`, mounts the handler; graceful shutdown on SIGTERM. |
 | `apps/mcp/src/request-log.ts` | New. The only logger the HTTP entry uses; fixed fields only (FR-009). |
 | `apps/mcp/src/server.ts` | `createServer(handlers, limiter, policy?)`: register only allowed tools; hosted description suffix. Client identity reaches handlers through the request context (`ctx.http?.req`), not a global. |
 | `apps/mcp/src/handlers.ts` | Options `idMode`, `polymarketEnabled`, `worldLive`; per-client store bounds keyed by client tag. Default behaviour unchanged for stdio. |
-| `apps/mcp/package.json` | Add `@modelcontextprotocol/node` 2.1.2 (pinned). `bin`: `edge-mcp-http`. |
+| `apps/mcp/package.json` | Add `@modelcontextprotocol/node` 2.1.2 and `jose` 6.2.18 (pinned). `bin`: `edge-mcp-http`, `edge-mcp-admin`. |
 | `apps/web/components/connect-tab.tsx` | "By URL" option (FR-015). |
 | `deploy/hosted-mcp/` | Dockerfile, `cloudflared.example.yml`, systemd unit example. No secrets. |
 | `docs/hosted-mcp.md`, `README.md`, `skill/SKILL.md` | Runbook, URL, hosted tool list. |
@@ -60,7 +67,7 @@ Phoenix's per-IP limits.
 isolation: a public endpoint anyone can call should not run on the machine that holds your Keychain and home
 network. The Mac mini is a fine free fallback for a short demo window.
 
-## Access model (Decision 1)
+## Access model (Decision 1 — decided: WorkOS AuthKit sign-in; options weighed below)
 - **Public, strict limits (recommended)**: works in ChatGPT today (it supports only OAuth or no auth), zero
   signup friction for judges and users, nothing to store or leak. Cost: you cannot ban a person, only an IP;
   everyone shares the server's upstream quotas, which FR-008's global caps protect.

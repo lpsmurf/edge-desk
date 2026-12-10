@@ -1,6 +1,6 @@
 # Feature Specification: Hosted MCP server (add Edge Desk by URL)
 
-**Feature Branch**: `029-hosted-mcp` | **Created**: 2026-12-08 | **Status**: Draft — waiting on three owner decisions (see "Decisions") | **Depends on**: 018
+**Feature Branch**: `029-hosted-mcp` | **Created**: 2026-12-08 | **Status**: Ready to build — access and terms decided 2026-12-10; host still open (only blocks deploy) | **Depends on**: 018
 
 **Input**: "Host Edge Desk's MCP server so anyone can add it to their AI agent by URL (e.g.
 https://mcp.edgedesk.hfsp.cloud) with no clone or build."
@@ -114,12 +114,60 @@ The hosted profile is chosen by `EDGE_MCP_PROFILE=hosted` (the HTTP entry defaul
 - **FR-011**: `EDGE_POLYMARKET_ENABLED` (default **off** in the hosted profile, on in local). When off, sports
   evaluations return "no reference price (Polymarket reference disabled on this server)" and make no
   Polymarket request. Polymarket prices stay read-live only, never stored or logged.
-- **FR-012**: `EDGE_HOSTED_WORLD_LIVE` (default off) gates any use of Edge Desk's `WORLD_API_KEY` on the hosted
+- **FR-012**: `EDGE_HOSTED_WORLD_LIVE` (default off; stays off until World Protocol Foundation gives written
+  permission: its Terms §5b license is "solely for your own use", non-sublicensable, and §6e bars
+  sublicensing or commercializing the Services without a separate written agreement) gates any use of Edge Desk's `WORLD_API_KEY` on the hosted
   server (FR-005 table).
 
-### Access model (pending Decision 1; requirement written for the recommendation)
-- **FR-013**: Public, no authentication, strict limits (FR-008). The code keeps a seam for an optional
-  `Authorization: Bearer` key that raises a client's limits later; no key store is built in this spec.
+### Access model: account sign-in (Decision 1, decided 2026-12-10)
+Every `/mcp` request must carry an OAuth access token from **WorkOS AuthKit**. Edge Desk is the OAuth
+*resource server* only: it never issues tokens, never sees a password, never runs a login page.
+Facts checked against https://workos.com/docs/authkit/mcp on 2026-12-10: AuthKit supports Client ID
+Metadata Documents (off by default, enable in Connect → Configuration) and DCR for older clients; access
+tokens carry `aud` = the requested Resource Indicator; default access token life is 5 minutes; deleting a
+user's authorization does not invalidate already-issued access tokens; ChatGPT and Codex use a stable CIMD
+client ID because AuthKit supports RFC 9207.
+
+- **FR-013**: Gate `/mcp` with `requireBearerAuth` from `@modelcontextprotocol/server` (web-standard form,
+  in front of `handler.fetch`), `requiredScopes: []`, `expectedResource` = `EDGE_MCP_RESOURCE_URL`
+  (e.g. `https://mcp.edgedesk.hfsp.cloud/mcp`), `resourceMetadataUrl` =
+  `getOAuthProtectedResourceMetadataUrl(resource)`. Missing/invalid/expired token → `401` with the
+  `WWW-Authenticate: Bearer … resource_metadata=…` challenge; nothing else is read from the request first.
+- **FR-013a**: `verifyAccessToken` verifies the AuthKit JWT locally with `jose` (pinned 6.2.18) against the
+  JWKS from AuthKit's metadata (`jwks_uri`, cached by `createRemoteJWKSet`): algorithm RS256 only, `iss` =
+  `EDGE_AUTHKIT_ISSUER`, `aud` contains the resource URL, `exp` required, `typ` `at+jwt` when present.
+  Returns `AuthInfo { token, clientId: payload.client_id ?? payload.azp ?? "", scopes, expiresAt: exp,
+  resource, extra: { userId: sub } }`. Any failure → `OAuthError(InvalidToken)`; never a `500`, never the
+  token in a log.
+- **FR-013b**: Serve RFC 9728 metadata with `oauthMetadataResponse(request, { oauthMetadata,
+  resourceServerUrl })` at `/.well-known/oauth-protected-resource/mcp` (and its AS-metadata mirror for
+  clients that probe the origin). `oauthMetadata` is fetched from `${EDGE_AUTHKIT_ISSUER}/.well-known/
+  oauth-authorization-server` at start-up and refreshed hourly; the server refuses to start if it cannot be
+  fetched or its `issuer` differs from `EDGE_AUTHKIT_ISSUER`.
+- **FR-013c**: The user identity is the token's `sub` (an AuthKit user ID). It is the only identifier
+  Edge Desk stores: no email, name or IP address. Emails stay in WorkOS.
+
+### Per-user limits, usage record and blocking
+- **FR-016**: Limits apply per `sub` (replacing per-client in FR-006/FR-008; the IP bucket stays as a
+  pre-auth layer for unauthenticated floods, 60 req/min per IP): 30 tool calls/min burst 10,
+  `prepare_ticket` and `world_book_exposure` 6/min, **daily cap 500 tool calls** (UTC day), 4 in flight.
+  Over a limit → `isError` "rate limited: <which limit>, resets at <time>". All from env.
+- **FR-017**: Usage record: per user, per UTC day, per tool: call count, error count, rate-limited count.
+  Held in memory, flushed every 60 s and on SIGTERM to `EDGE_MCP_USAGE_DIR` (default
+  `<repo>/data/hosted-usage/`, gitignored) as `<YYYY-MM-DD>.json`, written atomically (temp file + rename).
+  Loaded at start so daily caps survive a restart. Files older than `EDGE_MCP_USAGE_RETENTION_DAYS`
+  (default 90) are deleted at start-up. No arguments, results or IPs are recorded.
+- **FR-018**: Block list: `EDGE_MCP_BLOCKLIST_FILE` (default `<repo>/data/hosted-blocklist.json`, a JSON
+  array of `sub` values), re-read when its mtime changes (checked at most every 10 s). A blocked user gets
+  `403` with a plain message before any tool runs. Blocking takes effect immediately, unlike revoking in
+  WorkOS (FR-013 facts).
+- **FR-019**: Operator CLI `edge-mcp-admin` (in `apps/mcp`): `usage [--days N] [--top N]` (table of users by
+  calls, with limit hits), `block <sub>`, `unblock <sub>`, `blocked`. It reads/writes only the files above;
+  to see who a `sub` is, the runbook points to the WorkOS dashboard (Users).
+- **FR-020**: Privacy notice: `apps/web/app/privacy/page.tsx` (linked from the Connect tab's "By URL"
+  option) states: sign-in is handled by WorkOS; Edge Desk stores only your WorkOS user ID and daily
+  per-tool call counts for 90 days, to enforce fair-use limits; no prompts, tool inputs, results, wallet
+  addresses or IPs are stored; how to ask for deletion (info@hfsp.xyz).
 
 ### Hosting and secrets (pending Decision 3)
 - **FR-014**: Deployment files only, no deploy in this spec: `deploy/hosted-mcp/` with a Dockerfile (or systemd
@@ -148,13 +196,14 @@ The hosted profile is chosen by `EDGE_MCP_PROFILE=hosted` (the HTTP entry defaul
 - **SC-006**: Codex second review via the AX task board (the PR exposes ticket building to the public).
 
 ## Decisions (owner)
-1. **Access model**: public with strict limits (recommended) vs. per-user API keys.
-2. **Data terms**: confirm World's terms allow its data/API key to serve the public, and Polymarket's terms allow
-   serving its public prices through a public tool. Until confirmed, both stay off on the hosted server.
-3. **Host**: small dedicated server behind Cloudflare (recommended) vs. Mac mini behind a Cloudflare Tunnel vs.
+1. **Access model** — DECIDED 2026-12-10: account sign-in via WorkOS AuthKit, with per-user limits, usage
+   record and block list (FR-013–FR-020). Owner creates the WorkOS account and environment.
+2. **Data terms** — DECIDED 2026-12-10: build with World live and Polymarket off; owner asks World for written
+   permission (Terms §5b, §6e). Switching on is one env var each.
+3. **Host** — OPEN (blocks deploy only): small dedicated server behind Cloudflare (recommended) vs. Mac mini behind a Cloudflare Tunnel vs.
    the current VPS.
 
 ## Not done (stated)
-- No OAuth, no accounts, no per-user ledgers. A hosted `record_world_fill` would need per-user identity first.
+- No login pages or token issuing in Edge Desk (WorkOS does it); no per-user ledgers yet (`record_world_fill` stays off).
 - No deploy, DNS or server changes in this spec's PR.
 - No multi-instance scaling: one process, in-memory stores and limits (enough for a hackathon-stage product).
