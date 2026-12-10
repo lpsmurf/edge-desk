@@ -16,7 +16,7 @@
     "@biomejs/biome": "2.6.10",
     "typescript": "~5.9.3",
     "vitest": "^5.1.2",
-    "@types/node": "^22"
+    "@types/node": "^26"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
