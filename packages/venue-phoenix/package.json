@@ -29,7 +29,7 @@
   },
   "dependencies": {
     "@edge-desk/core": "workspace:*",
-    "@ellipsis-labs/rise": "0.11.1",
+    "@ellipsis-labs/rise": "0.13.1",
     "@solana/kit": "8.6.0"
   },
   "devDependencies": {

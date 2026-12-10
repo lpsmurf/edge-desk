@@ -20,7 +20,7 @@
   "dependencies": {
     "@edge-desk/core": "workspace:*",
     "@edge-desk/venue-phoenix": "workspace:*",
-    "@ellipsis-labs/rise": "0.11.1"
+    "@ellipsis-labs/rise": "0.13.1"
   },
   "devDependencies": {
     "tsx": "^4.23.15"

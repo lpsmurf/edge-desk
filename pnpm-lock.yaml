@@ -140,8 +140,8 @@ importers:
         specifier: workspace:*
         version: link:../core
       '@ellipsis-labs/rise':
-        specifier: 0.11.1
-        version: 0.11.1(@types/react@19.3.3)(react@19.3.1)(typescript@5.9.3)(use-sync-external-store@1.7.0(react@19.3.1))
+        specifier: 0.13.1
+        version: 0.13.1(@types/react@19.3.3)(react@19.3.1)(typescript@5.9.3)(use-sync-external-store@1.7.0(react@19.3.1))
       '@solana/kit':
         specifier: 8.6.0
         version: 8.6.0(typescript@5.9.3)
@@ -181,8 +181,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/venue-phoenix
       '@ellipsis-labs/rise':
-        specifier: 0.11.1
-        version: 0.11.1(@types/react@19.3.3)(react@19.3.1)(typescript@5.9.3)(use-sync-external-store@1.7.0(react@19.3.1))
+        specifier: 0.13.1
+        version: 0.13.1(@types/react@19.3.3)(react@19.3.1)(typescript@5.9.3)(use-sync-external-store@1.7.0(react@19.3.1))
     devDependencies:
       tsx:
         specifier: ^4.23.15
@@ -284,9 +284,14 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@ellipsis-labs/rise@0.11.1':
-    resolution: {integrity: sha512-1ilusDwuP5He2SDOGn2X4UT6YLOiI9bBu707mx0ZPZul7iEiRdbWpGaNg5FSE3olYE0YPOopPgCtEW4N7WhXWg==}
+  '@ellipsis-labs/rise@0.13.1':
+    resolution: {integrity: sha512-jGklrcj/L986S7d6YPaJ9fivDlAlBFmOvWIpgl0tfUT4YSIGJ7FUBFaKOqrp1feqefb+V9Cxw1fR3UVm/grRpQ==}
     engines: {bun: '>=1.4.4'}
+    peerDependencies:
+      litesvm: ^1.4.0
+    peerDependenciesMeta:
+      litesvm:
+        optional: true
 
   '@emnapi/runtime@1.11.3':
     resolution: {integrity: sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA==}
@@ -734,8 +739,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@noble/hashes@2.4.0':
-    resolution: {integrity: sha512-X5XaVWZIBCT7HHZGm5I7ZQXDwLG+bGXuSrMQAW+7Zvl87h1kmc1ZB1VSRJcpUfoUrGQp4Fkoxm5kZ+Ms+aW+eA==}
+  '@noble/hashes@2.5.0':
+    resolution: {integrity: sha512-SJV8dKyHXdSX3YveupF9LGoP5fzCZVsB0uC9m30zc0b3/K6yElQq4VKAaCnw06yr2/sznoE7FrBBFRVtiUi7nA==}
     engines: {node: '>= 20.19.0'}
 
   '@oxc-project/types@0.160.0':
@@ -836,11 +841,11 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@rolldown/pluginutils@1.1.1':
-    resolution: {integrity: sha512-glFIJDvLNDtJhT9qrMFWLPbvS+skxgt4L0K8Ei2YtnhPysAJnsI7nyxSJxKj4ADeKX0OLjC4ntRkwpLOoS3rwA==}
+  '@rolldown/pluginutils@1.1.2':
+    resolution: {integrity: sha512-9r1cDtD0TxNBF9lVoW3Xj29xy+K+6581w4SN++wpqCDp+PG7i6hL1iU6H3pxy0ULkApALahn4s8uvN/AsKAIWA==}
 
-  '@scure/base@2.4.0':
-    resolution: {integrity: sha512-thZ1TuJwFwBblOhgsjDKvvGirBxNp+wSvY/DR6tJBJOTDhdAAcHJ8Vbr2eFnqaxeca4+t0i9KBf+uHYGWwZORg==}
+  '@scure/base@2.5.1':
+    resolution: {integrity: sha512-pi38Cjk4fPUzffos11L3gf7w5WQMcY1PUG96T7FNb7OOdUxpvJaKg/SCSU/O8xaDqoJdcfDj1w3bz75wYW6fqQ==}
 
   '@solana/accounts@8.6.0':
     resolution: {integrity: sha512-yIcrKjbUXzs1K6KkcRJfAHFOsn8Jpp9AeczcHOHQoBv11AxHM5KmdCTv8rnv7OObq696sd3gpbamVxtqnL0meQ==}
@@ -1867,8 +1872,8 @@ packages:
       utf-8-validate:
         optional: true
 
-  xstate@5.33.4:
-    resolution: {integrity: sha512-eGNMu3BNqU0Z85P+ouYG5OCZqIABU+QsW6vUieFt9p9gOGs3C+BL10Exg7XdRPSXPQKlP6XoYpYf93r9VmW8mQ==}
+  xstate@5.33.5:
+    resolution: {integrity: sha512-i6lL5nZqAUo98TfvOsRETUJS9tlXfcmDuNuyZyNCIR8jIdVorqoMcce5pGyWwA6g2aagtWobCrMsNbd93xgjhg==}
 
   zod@4.6.7:
     resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
@@ -1938,14 +1943,14 @@ snapshots:
   '@biomejs/cli-win32-x64@2.6.10':
     optional: true
 
-  '@ellipsis-labs/rise@0.11.1(@types/react@19.3.3)(react@19.3.1)(typescript@5.9.3)(use-sync-external-store@1.7.0(react@19.3.1))':
+  '@ellipsis-labs/rise@0.13.1(@types/react@19.3.3)(react@19.3.1)(typescript@5.9.3)(use-sync-external-store@1.7.0(react@19.3.1))':
     dependencies:
-      '@noble/hashes': 2.4.0
-      '@scure/base': 2.4.0
+      '@noble/hashes': 2.5.0
+      '@scure/base': 2.5.1
       '@solana/kit': 8.6.0(typescript@5.9.3)
       '@solana/sysvars': 8.6.0(typescript@5.9.3)
       fzstd: 0.1.1
-      xstate: 5.33.4
+      xstate: 5.33.5
       zod: 4.6.7
       zustand: 5.1.0(@types/react@19.3.3)(react@19.3.1)(use-sync-external-store@1.7.0(react@19.3.1))
     transitivePeerDependencies:
@@ -2259,7 +2264,7 @@ snapshots:
   '@next/swc-win32-x64-msvc@16.5.0':
     optional: true
 
-  '@noble/hashes@2.4.0': {}
+  '@noble/hashes@2.5.0': {}
 
   '@oxc-project/types@0.160.0': {}
 
@@ -2313,9 +2318,9 @@ snapshots:
   '@rolldown/binding-win32-x64-msvc@1.3.4':
     optional: true
 
-  '@rolldown/pluginutils@1.1.1': {}
+  '@rolldown/pluginutils@1.1.2': {}
 
-  '@scure/base@2.4.0': {}
+  '@scure/base@2.5.1': {}
 
   '@solana/accounts@8.6.0(typescript@5.9.3)':
     dependencies:
@@ -3169,7 +3174,7 @@ snapshots:
   rolldown@1.3.4:
     dependencies:
       '@oxc-project/types': 0.160.0
-      '@rolldown/pluginutils': 1.1.1
+      '@rolldown/pluginutils': 1.1.2
     optionalDependencies:
       '@rolldown/binding-android-arm-eabi': 1.3.4
       '@rolldown/binding-android-arm64': 1.3.4
@@ -3323,7 +3328,7 @@ snapshots:
 
   ws@8.23.1: {}
 
-  xstate@5.33.4: {}
+  xstate@5.33.5: {}
 
   zod@4.6.7: {}
 
