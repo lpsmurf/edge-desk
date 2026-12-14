@@ -25,7 +25,7 @@
     "@edge-desk/venue-world": "workspace:*",
     "@modelcontextprotocol/node": "2.1.2",
     "@modelcontextprotocol/server": "2.4.0",
-    "jose": "6.2.18",
+    "jose": "6.3.1",
     "zod": "^4.6.7"
   },
   "bin": {
